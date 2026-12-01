@@ -1,7 +1,9 @@
 package com.samluiz.gyst.data.sync
 
 import com.samluiz.gyst.domain.export.GoogleSheetsSnapshotBuilder
-import com.samluiz.gyst.domain.model.YearMonth
+import com.samluiz.gyst.domain.model.BudgetCycleMode
+import com.samluiz.gyst.domain.model.FinancialCycle
+import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.repository.BudgetRepository
 import com.samluiz.gyst.domain.repository.CategoryRepository
@@ -9,6 +11,7 @@ import com.samluiz.gyst.domain.repository.CreditCardRepository
 import com.samluiz.gyst.domain.repository.ExpenseRepository
 import com.samluiz.gyst.domain.repository.IncomeRepository
 import com.samluiz.gyst.domain.repository.InstallmentRepository
+import com.samluiz.gyst.domain.repository.SavingsRepository
 import com.samluiz.gyst.domain.repository.SettingsRepository
 import com.samluiz.gyst.domain.repository.SubscriptionRepository
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
@@ -18,13 +21,13 @@ import com.samluiz.gyst.domain.service.GoogleSheetsSyncState
 import com.samluiz.gyst.domain.usecase.ComputeCashFlowForecastUseCase
 import com.samluiz.gyst.domain.usecase.ComputeMonthlySummaryUseCase
 import com.samluiz.gyst.logging.AppLogger
+import com.samluiz.gyst.presentation.StoreSavingsActions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
@@ -42,6 +45,7 @@ class DefaultGoogleSheetsSyncService(
     private val computeMonthlySummaryUseCase: ComputeMonthlySummaryUseCase,
     private val computeCashFlowForecastUseCase: ComputeCashFlowForecastUseCase,
     private val openFinanceSyncService: OpenFinanceSyncService? = null,
+    private val savingsRepository: SavingsRepository? = null,
     private val sheetsClient: GoogleSheetsClient = GoogleSheetsClient(),
 ) : GoogleSheetsSyncService {
     private val mutex = Mutex()
@@ -99,7 +103,15 @@ class DefaultGoogleSheetsSyncService(
                 val installments = installmentRepository.list()
                 val nowLocal = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
                 val today = nowLocal.date
-                val currentMonth = YearMonth.fromDate(today)
+                val cycleMode = BudgetCycleMode.fromId(settingsRepository.getString(StoreSavingsActions.KEY_CYCLE_MODE))
+                val cycleDay = settingsRepository.getString(StoreSavingsActions.KEY_CYCLE_CUSTOM_DAY)?.toIntOrNull() ?: 1
+                val cycleConfig = FinancialCycleConfig(mode = cycleMode, customDay = cycleDay)
+                val currentMonth = FinancialCycle.cycleMonthForDate(today, cycleConfig)
+                val goalAllocationBps =
+                    savingsRepository?.listGoals().orEmpty()
+                        .filter { it.active }
+                        .sumOf { it.monthlyAllocationPercentBps }
+                        .coerceIn(0, 10_000)
                 val generatedAtLabel =
                     "$today ${nowLocal.hour.toString().padStart(2, '0')}:" +
                         nowLocal.minute.toString().padStart(2, '0')
@@ -108,15 +120,25 @@ class DefaultGoogleSheetsSyncService(
                     buildSet {
                         add(currentMonth)
                         addAll(budgetRepository.listMonths())
-                        expenses.forEach { add(YearMonth.fromDate(it.occurredAt)) }
-                        incomes.forEach { add(YearMonth.fromDate(it.receivedAt)) }
+                        expenses.forEach { add(FinancialCycle.cycleMonthForDate(it.occurredAt, cycleConfig)) }
+                        incomes.forEach { add(FinancialCycle.cycleMonthForDate(it.receivedAt, cycleConfig)) }
                     }.sortedByDescending { it.year * 100 + it.month }
 
-                val summaries = allMonths.map { month -> computeMonthlySummaryUseCase(month) }
+                val summaries =
+                    allMonths.map { month ->
+                        computeMonthlySummaryUseCase(
+                            yearMonth = month,
+                            cycleConfig = cycleConfig,
+                            goalAllocationPercentBps = goalAllocationBps,
+                        )
+                    }
+                val (cycleStart, _) = FinancialCycle.bounds(currentMonth, cycleConfig)
                 val forecast =
                     computeCashFlowForecastUseCase(
-                        fromDate = LocalDate(currentMonth.year, currentMonth.month, 1),
+                        fromDate = cycleStart,
                         monthsAhead = 12,
+                        cycleConfig = cycleConfig,
+                        goalAllocationPercentBps = goalAllocationBps,
                     )
                 val workbook =
                     GoogleSheetsSnapshotBuilder.build(

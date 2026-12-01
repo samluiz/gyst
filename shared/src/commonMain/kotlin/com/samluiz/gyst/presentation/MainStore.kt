@@ -78,6 +78,7 @@ class MainStore(
     private val computeMonthlySummaryUseCase: ComputeMonthlySummaryUseCase,
     private val computeCashFlowForecastUseCase: ComputeCashFlowForecastUseCase,
     private val handleMonthRolloverUseCase: HandleMonthRolloverUseCase,
+    private val savingsRepository: SavingsRepository? = null,
 ) {
     private companion object {
         const val TAG = "MainStore"
@@ -136,7 +137,19 @@ class MainStore(
             updateState = { transform -> _state.update(transform) },
             refresh = { showSkeleton -> refreshInternal(showSkeleton) },
         )
+    private val savingsActions =
+        StoreSavingsActions(
+            savingsRepository = savingsRepository,
+            settingsRepository = settingsRepository,
+            openFinanceSyncService = openFinanceSyncService,
+            upsertSubscriptionUseCase = upsertSubscriptionUseCase,
+            createInstallmentPlanUseCase = createInstallmentPlanUseCase,
+            getState = { _state.value },
+            updateState = { transform -> _state.update(transform) },
+            refresh = { showSkeleton -> refreshInternal(showSkeleton) },
+        )
     private val dismissedInstallmentKeys = mutableSetOf<String>()
+    private val dismissedRecurringKeys = mutableSetOf<String>()
 
     init {
         scope.launch {
@@ -193,10 +206,19 @@ class MainStore(
             val theme = normalizeThemeMode(settingsRepository.getString("app.theme") ?: _state.value.themeMode)
             val language = settingsRepository.getString("app.language") ?: _state.value.language
             val ledgerMode = parseLedgerMode(settingsRepository.getString(KEY_LEDGER_MODE))
-            _state.update { it.copy(themeMode = theme, language = language, ledgerMode = ledgerMode, isLoading = true) }
+            val cycleConfig = savingsActions.loadCycleConfig()
+            _state.update {
+                it.copy(
+                    themeMode = theme,
+                    language = language,
+                    ledgerMode = ledgerMode,
+                    cycleConfig = cycleConfig,
+                    isLoading = true,
+                )
+            }
             seedDataInitializer.ensureSeedData()
             val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
-            val month = YearMonth.fromDate(now)
+            val month = FinancialCycle.cycleMonthForDate(now, cycleConfig)
             _state.update { it.copy(currentMonth = month) }
             handleMonthRolloverUseCase(
                 targetMonth = month,
@@ -255,7 +277,7 @@ class MainStore(
     fun goToCurrentMonth() {
         scope.launchSafely {
             val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
-            val target = YearMonth.fromDate(now)
+            val target = FinancialCycle.cycleMonthForDate(now, _state.value.cycleConfig)
             _state.update { it.copy(currentMonth = target) }
             refreshInternal(showSkeleton = true)
         }
@@ -269,11 +291,21 @@ class MainStore(
             try {
                 val nextPage = snapshot.expensesPage + 1
                 val batch =
-                    expenseRepository.byMonthPaged(
-                        yearMonth = snapshot.currentMonth,
-                        limit = EXPENSES_PAGE_SIZE,
-                        offset = nextPage * EXPENSES_PAGE_SIZE,
-                    )
+                    if (snapshot.cycleConfig.isCustomCycle) {
+                        val (from, to) = FinancialCycle.bounds(snapshot.currentMonth, snapshot.cycleConfig)
+                        expenseRepository.byDateRangePaged(
+                            from = from,
+                            to = to,
+                            limit = EXPENSES_PAGE_SIZE,
+                            offset = nextPage * EXPENSES_PAGE_SIZE,
+                        )
+                    } else {
+                        expenseRepository.byMonthPaged(
+                            yearMonth = snapshot.currentMonth,
+                            limit = EXPENSES_PAGE_SIZE,
+                            offset = nextPage * EXPENSES_PAGE_SIZE,
+                        )
+                    }
                 val merged = (snapshot.expenses + batch).distinctBy { it.id }
                 _state.update {
                     it.copy(
@@ -302,6 +334,125 @@ class MainStore(
             if (_state.value.themeMode == normalized) return@launchSafely
             settingsRepository.setString("app.theme", normalized)
             refreshInternal()
+        }
+    }
+
+    fun setFinancialCycle(
+        mode: BudgetCycleMode,
+        customDay: Int = 1,
+    ) {
+        scope.launchSafely {
+            savingsActions.setCycleConfig(mode = mode, customDay = customDay)
+        }
+    }
+
+    fun saveManualReserve(
+        existingId: String?,
+        name: String,
+        kind: ReserveKind,
+        balanceCents: Long,
+        institutionName: String?,
+        linkedGoalId: String?,
+        note: String?,
+    ) {
+        scope.launchSafely {
+            savingsActions.upsertManualReserve(
+                existingId = existingId,
+                name = name,
+                kind = kind,
+                balanceCents = balanceCents,
+                institutionName = institutionName,
+                linkedGoalId = linkedGoalId,
+                note = note,
+            )
+        }
+    }
+
+    fun linkReserveToGoal(
+        reserveId: String,
+        goalId: String?,
+    ) {
+        scope.launchSafely {
+            savingsActions.linkReserveToGoal(reserveId = reserveId, goalId = goalId)
+        }
+    }
+
+    fun deleteReserve(id: String) {
+        scope.launchSafely {
+            savingsActions.deleteReserve(id)
+        }
+    }
+
+    fun saveGoal(
+        existingId: String?,
+        name: String,
+        category: GoalCategory,
+        targetAmountCents: Long,
+        allocatedCents: Long,
+        monthlyAllocationPercentBps: Int,
+        targetMonth: YearMonth?,
+    ) {
+        scope.launchSafely {
+            savingsActions.upsertGoal(
+                existingId = existingId,
+                name = name,
+                category = category,
+                targetAmountCents = targetAmountCents,
+                allocatedCents = allocatedCents,
+                monthlyAllocationPercentBps = monthlyAllocationPercentBps,
+                targetMonth = targetMonth,
+            )
+        }
+    }
+
+    fun contributeToGoal(
+        goalId: String,
+        deltaCents: Long,
+    ) {
+        scope.launchSafely {
+            savingsActions.contributeToGoal(goalId = goalId, deltaCents = deltaCents)
+        }
+    }
+
+    fun deleteGoal(id: String) {
+        scope.launchSafely {
+            savingsActions.deleteGoal(id)
+        }
+    }
+
+    fun acceptDetectedRecurringBill(
+        bill: DetectedRecurringBill,
+        successMessage: String,
+    ) {
+        scope.launchSafely {
+            dismissedRecurringKeys += bill.key
+            savingsActions.acceptRecurringBill(bill = bill, successMessage = successMessage)
+        }
+    }
+
+    fun dismissDetectedRecurringBill(key: String) {
+        dismissedRecurringKeys += key
+        _state.update { it.copy(detectedRecurringBills = it.detectedRecurringBills.filterNot { b -> b.key == key }) }
+    }
+
+    fun acceptAllDetectedInstallments(successMessageTemplate: String) {
+        scope.launchSafely {
+            val candidates = _state.value.detectedInstallments
+            candidates.forEach { dismissedInstallmentKeys += it.key }
+            savingsActions.acceptAllDetectedInstallments(
+                candidates = candidates,
+                successMessageTemplate = successMessageTemplate,
+            )
+        }
+    }
+
+    fun setOpenFinanceItemBrand(
+        itemId: String,
+        label: String?,
+        brandId: String?,
+    ) {
+        scope.launchSafely {
+            savingsActions.setItemBrandOverride(itemId = itemId, label = label, brandId = brandId)
         }
     }
 
@@ -928,21 +1079,116 @@ class MainStore(
         }
         val currentMonth = _state.value.currentMonth
         val now = profiled("now_date") { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date }
+        val cycleConfig = profiled("load_cycle_config") { savingsActions.loadCycleConfig() }
+        val (cycleStart, cycleEnd) = FinancialCycle.bounds(currentMonth, cycleConfig)
+        val reservesAndGoals =
+            coroutineScope {
+                val resDeferred = async { savingsRepository?.listReserves().orEmpty() }
+                val goalsDeferred = async { savingsRepository?.listGoals().orEmpty() }
+                resDeferred.await() to goalsDeferred.await()
+            }
+        val savingsReserves = reservesAndGoals.first
+        val savingsGoals = reservesAndGoals.second
+        val totalGoalAllocationBps =
+            savingsGoals
+                .filter { it.active }
+                .sumOf { it.monthlyAllocationPercentBps }
+                .coerceIn(0, 10_000)
+
+        val trailingMonths = listOf(currentMonth.plusMonths(-1), currentMonth.plusMonths(-2), currentMonth.plusMonths(-3))
+        val trailingBounds = trailingMonths.map { ym -> FinancialCycle.bounds(ym, cycleConfig) }
+        val trailingBaseData =
+            coroutineScope {
+                val currentAllDeferred =
+                    async {
+                        if (cycleConfig.isCustomCycle) {
+                            expenseRepository.byDateRange(cycleStart, cycleEnd)
+                        } else {
+                            expenseRepository.byMonth(currentMonth)
+                        }
+                    }
+                val trailingExpDeferred =
+                    trailingMonths.mapIndexed { idx, ym ->
+                        val (s, e) = trailingBounds[idx]
+                        async {
+                            if (cycleConfig.isCustomCycle) {
+                                expenseRepository.byDateRange(s, e)
+                            } else {
+                                expenseRepository.byMonth(ym)
+                            }
+                        }
+                    }
+                val trailingIncDeferred =
+                    trailingMonths.mapIndexed { idx, ym ->
+                        val (s, e) = trailingBounds[idx]
+                        async {
+                            if (cycleConfig.isCustomCycle) {
+                                incomeRepository.totalByDateRange(s, e)
+                            } else {
+                                incomeRepository.monthlyTotal(ym)
+                            }
+                        }
+                    }
+                Triple(
+                    currentAllDeferred.await(),
+                    trailingExpDeferred.map { it.await() },
+                    trailingIncDeferred.map { it.await() },
+                )
+            }
+        val currentMonthAllExpenses = trailingBaseData.first
+        val trailingExpensesList = trailingBaseData.second
+        val trailingIncomesList = trailingBaseData.third
+        val variableSpendBaselineCents = FinancialAnalytics.computeVariableSpendBaselineCents(trailingExpensesList)
+        val fallbackIncomeCents = FinancialAnalytics.computeTrailingMedianIncomeCents(trailingIncomesList)
+
         val data =
             coroutineScope {
-                val summaryDeferred = async { profiled("compute_monthly_summary") { computeMonthlySummaryUseCase(currentMonth) } }
+                val summaryDeferred =
+                    async {
+                        profiled("compute_monthly_summary") {
+                            computeMonthlySummaryUseCase(
+                                yearMonth = currentMonth,
+                                cycleConfig = cycleConfig,
+                                goalAllocationPercentBps = totalGoalAllocationBps,
+                                fallbackIncomeCents = fallbackIncomeCents,
+                            )
+                        }
+                    }
                 val forecastDeferred =
                     async {
-                        profiled(
-                            "compute_forecast",
-                        ) { computeCashFlowForecastUseCase(LocalDate(currentMonth.year, currentMonth.month, 1), 12) }
+                        profiled("compute_forecast") {
+                            computeCashFlowForecastUseCase(
+                                fromDate = cycleStart,
+                                monthsAhead = 12,
+                                cycleConfig = cycleConfig,
+                                variableBaselineCents = variableSpendBaselineCents,
+                                goalAllocationPercentBps = totalGoalAllocationBps,
+                                fallbackIncomeCents = fallbackIncomeCents,
+                            )
+                        }
                     }
                 val categoriesDeferred = async { profiled("list_categories") { categoryRepository.list() } }
                 val monthBudgetDeferred = async { profiled("find_budget_month") { budgetRepository.findByYearMonth(currentMonth) } }
                 val expensesDeferred =
-                    async { profiled("list_expenses_page_1") { expenseRepository.byMonthPaged(currentMonth, EXPENSES_PAGE_SIZE, 0) } }
+                    async {
+                        profiled("list_expenses_page_1") {
+                            if (cycleConfig.isCustomCycle) {
+                                expenseRepository.byDateRangePaged(cycleStart, cycleEnd, EXPENSES_PAGE_SIZE, 0)
+                            } else {
+                                expenseRepository.byMonthPaged(currentMonth, EXPENSES_PAGE_SIZE, 0)
+                            }
+                        }
+                    }
                 val incomesDeferred =
-                    async { profiled("list_incomes") { incomeRepository.byMonth(currentMonth) } }
+                    async {
+                        profiled("list_incomes") {
+                            if (cycleConfig.isCustomCycle) {
+                                incomeRepository.byDateRange(cycleStart, cycleEnd)
+                            } else {
+                                incomeRepository.byMonth(currentMonth)
+                            }
+                        }
+                    }
                 val creditCardsDeferred =
                     async { profiled("list_credit_cards") { creditCardRepository.listActive() } }
                 val duesDeferred =
@@ -982,36 +1228,50 @@ class MainStore(
         val history = data.history
         val allocations = profiled("list_allocations") { monthBudget?.let { budgetRepository.allocationsByBudgetMonth(it.id) }.orEmpty() }
         val previousMonth = currentMonth.plusMonths(-1)
-        val trailingMonths = listOf(currentMonth.plusMonths(-1), currentMonth.plusMonths(-2), currentMonth.plusMonths(-3))
-        val trailingData =
+        val trailingSummariesList =
             coroutineScope {
-                val currentMonthAllDeferred = async { expenseRepository.byMonth(currentMonth) }
-                val trailingExpensesDeferred = trailingMonths.map { ym -> async { expenseRepository.byMonth(ym) } }
-                val trailingSummariesDeferred = trailingMonths.map { ym -> async { computeMonthlySummaryUseCase(ym) } }
-                Triple(
-                    currentMonthAllDeferred.await(),
-                    trailingExpensesDeferred.map { it.await() },
-                    trailingSummariesDeferred.map { it.await() },
-                )
+                trailingMonths.map { ym ->
+                    async {
+                        computeMonthlySummaryUseCase(
+                            yearMonth = ym,
+                            cycleConfig = cycleConfig,
+                            goalAllocationPercentBps = totalGoalAllocationBps,
+                        )
+                    }
+                }.map { it.await() }
             }
-        val currentMonthAllExpenses = trailingData.first
-        val trailingExpensesList = trailingData.second
-        val trailingSummariesList = trailingData.third
         val previousSummary = trailingSummariesList.first()
+        val activeCycleMonth = FinancialCycle.cycleMonthForDate(now, cycleConfig)
+        val isActiveCycle = currentMonth == activeCycleMonth
+        val (elapsedCycleDays, _) = FinancialCycle.elapsedAndTotalDays(currentMonth, now, cycleConfig)
         val comparison =
-            MonthComparison(
+            FinancialAnalytics.computePaceAdjustedComparison(
                 previousMonth = previousMonth,
-                spentDeltaCents = summary.spentTotalCents - previousSummary.spentTotalCents,
-                commitmentsDeltaCents = summary.commitmentsCents - previousSummary.commitmentsCents,
+                currentCycleExpenses = currentMonthAllExpenses,
+                previousCycleExpenses = trailingExpensesList.firstOrNull().orEmpty(),
+                currentCycleStart = cycleStart,
+                previousCycleStart = trailingBounds.first().first,
+                elapsedCycleDays = elapsedCycleDays,
+                isActiveCycle = isActiveCycle,
+                currentCommitmentsCents = summary.commitmentsCents,
+                previousCommitmentsCents = previousSummary.commitmentsCents,
             )
-        val categoryDrifts = FinancialAnalytics.computeCategoryDrift(currentMonthAllExpenses, trailingExpensesList)
+        val categoryDrifts =
+            FinancialAnalytics.computeCategoryDrift(
+                currentMonthExpenses = currentMonthAllExpenses,
+                trailingMonthsExpenses = trailingExpensesList,
+                currentCycleStart = cycleStart,
+                trailingCycleStarts = trailingBounds.map { it.first },
+                elapsedCycleDays = if (isActiveCycle) elapsedCycleDays else null,
+            )
         val dailyBurnSeries =
             FinancialAnalytics.computeDailyBurnSeries(
                 yearMonth = currentMonth,
                 today = now,
-                monthlyTargetCents = (summary.totalIncomeCents - summary.commitmentsCents).coerceAtLeast(0L),
+                monthlyTargetCents = (summary.totalIncomeCents - summary.commitmentsCents - summary.goalAllocationCents).coerceAtLeast(0L),
                 currentMonthExpenses = currentMonthAllExpenses,
                 trailingMonthsExpenses = trailingExpensesList,
+                cycleConfig = cycleConfig,
             )
         val recentExpensesForCards = currentMonthAllExpenses + trailingExpensesList.firstOrNull().orEmpty()
         val openFinanceSnapshot = openFinanceSyncService?.state?.value ?: _state.value.openFinance
@@ -1021,13 +1281,34 @@ class MainStore(
                 expenses = recentExpensesForCards,
                 openFinanceAccounts = openFinanceSnapshot.accounts,
                 today = now,
+                creditBills = openFinanceSnapshot.creditBills,
             )
-        val detectedInstallments =
+        val detectedFromLedger =
             FinancialAnalytics.detectOpenFinanceInstallments(
                 recentExpenses = recentExpensesForCards,
                 existingPlans = installments,
                 currentMonth = currentMonth,
-            ).filterNot { it.key in dismissedInstallmentKeys }
+            )
+        val detectedInstallments =
+            (openFinanceSnapshot.detectedInstallments + detectedFromLedger)
+                .distinctBy { it.key }
+                .filterNot { it.key in dismissedInstallmentKeys }
+        val detectedRecurringBills =
+            FinancialAnalytics.detectRecurringBills(
+                trailingCyclesExpenses = listOf(currentMonthAllExpenses) + trailingExpensesList,
+                existingSubscriptions = subs,
+                existingInstallments = installments,
+            ).filterNot { it.key in dismissedRecurringKeys }
+        val goalProgress =
+            FinancialAnalytics.computeGoalProgress(
+                goals = savingsGoals,
+                reserves = savingsReserves,
+                monthlyIncomeCents = summary.totalIncomeCents,
+                currentCycleMonth = currentMonth,
+            )
+        val totalSavedCents =
+            savingsReserves.filter { it.active }.sumOf { it.balanceCents.coerceAtLeast(0L) } +
+                savingsGoals.filter { it.active }.sumOf { it.allocatedCents.coerceAtLeast(0L) }
         val persistedLedgerMode =
             StoreOpenFinanceActions.parseLedgerMode(
                 settingsRepository.getString(StoreOpenFinanceActions.KEY_LEDGER_MODE),
@@ -1044,6 +1325,7 @@ class MainStore(
         _state.update { previous ->
             MainState(
                 currentMonth = currentMonth,
+                cycleConfig = cycleConfig,
                 summary = summary,
                 forecast = forecast,
                 categories = categories,
@@ -1054,11 +1336,19 @@ class MainStore(
                 upcomingDues = dues,
                 subscriptions = subs,
                 installments = installments,
+                savingsReserves = savingsReserves,
+                savingsGoals = savingsGoals,
+                goalProgress = goalProgress,
+                totalSavedCents = totalSavedCents,
+                totalGoalAllocationPercentBps = totalGoalAllocationBps,
+                totalGoalAllocationCents = summary.goalAllocationCents,
+                variableSpendBaselineCents = variableSpendBaselineCents,
                 monthHistory = history,
                 comparison = comparison,
                 categoryDrifts = categoryDrifts,
                 dailyBurnSeries = dailyBurnSeries,
                 detectedInstallments = detectedInstallments,
+                detectedRecurringBills = detectedRecurringBills,
                 openCardBills = openCardBills,
                 recentHistorySummaries = trailingSummariesList.reversed(),
                 bulkRecategorizePrompt = previous.bulkRecategorizePrompt,

@@ -58,11 +58,13 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.samluiz.gyst.domain.model.GoalCategory
+import com.samluiz.gyst.domain.model.ReserveKind
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.service.AdvisorConfig
+import com.samluiz.gyst.domain.usecase.DetectedRecurringBill
 import com.samluiz.gyst.domain.usecase.ReplanResult
 import com.samluiz.gyst.domain.usecase.ReplanScenario
-import com.samluiz.gyst.domain.usecase.monthBounds
 import com.samluiz.gyst.domain.usecase.simulateReplan
 import com.samluiz.gyst.presentation.MainState
 import com.samluiz.gyst.presentation.PlanningSection
@@ -86,8 +88,21 @@ internal fun PlanningTab(
     onRetryAdvisorMessage: (String, String) -> Unit,
     onCancelAdvisorResponse: () -> Unit,
     onDisconnectAdvisor: () -> Unit,
+    onSaveReserve: (String?, String, ReserveKind, Long, String?, String?, String?) -> Unit = { _, _, _, _, _, _, _ -> },
+    onLinkReserveToGoal: (String, String?) -> Unit = { _, _ -> },
+    onDeleteReserve: (String) -> Unit = {},
+    onSaveGoal: (String?, String, GoalCategory, Long, Long, Int, YearMonth?) -> Unit = { _, _, _, _, _, _, _ -> },
+    onContributeToGoal: (String, Long) -> Unit = { _, _ -> },
+    onDeleteGoal: (String) -> Unit = {},
+    onAcceptDetectedRecurringBill: (DetectedRecurringBill) -> Unit = {},
+    onDismissDetectedRecurringBill: (String) -> Unit = {},
 ) {
-    val sections = listOf(PlanningSection.FUTURE to s.planningFuture, PlanningSection.ADVISOR to s.planningAdvisor)
+    val sections =
+        listOf(
+            PlanningSection.FUTURE to s.planningFuture,
+            PlanningSection.GOALS to s.v31.planningGoalsTab,
+            PlanningSection.ADVISOR to s.planningAdvisor,
+        )
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             sections.forEach { (section, label) ->
@@ -99,23 +114,41 @@ internal fun PlanningTab(
             }
         }
         Box(modifier = Modifier.weight(1f)) {
-            if (selectedSection == PlanningSection.FUTURE) {
-                FuturePlanningTab(s, state)
-            } else {
-                AdvisorPlanningContent(
-                    s = s,
-                    state = state,
-                    onConfigure = onConfigureAdvisor,
-                    onAsk = onAskAdvisor,
-                    onEnsureOverview = onEnsureAdvisorOverview,
-                    onCreateConversation = onCreateAdvisorConversation,
-                    onSelectConversation = onSelectAdvisorConversation,
-                    onRenameConversation = onRenameAdvisorConversation,
-                    onDeleteConversation = onDeleteAdvisorConversation,
-                    onRetryMessage = onRetryAdvisorMessage,
-                    onCancelResponse = onCancelAdvisorResponse,
-                    onDisconnect = onDisconnectAdvisor,
-                )
+            when (selectedSection) {
+                PlanningSection.FUTURE ->
+                    FuturePlanningTab(
+                        s = s,
+                        state = state,
+                        onAcceptDetectedRecurringBill = onAcceptDetectedRecurringBill,
+                        onDismissDetectedRecurringBill = onDismissDetectedRecurringBill,
+                    )
+                PlanningSection.GOALS ->
+                    SavingsGoalsTab(
+                        s = s,
+                        state = state,
+                        onSaveReserve = onSaveReserve,
+                        onLinkReserveToGoal = onLinkReserveToGoal,
+                        onDeleteReserve = onDeleteReserve,
+                        onSaveGoal = onSaveGoal,
+                        onContributeToGoal = onContributeToGoal,
+                        onDeleteGoal = onDeleteGoal,
+                        onOpenAdvisor = { onSelectSection(PlanningSection.ADVISOR) },
+                    )
+                PlanningSection.ADVISOR ->
+                    AdvisorPlanningContent(
+                        s = s,
+                        state = state,
+                        onConfigure = onConfigureAdvisor,
+                        onAsk = onAskAdvisor,
+                        onEnsureOverview = onEnsureAdvisorOverview,
+                        onCreateConversation = onCreateAdvisorConversation,
+                        onSelectConversation = onSelectAdvisorConversation,
+                        onRenameConversation = onRenameAdvisorConversation,
+                        onDeleteConversation = onDeleteAdvisorConversation,
+                        onRetryMessage = onRetryAdvisorMessage,
+                        onCancelResponse = onCancelAdvisorResponse,
+                        onDisconnect = onDisconnectAdvisor,
+                    )
             }
         }
     }
@@ -125,9 +158,14 @@ internal fun PlanningTab(
 private fun FuturePlanningTab(
     s: AppStrings,
     state: MainState,
+    onAcceptDetectedRecurringBill: (DetectedRecurringBill) -> Unit,
+    onDismissDetectedRecurringBill: (String) -> Unit,
 ) {
     var showFreedCashDialog by remember { mutableStateOf(false) }
     var replanExpanded by remember { mutableStateOf(false) }
+    var useRealisticForecast by remember(state.variableSpendBaselineCents > 0L) {
+        mutableStateOf(state.variableSpendBaselineCents > 0L)
+    }
     var extraExpenseDigits by remember { mutableStateOf("") }
     var extraInstallments by remember { mutableStateOf(1) }
     var monthlyCutDigits by remember { mutableStateOf("") }
@@ -137,8 +175,9 @@ private fun FuturePlanningTab(
     val budgetCents = summary?.totalIncomeCents ?: 0L
     val expensesCents = summary?.spentTotalCents ?: 0L
     val commitmentsCents = summary?.commitmentsCents ?: 0L
-    val committedCents = expensesCents + commitmentsCents
-    val remainingCents = summary?.remainingTotalCents ?: 0L
+    val goalAllocationCents = summary?.goalAllocationCents ?: state.totalGoalAllocationCents
+    val committedCents = expensesCents + commitmentsCents + goalAllocationCents
+    val remainingCents = summary?.remainingTotalCents ?: (budgetCents - committedCents)
     val pressureProgress = if (budgetCents > 0L) (committedCents.toFloat() / budgetCents.toFloat()).coerceIn(0f, 1f) else 0f
     val pressureLabel =
         when {
@@ -149,13 +188,19 @@ private fun FuturePlanningTab(
         }
 
     val remainingDaysInMonth =
-        remember(state.currentMonth) {
+        remember(state.currentMonth, state.cycleConfig) {
             val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
-            val lastDay = monthBounds(state.currentMonth).second.day
-            if (YearMonth.fromDate(today) == state.currentMonth) {
-                (lastDay - today.day + 1).coerceAtLeast(1)
+            val (elapsed, total) =
+                com.samluiz.gyst.domain.model.FinancialCycle.elapsedAndTotalDays(
+                    state.currentMonth,
+                    today,
+                    state.cycleConfig,
+                )
+            val activeCycle = com.samluiz.gyst.domain.model.FinancialCycle.cycleMonthForDate(today, state.cycleConfig)
+            if (activeCycle == state.currentMonth) {
+                (total - elapsed + 1).coerceAtLeast(1)
             } else {
-                lastDay
+                total.coerceAtLeast(1)
             }
         }
     val scenario =
@@ -165,9 +210,22 @@ private fun FuturePlanningTab(
             monthlyReductionCents = monthlyCutDigits.toLongOrNull() ?: 0L,
             extraIncomeCents = extraIncomeDigits.toLongOrNull() ?: 0L,
         )
+    val effectiveForecast =
+        remember(state.forecast, useRealisticForecast) {
+            if (useRealisticForecast) {
+                state.forecast.map { month ->
+                    month.copy(
+                        expectedSpendCents = month.realisticSpendCents,
+                        expectedFreeBalanceCents = month.realisticFreeBalanceCents,
+                    )
+                }
+            } else {
+                state.forecast
+            }
+        }
     val replanResult =
-        remember(summary, state.forecast, scenario, remainingDaysInMonth) {
-            simulateReplan(summary, state.forecast, scenario, remainingDaysInMonth)
+        remember(summary, effectiveForecast, scenario, remainingDaysInMonth) {
+            simulateReplan(summary, effectiveForecast, scenario, remainingDaysInMonth)
         }
     val simulatedByMonth =
         remember(replanResult) {
@@ -176,13 +234,13 @@ private fun FuturePlanningTab(
 
     val installmentEndEvents =
         state.installments
-            .filter { it.active }
+            .filter { it.active && it.endYearMonth >= state.currentMonth }
             .groupBy { it.endYearMonth }
             .map { (month, items) -> PlanningEvent(month, items.sumOf { it.monthlyAmountCents }) }
             .sortedBy { it.month.year * 100 + it.month.month }
 
     val cashFlowPoints =
-        remember(state.recentHistorySummaries, state.forecast, simulatedByMonth, scenario.isActive, s.languageCode) {
+        remember(state.recentHistorySummaries, effectiveForecast, simulatedByMonth, scenario.isActive, s.languageCode) {
             val historical =
                 state.recentHistorySummaries
                     .filter { it.totalIncomeCents > 0L || it.spentTotalCents > 0L || it.commitmentsCents > 0L }
@@ -190,13 +248,13 @@ private fun FuturePlanningTab(
                         CashFlowBarPoint(
                             label = formatYearMonthHuman(hist.yearMonth, s.languageCode),
                             incomeCents = hist.totalIncomeCents,
-                            outflowCents = hist.spentTotalCents + hist.commitmentsCents,
+                            outflowCents = hist.spentTotalCents + hist.commitmentsCents + hist.goalAllocationCents,
                             freeBalanceCents = hist.remainingTotalCents,
                             isHistorical = true,
                         )
                     }
             val projected =
-                state.forecast.take(9).map { month ->
+                effectiveForecast.take(9).map { month ->
                     CashFlowBarPoint(
                         label = formatYearMonthHuman(month.yearMonth, s.languageCode),
                         incomeCents = month.incomeCents,
@@ -211,9 +269,9 @@ private fun FuturePlanningTab(
         }
 
     val commitmentStepPoints =
-        remember(state.forecast, installmentEndEvents, s.languageCode) {
+        remember(effectiveForecast, installmentEndEvents, s.languageCode) {
             val freedByMonth = installmentEndEvents.associate { it.month to it.freedCents }
-            state.forecast.take(8).map { month ->
+            effectiveForecast.take(8).map { month ->
                 CommitmentStepPoint(
                     label = formatYearMonthHuman(month.yearMonth, s.languageCode),
                     commitmentsCents = month.commitmentsCents,
@@ -223,11 +281,30 @@ private fun FuturePlanningTab(
         }
 
     val forecastCardContent: @Composable () -> Unit = {
-        PanelCard(title = s.longTermForecast, icon = Icons.Default.AutoGraph) {
-            if (state.forecast.isEmpty()) {
+        PanelCard(
+            title = s.longTermForecast,
+            icon = Icons.Default.AutoGraph,
+            headerTrailing = {
+                if (state.variableSpendBaselineCents > 0L) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        AppToggleChip(
+                            selected = useRealisticForecast,
+                            onClick = { useRealisticForecast = true },
+                            text = s.v31.forecastRealistic,
+                        )
+                        AppToggleChip(
+                            selected = !useRealisticForecast,
+                            onClick = { useRealisticForecast = false },
+                            text = s.v31.forecastFixedOnly,
+                        )
+                    }
+                }
+            },
+        ) {
+            if (effectiveForecast.isEmpty()) {
                 Text(s.noRecords, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                val visibleMonths = state.forecast.take(6)
+                val visibleMonths = effectiveForecast.take(6)
                 visibleMonths.forEachIndexed { index, month ->
                     val simulatedFree =
                         if (scenario.isActive) {
@@ -237,7 +314,7 @@ private fun FuturePlanningTab(
                         }
                     ForecastLine(
                         month = formatYearMonthHuman(month.yearMonth, s.languageCode),
-                        commitmentsCents = month.commitmentsCents,
+                        commitmentsCents = month.expectedSpendCents,
                         freeCents = simulatedFree ?: month.expectedFreeBalanceCents,
                         baselineFreeCents = month.expectedFreeBalanceCents.takeIf { simulatedFree != null },
                         s = s,
@@ -260,6 +337,12 @@ private fun FuturePlanningTab(
                 MiniMetric(s.monthlyBudget, formatBrl(budgetCents))
                 MiniMetric(s.projectedSpend, formatBrl(committedCents))
                 MiniMetric(s.remaining, formatBrl(remainingCents))
+                if (state.variableSpendBaselineCents > 0L) {
+                    MiniMetric(s.v31.variableBaselineLabel, formatBrl(state.variableSpendBaselineCents))
+                }
+                if (goalAllocationCents > 0L) {
+                    MiniMetric(s.v31.goalAllocationsLabel, formatBrl(goalAllocationCents))
+                }
             }
             LinearProgressIndicator(
                 progress = { pressureProgress },
@@ -280,6 +363,60 @@ private fun FuturePlanningTab(
             )
         }
     }
+
+    val recurringBillsCardContent: @Composable (() -> Unit)? =
+        state.detectedRecurringBills.takeIf { it.isNotEmpty() }?.let { detectedBills ->
+            {
+                PanelCard(
+                    title = s.v31.detectedRecurringTitle,
+                    icon = Icons.Default.Tune,
+                    borderColor = LocalGystPalette.current.warning.copy(alpha = 0.45f),
+                ) {
+                    detectedBills.take(3).forEachIndexed { idx, bill ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "${bill.name} • ${formatBrl(bill.averageAmountCents)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text =
+                                        s.v31.detectedRecurringMeta
+                                            .replace("{count}", bill.occurrencesCount.toString())
+                                            .replace("{day}", bill.typicalDay.toString()),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                CompactPrimaryButton(
+                                    text = s.v31.trackAsFixedBill,
+                                    compact = true,
+                                    squared = true,
+                                    onClick = { onAcceptDetectedRecurringBill(bill) },
+                                )
+                                CompactPrimaryButton(
+                                    text = s.close,
+                                    compact = true,
+                                    subtle = true,
+                                    onClick = { onDismissDetectedRecurringBill(bill.key) },
+                                )
+                            }
+                        }
+                        if (idx < minOf(detectedBills.size, 3) - 1) {
+                            HairlineDivider()
+                        }
+                    }
+                }
+            }
+        }
 
     val replanCardContent: @Composable () -> Unit = {
         MidMonthReplanCard(
@@ -371,12 +508,14 @@ private fun FuturePlanningTab(
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             monthlyControlCardContent()
+                            recurringBillsCardContent?.invoke()
                             replanCardContent()
                         }
                     }
                 }
             } else {
                 item { monthlyControlCardContent() }
+                recurringBillsCardContent?.let { content -> item { content() } }
                 item { replanCardContent() }
                 item { forecastCardContent() }
                 item { freedCashCardContent() }

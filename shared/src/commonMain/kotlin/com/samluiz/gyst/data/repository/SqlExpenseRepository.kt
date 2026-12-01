@@ -84,9 +84,16 @@ class SqlExpenseRepository(private val holder: DatabaseHolder) : ExpenseReposito
             }
         }
 
-    override suspend fun byMonth(yearMonth: YearMonth): List<Expense> =
+    override suspend fun byMonth(yearMonth: YearMonth): List<Expense> {
+        val (from, to) = monthBounds(yearMonth)
+        return byDateRange(from, to)
+    }
+
+    override suspend fun byDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): List<Expense> =
         holder.withDatabase { db ->
-            val (from, to) = monthBounds(yearMonth)
             db.financeQueries.selectExpensesByMonth(fromDate = from.toString(), toDate = to.toString()).executeAsList()
                 .map {
                     Expense(
@@ -110,9 +117,18 @@ class SqlExpenseRepository(private val holder: DatabaseHolder) : ExpenseReposito
         yearMonth: YearMonth,
         limit: Long,
         offset: Long,
+    ): List<Expense> {
+        val (from, to) = monthBounds(yearMonth)
+        return byDateRangePaged(from, to, limit, offset)
+    }
+
+    override suspend fun byDateRangePaged(
+        from: LocalDate,
+        to: LocalDate,
+        limit: Long,
+        offset: Long,
     ): List<Expense> =
         holder.withDatabase { db ->
-            val (from, to) = monthBounds(yearMonth)
             db.financeQueries.selectExpensesByMonthPaged(
                 fromDate = from.toString(),
                 toDate = to.toString(),
@@ -212,17 +228,31 @@ class SqlExpenseRepository(private val holder: DatabaseHolder) : ExpenseReposito
         }
     }
 
-    override suspend fun monthlySpentByCategory(yearMonth: YearMonth): Map<String, Long> =
+    override suspend fun monthlySpentByCategory(yearMonth: YearMonth): Map<String, Long> {
+        val (from, to) = monthBounds(yearMonth)
+        return spentByCategoryInDateRange(from, to)
+    }
+
+    override suspend fun spentByCategoryInDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): Map<String, Long> =
         holder.withDatabase { db ->
-            val (from, to) = monthBounds(yearMonth)
             db.financeQueries.sumExpensesByMonthAndCategory(fromDate = from.toString(), toDate = to.toString())
                 .executeAsList()
                 .associate { it.category_id to it.total }
         }
 
-    override suspend fun monthlyTotal(yearMonth: YearMonth): Long =
+    override suspend fun monthlyTotal(yearMonth: YearMonth): Long {
+        val (from, to) = monthBounds(yearMonth)
+        return totalByDateRange(from, to)
+    }
+
+    override suspend fun totalByDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): Long =
         holder.withDatabase { db ->
-            val (from, to) = monthBounds(yearMonth)
             db.financeQueries.sumExpensesByMonth(fromDate = from.toString(), toDate = to.toString()).executeAsOne()
         }
 

@@ -52,6 +52,12 @@ interface OpenFinanceSyncService {
         creditCardId: String?,
     )
 
+    suspend fun setItemBrandOverride(
+        itemId: String,
+        label: String?,
+        brandId: String?,
+    ) = Unit
+
     suspend fun clearCredentials()
 
     suspend fun syncNow(

@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
@@ -43,6 +44,9 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.samluiz.gyst.domain.model.BudgetCycleMode
+import com.samluiz.gyst.domain.model.FinancialCycle
+import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionState
 import com.samluiz.gyst.domain.service.GoogleSheetsErrorCode
@@ -55,6 +59,7 @@ internal fun ProfileTab(
     automaticDetectionState: AutomaticTransactionDetectionState,
     onSetLanguage: (String) -> Unit,
     onSetTheme: (String) -> Unit,
+    onSetFinancialCycle: (BudgetCycleMode, Int) -> Unit = { _, _ -> },
     onCheckForUpdates: () -> Unit,
     onStartUpdate: () -> Unit,
     onSignInGoogle: () -> Unit,
@@ -149,6 +154,14 @@ internal fun ProfileTab(
                     AppToggleChip(selected = state.language == "en", onClick = { onSetLanguage("en") }, text = "EN")
                 }
             }
+        }
+        item {
+            FinancialCycleCard(
+                s = s,
+                currentMonth = state.currentMonth,
+                cycleConfig = state.cycleConfig,
+                onSelectCycle = onSetFinancialCycle,
+            )
         }
         item {
             OpenFinanceCard(
@@ -540,6 +553,94 @@ private fun GoogleSheetsCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun FinancialCycleCard(
+    s: AppStrings,
+    currentMonth: com.samluiz.gyst.domain.model.YearMonth,
+    cycleConfig: FinancialCycleConfig,
+    onSelectCycle: (BudgetCycleMode, Int) -> Unit,
+) {
+    val c = s.v31
+    var customDayText by remember(cycleConfig.customDay) { mutableStateOf(cycleConfig.customDay.toString()) }
+    val (cycleStart, cycleEnd) = remember(currentMonth, cycleConfig) { FinancialCycle.bounds(currentMonth, cycleConfig) }
+    val rangePreview =
+        "${formatLocalDateHuman(cycleStart, s.languageCode)} – ${formatLocalDateHuman(cycleEnd, s.languageCode)}"
+
+    PanelCard(
+        title = c.cycleSectionTitle,
+        icon = Icons.Default.CalendarMonth,
+    ) {
+        Text(
+            text = c.cycleSectionSubtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        StatusPill(
+            label = c.cycleCurrentRange.replace("{range}", rangePreview),
+            accentColor = MaterialTheme.colorScheme.primary,
+            showDot = false,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val presets =
+                listOf(
+                    BudgetCycleMode.CALENDAR_MONTH to c.cycleCalendarMonth,
+                    BudgetCycleMode.PENULTIMATE_BUSINESS_DAY to c.cyclePenultimateBusinessDay,
+                    BudgetCycleMode.LAST_BUSINESS_DAY to c.cycleLastBusinessDay,
+                    BudgetCycleMode.LAST_CALENDAR_DAY to c.cycleLastCalendarDay,
+                    BudgetCycleMode.FIFTH_BUSINESS_DAY to c.cycleFifthBusinessDay,
+                    BudgetCycleMode.DAY_25_BUSINESS to c.cycleDay25,
+                    BudgetCycleMode.DAY_20_BUSINESS to c.cycleDay20,
+                    BudgetCycleMode.DAY_15_BUSINESS to c.cycleDay15,
+                    BudgetCycleMode.DAY_10_BUSINESS to c.cycleDay10,
+                    BudgetCycleMode.DAY_5_BUSINESS to c.cycleDay5,
+                    BudgetCycleMode.CUSTOM_DAY to c.cycleCustomDay,
+                )
+            presets.forEach { (mode, label) ->
+                AppToggleChip(
+                    selected = cycleConfig.mode == mode,
+                    onClick = {
+                        val day = customDayText.toIntOrNull()?.coerceIn(1, 31) ?: cycleConfig.customDay
+                        onSelectCycle(mode, day)
+                    },
+                    text = label,
+                )
+            }
+        }
+        if (cycleConfig.mode == BudgetCycleMode.CUSTOM_DAY) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CompactInput(
+                    value = customDayText,
+                    onValueChange = { customDayText = it.filter(Char::isDigit).take(2) },
+                    label = c.cycleCustomDayLabel,
+                    modifier = Modifier.weight(1f),
+                )
+                CompactPrimaryButton(
+                    text = s.save,
+                    compact = true,
+                    squared = true,
+                    enabled = (customDayText.toIntOrNull() ?: 0) in 1..31,
+                    onClick = {
+                        val day = customDayText.toIntOrNull()?.coerceIn(1, 31) ?: 1
+                        onSelectCycle(BudgetCycleMode.CUSTOM_DAY, day)
+                    },
+                )
+            }
+        }
+        Text(
+            text = c.cycleHolidaysNote,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

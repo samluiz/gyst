@@ -116,9 +116,16 @@ class SqlScheduleRepository(private val holder: DatabaseHolder) : ScheduleReposi
         }
     }
 
-    override suspend fun commitmentsForMonth(yearMonth: YearMonth): Long =
+    override suspend fun commitmentsForMonth(yearMonth: YearMonth): Long {
+        val (from, to) = monthBounds(yearMonth)
+        return commitmentsForDateRange(from, to)
+    }
+
+    override suspend fun commitmentsForDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): Long =
         holder.withDatabase { db ->
-            val (from, to) = monthBounds(yearMonth)
             db.financeQueries.sumDueByMonthAndKinds(
                 fromDate = from.toString(),
                 toDate = to.toString(),

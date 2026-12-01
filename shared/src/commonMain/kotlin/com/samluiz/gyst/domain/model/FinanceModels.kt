@@ -159,6 +159,9 @@ data class MonthlySummary(
     val perCategory: List<CategorySummary>,
     val loggedIncomeCents: Long = 0L,
     val plannedIncomeCents: Long = totalIncomeCents,
+    val goalAllocationCents: Long = 0L,
+    val cycleStartDate: LocalDate? = null,
+    val cycleEndDate: LocalDate? = null,
 )
 
 data class ForecastMonth(
@@ -169,6 +172,10 @@ data class ForecastMonth(
     val recurringCents: Long,
     val expectedSpendCents: Long,
     val expectedFreeBalanceCents: Long,
+    val variableBaselineCents: Long = 0L,
+    val goalAllocationCents: Long = 0L,
+    val realisticSpendCents: Long = expectedSpendCents,
+    val realisticFreeBalanceCents: Long = expectedFreeBalanceCents,
 )
 
 data class MonthComparison(

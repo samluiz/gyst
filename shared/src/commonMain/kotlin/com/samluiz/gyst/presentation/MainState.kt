@@ -10,6 +10,8 @@ import com.samluiz.gyst.domain.service.GoogleSyncState
 import com.samluiz.gyst.domain.usecase.CategoryDrift
 import com.samluiz.gyst.domain.usecase.DailyBurnSample
 import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
+import com.samluiz.gyst.domain.usecase.DetectedRecurringBill
+import com.samluiz.gyst.domain.usecase.GoalProgressSummary
 import com.samluiz.gyst.domain.usecase.OpenCardBillSummary
 
 data class BulkRecategorizePrompt(
@@ -32,6 +34,7 @@ internal fun normalizeThemeMode(mode: String?): String =
 
 data class MainState(
     val currentMonth: YearMonth = YearMonth(2026, 1),
+    val cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
     val summary: MonthlySummary? = null,
     val forecast: List<ForecastMonth> = emptyList(),
     val categories: List<Category> = emptyList(),
@@ -42,11 +45,19 @@ data class MainState(
     val upcomingDues: List<PaymentScheduleItem> = emptyList(),
     val subscriptions: List<Subscription> = emptyList(),
     val installments: List<InstallmentPlan> = emptyList(),
+    val savingsReserves: List<SavingsReserve> = emptyList(),
+    val savingsGoals: List<SavingsGoal> = emptyList(),
+    val goalProgress: List<GoalProgressSummary> = emptyList(),
+    val totalSavedCents: Long = 0L,
+    val totalGoalAllocationPercentBps: Int = 0,
+    val totalGoalAllocationCents: Long = 0L,
+    val variableSpendBaselineCents: Long = 0L,
     val monthHistory: List<YearMonth> = emptyList(),
     val comparison: MonthComparison? = null,
     val categoryDrifts: Map<String, CategoryDrift> = emptyMap(),
     val dailyBurnSeries: List<DailyBurnSample> = emptyList(),
     val detectedInstallments: List<DetectedOpenFinanceInstallment> = emptyList(),
+    val detectedRecurringBills: List<DetectedRecurringBill> = emptyList(),
     val openCardBills: List<OpenCardBillSummary> = emptyList(),
     val recentHistorySummaries: List<MonthlySummary> = emptyList(),
     val bulkRecategorizePrompt: BulkRecategorizePrompt? = null,

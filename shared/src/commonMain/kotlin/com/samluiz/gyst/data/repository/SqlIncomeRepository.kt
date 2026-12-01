@@ -62,9 +62,16 @@ class SqlIncomeRepository(private val holder: DatabaseHolder) : IncomeRepository
             }
         }
 
-    override suspend fun byMonth(yearMonth: YearMonth): List<IncomeEntry> =
+    override suspend fun byMonth(yearMonth: YearMonth): List<IncomeEntry> {
+        val (from, to) = monthBounds(yearMonth)
+        return byDateRange(from, to)
+    }
+
+    override suspend fun byDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): List<IncomeEntry> =
         holder.withDatabase { db ->
-            val (from, to) = monthBounds(yearMonth)
             db.financeQueries.selectIncomeEntriesByMonth(
                 fromDate = from.toString(),
                 toDate = to.toString(),
@@ -80,9 +87,16 @@ class SqlIncomeRepository(private val holder: DatabaseHolder) : IncomeRepository
             }
         }
 
-    override suspend fun monthlyTotal(yearMonth: YearMonth): Long =
+    override suspend fun monthlyTotal(yearMonth: YearMonth): Long {
+        val (from, to) = monthBounds(yearMonth)
+        return totalByDateRange(from, to)
+    }
+
+    override suspend fun totalByDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): Long =
         holder.withDatabase { db ->
-            val (from, to) = monthBounds(yearMonth)
             db.financeQueries.sumIncomeEntriesByMonth(
                 fromDate = from.toString(),
                 toDate = to.toString(),

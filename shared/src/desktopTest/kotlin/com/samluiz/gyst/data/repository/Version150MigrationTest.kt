@@ -89,7 +89,7 @@ class Version150MigrationTest {
 
     private fun verifyMigratedDatabase(databaseUrl: String) {
         openDriver(databaseUrl).use { driver ->
-            assertEquals(10L, GystDatabase.Schema.version)
+            assertEquals(11L, GystDatabase.Schema.version)
             assertEquals(GystDatabase.Schema.version, scalar(driver, "PRAGMA user_version"))
 
             val database = GystDatabase(driver)
@@ -100,6 +100,8 @@ class Version150MigrationTest {
             assertTrue(tables.containsAll(V8_TABLES), "Missing v1.5.0 tables: ${V8_TABLES - tables}")
             assertTrue(tables.containsAll(V9_TABLES), "Missing v1.7.0 tables: ${V9_TABLES - tables}")
             assertTrue("open_finance_imported_tx" in tables, "Missing v2.2.0 open_finance_imported_tx table")
+            assertTrue("savings_goal" in tables, "Missing v3.1.0 savings_goal table")
+            assertTrue("savings_reserve" in tables, "Missing v3.1.0 savings_reserve table")
 
             val indexes = installedObjects(driver, "index")
             assertTrue(indexes.containsAll(V8_INDEXES), "Missing v1.5.0 indexes: ${V8_INDEXES - indexes}")
@@ -108,6 +110,8 @@ class Version150MigrationTest {
                 "idx_open_finance_imported_provider" in indexes,
                 "Missing v2.2.0 idx_open_finance_imported_provider index",
             )
+            assertTrue("idx_savings_reserve_goal" in indexes, "Missing v3.1.0 idx_savings_reserve_goal index")
+            assertTrue("idx_savings_reserve_source" in indexes, "Missing v3.1.0 idx_savings_reserve_source index")
 
             assertNewForeignKeysCascadesAndUniqueness(driver)
             assertCreditCardAndIncomeSupport(driver)

@@ -96,6 +96,7 @@ internal fun DespesasTab(
     onApplyBulkRecategorization: () -> Unit = {},
     onDismissBulkRecategorization: () -> Unit = {},
     onAcceptDetectedInstallment: (DetectedOpenFinanceInstallment) -> Unit = {},
+    onAcceptAllDetectedInstallments: () -> Unit = {},
     onDismissDetectedInstallment: (String) -> Unit = {},
     onIgnoreExpense: (String) -> Unit = {},
 ) {
@@ -185,7 +186,7 @@ internal fun DespesasTab(
                                 ExpensesSection.DESPESAS -> s.expenses
                                 ExpensesSection.RECEITAS -> s.ledger.inflows
                                 ExpensesSection.ASSINATURAS -> s.subscriptions
-                                ExpensesSection.PARCELAMENTOS -> s.installments
+                                ExpensesSection.PARCELAMENTOS -> s.v31.installmentsShortTab
                             }
                         AppToggleChip(
                             selected = index == pagerState.currentPage,
@@ -219,6 +220,7 @@ internal fun DespesasTab(
                             onDismissBulkRecategorization = onDismissBulkRecategorization,
                             detectedInstallments = state.detectedInstallments,
                             onAcceptDetectedInstallment = onAcceptDetectedInstallment,
+                            onAcceptAllDetectedInstallments = onAcceptAllDetectedInstallments,
                             onDismissDetectedInstallment = onDismissDetectedInstallment,
                             hasMoreExpenses = state.hasMoreExpenses,
                             isLoadingMoreExpenses = state.isLoadingMoreExpenses,
@@ -404,6 +406,7 @@ private fun ExpensesSectionList(
     onDismissBulkRecategorization: () -> Unit,
     detectedInstallments: List<DetectedOpenFinanceInstallment>,
     onAcceptDetectedInstallment: (DetectedOpenFinanceInstallment) -> Unit,
+    onAcceptAllDetectedInstallments: () -> Unit,
     onDismissDetectedInstallment: (String) -> Unit,
     hasMoreExpenses: Boolean,
     isLoadingMoreExpenses: Boolean,
@@ -478,6 +481,19 @@ private fun ExpensesSectionList(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (detectedInstallments.size > 1) {
+                            CompactPrimaryButton(
+                                text =
+                                    s.v31.trackAllInstallments.replace(
+                                        "{count}",
+                                        detectedInstallments.size.toString(),
+                                    ),
+                                compact = true,
+                                subtle = true,
+                                squared = true,
+                                onClick = onAcceptAllDetectedInstallments,
+                            )
+                        }
                         CompactPrimaryButton(
                             text = s.v3.addToForecast,
                             compact = true,

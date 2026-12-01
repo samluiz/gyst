@@ -7,6 +7,7 @@ import com.samluiz.gyst.domain.importer.isRefundSignal
 import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.IncomeEntry
+import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.PaymentScheduleItem
 import com.samluiz.gyst.domain.model.RecurrenceType
@@ -14,6 +15,7 @@ import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.model.normalizeTransactionText
+import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
 import kotlinx.datetime.LocalDate
 import kotlin.math.abs
 
@@ -32,15 +34,21 @@ object OpenFinanceTransactionMapper {
         hasConnectedCreditCard: Boolean,
         dueScheduleItems: List<PaymentScheduleItem> = emptyList(),
         commitmentNamesByRefId: Map<String, String> = emptyMap(),
+        today: LocalDate? = null,
     ): List<OpenFinanceReviewItem> {
         val matcher = MerchantCategoryMatcher(existingExpenses, categories)
         val fallbackCategoryId = categories.firstOrNull()?.id
         val seenExternalIds = alreadyImportedExternalIds.toMutableSet()
 
-        // Ignore PENDING authorizations so pre-auths that change ID/date on posting never duplicate.
+        // Ignore PENDING authorizations and future-dated scheduled debits so neither pre-auths
+        // nor scheduled future payments inflate actual posted expenses.
         val posted =
             transactions
-                .filter { it.amountCents > 0L && !it.status.equals("PENDING", ignoreCase = true) }
+                .filter { tx ->
+                    tx.amountCents > 0L &&
+                        !tx.status.equals("PENDING", ignoreCase = true) &&
+                        (today == null || tx.date <= today)
+                }
                 .sortedByDescending { it.date }
 
         val internalTransferIds = detectInternalTransferExternalIds(posted)
@@ -109,6 +117,122 @@ object OpenFinanceTransactionMapper {
                 matchedScheduleItemId = matchedSchedule?.id,
             )
         }
+    }
+
+    /**
+     * Extracts future-dated scheduled bank debits (`date > today`, e.g. `Pagamento agendado`) so
+     * they surface in Upcoming Bills without being counted as already-spent expenses.
+     */
+    fun extractUpcomingScheduledDebits(
+        transactions: List<OpenFinanceTransaction>,
+        today: LocalDate,
+        hasConnectedCreditCard: Boolean,
+    ): List<OpenFinanceUpcomingDebit> =
+        transactions
+            .asSequence()
+            .filter { tx ->
+                tx.amountCents > 0L &&
+                    tx.date > today &&
+                    tx.accountType == OpenFinanceAccountType.BANK &&
+                    tx.direction == OpenFinanceDirection.DEBIT &&
+                    !isInvoicePaymentNoise(tx, isCreditAccount = false, hasConnectedCreditCard = hasConnectedCreditCard) &&
+                    !isExplicitInternalTransferSignal(tx.description)
+            }
+            .distinctBy { it.externalId }
+            .sortedBy { it.date }
+            .map { tx ->
+                OpenFinanceUpcomingDebit(
+                    externalId = tx.externalId,
+                    accountId = tx.accountId,
+                    institutionName = tx.institutionName,
+                    date = tx.date,
+                    description = tx.description.trim().ifBlank { tx.institutionName },
+                    amountCents = tx.amountCents,
+                )
+            }
+            .toList()
+
+    /**
+     * Detects active credit card installments directly from Pluggy's structured `creditCardMetadata`
+     * across BOTH `POSTED` and `PENDING` transactions (so future installments exposed by Brazilian
+     * banks as `PENDING` are captured for forecasting without entering posted expenses).
+     */
+    fun detectStructuredInstallments(
+        transactions: List<OpenFinanceTransaction>,
+        existingPlans: List<InstallmentPlan>,
+        accountsById: Map<String, OpenFinanceAccount>,
+        fallbackCategoryId: String?,
+        currentMonth: YearMonth,
+    ): List<DetectedOpenFinanceInstallment> {
+        val fallbackCat = fallbackCategoryId ?: return emptyList()
+        val existingNorm =
+            existingPlans
+                .filter { it.active }
+                .map { normalizeTransactionText(it.name) to it.monthlyAmountCents }
+        val byKey = linkedMapOf<String, DetectedOpenFinanceInstallment>()
+
+        transactions
+            .filter {
+                it.accountType == OpenFinanceAccountType.CREDIT &&
+                    it.direction == OpenFinanceDirection.DEBIT &&
+                    it.amountCents > 0L
+            }
+            .sortedByDescending { it.date }
+            .forEach { tx ->
+                val rawDesc = formatDisplayDescription(tx)
+                val parsedPair =
+                    if (tx.installmentNumber != null && tx.totalInstallments != null) {
+                        tx.installmentNumber to tx.totalInstallments
+                    } else {
+                        val m = STRUCTURED_INSTALLMENT_REGEX.find(rawDesc) ?: return@forEach
+                        val n = (m.groupValues[1].ifBlank { m.groupValues[3] }).toIntOrNull() ?: return@forEach
+                        val t = (m.groupValues[2].ifBlank { m.groupValues[4] }).toIntOrNull() ?: return@forEach
+                        n to t
+                    }
+                val num = parsedPair.first
+                val total = parsedPair.second
+                if (total < 2 || total > 48 || num < 1 || num >= total) return@forEach
+
+                val cleanName =
+                    rawDesc
+                        .replace(STRUCTURED_INSTALLMENT_REGEX, "")
+                        .replace(Regex("\\s{2,}"), " ")
+                        .trim(' ', '-', '/', '(', ')')
+                        .ifBlank { tx.description }
+                val normName = normalizeTransactionText(cleanName)
+                val txMonth = YearMonth.fromDate(tx.date)
+                val startMonth = txMonth.plusMonths(-(num - 1))
+                val endMonth = startMonth.plusMonths(total - 1)
+                if (endMonth < currentMonth) return@forEach
+
+                val alreadyTracked =
+                    existingNorm.any { (existingName, existingAmount) ->
+                        (existingName == normName || existingName.contains(normName) || normName.contains(existingName)) &&
+                            abs(existingAmount - tx.amountCents) <= SCHEDULE_AMOUNT_TOLERANCE_CENTS
+                    }
+                if (alreadyTracked) return@forEach
+
+                val remaining =
+                    ((endMonth.year - currentMonth.year) * 12 + (endMonth.month - currentMonth.month) + 1)
+                        .coerceIn(1, total)
+                val key = "$normName|$total|${tx.amountCents}"
+                if (key !in byKey) {
+                    byKey[key] =
+                        DetectedOpenFinanceInstallment(
+                            key = key,
+                            name = cleanName,
+                            monthlyAmountCents = tx.amountCents,
+                            currentInstallment = num,
+                            totalInstallments = total,
+                            remainingInstallments = remaining,
+                            startYearMonth = startMonth,
+                            endYearMonth = endMonth,
+                            categoryId = fallbackCat,
+                            creditCardId = accountsById[tx.accountId]?.mappedCreditCardId,
+                        )
+                }
+            }
+        return byKey.values.toList()
     }
 
     /**
@@ -315,6 +439,8 @@ object OpenFinanceTransactionMapper {
             "payment received",
         )
 
+    private val STRUCTURED_INSTALLMENT_REGEX = Regex("(?:\\((\\d{1,2})/(\\d{1,2})\\)|\\b(\\d{1,2})/(\\d{1,2})\\b)")
+
     private val BANK_INVOICE_PAYMENT_SIGNALS =
         listOf(
             "pagamento de fatura",
@@ -323,6 +449,21 @@ object OpenFinanceTransactionMapper {
             "fatura cartao",
             "fatura do cartao",
             "pagamento cartao",
+            "pagamento cartoes",
+            "pagto cartao",
+            "pgto cartao",
+            "pag cartao",
+            "boleto cartao",
+            "boleto cartoes",
+            "cartoes caixa",
+            "fatura nubank",
+            "fatura itau",
+            "fatura inter",
+            "fatura mercado pago",
+            "fatura c6",
+            "fatura bradesco",
+            "fatura santander",
+            "fatura caixa",
             "credit card payment",
         )
 

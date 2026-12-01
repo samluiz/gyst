@@ -14,6 +14,7 @@ enum class MainTab {
 
 enum class PlanningSection {
     FUTURE,
+    GOALS,
     ADVISOR,
 }
 

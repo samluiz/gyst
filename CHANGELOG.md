@@ -2,6 +2,25 @@
 
 All notable changes are documented here. Versions follow Semantic Versioning.
 
+## [3.1.0] - 2026-12-01
+
+### Added
+
+- **Brazilian Payday Financial Cycle (`Profile`):** align your monthly budget cycle to when your paycheck actually arrives (`Penúltimo dia útil`, `Último dia útil`, `Último dia do mês`, `5º dia útil`, common fixed paydays `Dia 5/10/15/20/25`, or `Dia personalizado`), accounting for weekends and all Brazilian national & FEBRABAN banking holidays (including Consciência Negra, Carnival, Good Friday, and Corpus Christi). Displays the active cycle date range in the header and powers pace-adjusted category drift and cycle-to-date monthly comparisons.
+- **Savings, Investments & Financial Goals (`Planning → Goals` / `Patrimônio & Metas`):**
+  - SQLDelight schema v11 (`10.sqm`) adding `savings_reserve` and `savings_goal`.
+  - Automatically syncs Pluggy `GET /investments`, savings accounts (`SAVINGS_ACCOUNT`), and automatic bank reserves (`automaticallyInvestedBalance`, e.g. Nubank Caixinhas / RDB) alongside **manual reserves** (partner/family savings, physical cash, external brokerages).
+  - Create goals (`Emergency Fund`, `Car`, `Home`, `PC / Tech`, `Videogame`, `Travel`, `Education`, `Retirement`, `Custom`), link reserves directly to goals, dedicate a monthly `%` of your budget (integer basis points, deducted cleanly from monthly & 12-month available cash), track ETA & deadline monthly gaps, and feed full patrimony & goals data into the **AI Financial Consultant (`advisor-v3`)**.
+- **Real Brazilian Bank Names & Brand Badges:** automatically resolves bank identities behind `MeuPluggy` proxy items with crisp offline brand badges (`Nubank`, `Itaú`, `Caixa`, `Mercado Pago`, `Inter`, `Bradesco`, `Santander`, `BB`, `C6`, `BTG`, `PicPay`, `XP`, etc.) plus a 1-tap bank picker in Open Finance settings.
+- **Realistic 12-Month Forecast & Recurring Bill Detection:** adds a `Realistic` vs `Fixed only` forecast toggle (incorporating trailing 3-cycle median variable spend + monthly goal allocations), auto-detects repeating monthly bills from Open Finance history with 1-tap tracking, fetches Pluggy `GET /bills` & `creditData` closing/due dates, auto-links credit cards, and detects structured `creditCardMetadata` installments across both `POSTED` and `PENDING` card transactions with 1-tap bulk tracking.
+
+### Fixed
+
+- Fixed `ComputeCashFlowForecastUseCase` allowing small interest/refund credits (e.g. `R$ 0,01`) to override carried-forward monthly income.
+- Fixed future-dated scheduled bank debits (e.g. `Pagamento agendado`) being imported as already-spent expenses—they now stay out of spent totals and surface in `Upcoming bills`.
+- Expanded invoice-payment noise filtering to block Caixa/bank card-bill boleto payments (`Pagamento de boleto CARTOES C...`) from double-counting.
+- Filtered past completed installments out of `Commitment relief` (`Eventos de alívio`), fixed Day 1–2 `-99%` category drift noise, and fixed mobile sub-tab clipping on `Expenses`.
+
 ## [3.0.0] - 2026-12-01
 
 ### Added

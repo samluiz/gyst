@@ -279,6 +279,7 @@ fun GystRoot() {
                                                 onRebuildFromOpenFinance = {
                                                     store.rebuildLedgerFromOpenFinance(s.openFinance.rebuildDoneInfo)
                                                 },
+                                                onSetItemBrand = store::setOpenFinanceItemBrand,
                                                 onImportCompleted = store::refresh,
                                             )
                                         AppDestination.DetectionSettings ->
@@ -317,9 +318,21 @@ fun GystRoot() {
                                         else -> Unit
                                     }
                                 } else {
+                                    val cycleRangeHint =
+                                        if (state.cycleConfig.isCustomCycle) {
+                                            val (start, end) =
+                                                com.samluiz.gyst.domain.model.FinancialCycle.bounds(
+                                                    state.currentMonth,
+                                                    state.cycleConfig,
+                                                )
+                                            "${formatLocalDateHuman(start, s.languageCode)} – ${formatLocalDateHuman(end, s.languageCode)}"
+                                        } else {
+                                            null
+                                        }
                                     Header(
                                         s = s,
                                         month = capitalizeFirst(formatYearMonthHuman(state.currentMonth, s.languageCode)),
+                                        cycleRangeHint = cycleRangeHint,
                                         onPrev = store::goToPreviousMonth,
                                         onNext = store::goToNextMonth,
                                         onToday = store::goToCurrentMonth,
@@ -354,6 +367,10 @@ fun GystRoot() {
                                                             pendingExpensesCardFilter = cardId
                                                             despesasSectionIndex = 0
                                                             navigator.selectTab(MainTab.EXPENSES)
+                                                        },
+                                                        onOpenGoals = {
+                                                            navigator.selectTab(MainTab.PLANNING)
+                                                            navigator.selectPlanningSection(PlanningSection.GOALS)
                                                         },
                                                     )
                                                 MainTab.EXPENSES ->
@@ -413,6 +430,11 @@ fun GystRoot() {
                                                                 s.v3.installmentAddedDone,
                                                             )
                                                         },
+                                                        onAcceptAllDetectedInstallments = {
+                                                            store.acceptAllDetectedInstallments(
+                                                                s.v31.allInstallmentsAddedDone,
+                                                            )
+                                                        },
                                                         onDismissDetectedInstallment = store::dismissDetectedInstallment,
                                                         onIgnoreExpense = { expenseId ->
                                                             store.ignoreExpense(expenseId, s.v3.ignoreTransactionDone)
@@ -434,6 +456,19 @@ fun GystRoot() {
                                                         onRetryAdvisorMessage = store::retryAdvisorMessage,
                                                         onCancelAdvisorResponse = store::cancelAdvisorResponse,
                                                         onDisconnectAdvisor = store::disconnectAdvisor,
+                                                        onSaveReserve = store::saveManualReserve,
+                                                        onLinkReserveToGoal = store::linkReserveToGoal,
+                                                        onDeleteReserve = store::deleteReserve,
+                                                        onSaveGoal = store::saveGoal,
+                                                        onContributeToGoal = store::contributeToGoal,
+                                                        onDeleteGoal = store::deleteGoal,
+                                                        onAcceptDetectedRecurringBill = { bill ->
+                                                            store.acceptDetectedRecurringBill(
+                                                                bill,
+                                                                s.v31.recurringTrackedDone,
+                                                            )
+                                                        },
+                                                        onDismissDetectedRecurringBill = store::dismissDetectedRecurringBill,
                                                     )
                                                 MainTab.PROFILE ->
                                                     ProfileTab(
@@ -442,6 +477,7 @@ fun GystRoot() {
                                                         automaticDetectionState = automaticDetectionState,
                                                         onSetLanguage = store::setLanguage,
                                                         onSetTheme = store::setThemeMode,
+                                                        onSetFinancialCycle = store::setFinancialCycle,
                                                         onCheckForUpdates = store::checkForUpdates,
                                                         onStartUpdate = store::startUpdate,
                                                         onSignInGoogle = store::signInGoogle,
@@ -537,13 +573,14 @@ fun GystRoot() {
 private fun Header(
     s: AppStrings,
     month: String,
+    cycleRangeHint: String? = null,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onToday: () -> Unit,
     showMonthSelector: Boolean,
 ) {
     val logoFont = FontFamily(Font(Res.font.OpenspaceRegular))
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier =
                 Modifier
@@ -561,41 +598,53 @@ private fun Header(
                     ),
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Row(
+            Column(
                 modifier = Modifier.alpha(if (showMonthSelector) 1f else 0f),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                IconCompactButton(
-                    onClick = { if (showMonthSelector) onPrev() },
-                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "previous",
-                    enabled = showMonthSelector,
-                    compact = true,
-                    subtle = true,
-                )
-                Text(
-                    month,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                CompactPrimaryButton(
-                    text = s.currentMonth,
-                    compact = true,
-                    subtle = true,
-                    squared = true,
-                    enabled = showMonthSelector,
-                    onClick = { if (showMonthSelector) onToday() },
-                )
-                IconCompactButton(
-                    onClick = { if (showMonthSelector) onNext() },
-                    icon = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = "next",
-                    enabled = showMonthSelector,
-                    compact = true,
-                    subtle = true,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconCompactButton(
+                        onClick = { if (showMonthSelector) onPrev() },
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "previous",
+                        enabled = showMonthSelector,
+                        compact = true,
+                        subtle = true,
+                    )
+                    Text(
+                        month,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                    CompactPrimaryButton(
+                        text = s.currentMonth,
+                        compact = true,
+                        subtle = true,
+                        squared = true,
+                        enabled = showMonthSelector,
+                        onClick = { if (showMonthSelector) onToday() },
+                    )
+                    IconCompactButton(
+                        onClick = { if (showMonthSelector) onNext() },
+                        icon = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "next",
+                        enabled = showMonthSelector,
+                        compact = true,
+                        subtle = true,
+                    )
+                }
+                if (showMonthSelector && cycleRangeHint != null) {
+                    Text(
+                        text = cycleRangeHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
         HairlineDivider()

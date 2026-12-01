@@ -52,6 +52,7 @@ private val sharedModule =
         single<NotificationIngestionRepository> { SqlNotificationIngestionRepository(get()) }
         single<MonitoredApplicationRepository> { SqlMonitoredApplicationRepository(get()) }
         single<OpenFinanceRepository> { SqlOpenFinanceRepository(get()) }
+        single<SavingsRepository> { SqlSavingsRepository(get()) }
         single<OpenFinanceProvider> { PluggyOpenFinanceClient() }
         single<OpenFinanceSyncService> {
             DefaultOpenFinanceSyncService(
@@ -66,6 +67,7 @@ private val sharedModule =
                 scheduleRepository = get(),
                 subscriptionRepository = get(),
                 installmentRepository = get(),
+                savingsRepository = get(),
             )
         }
         single<AiProviderClient> { OpenAiCompatibleProviderClient() }
@@ -136,6 +138,7 @@ private val sharedModule =
                 computeMonthlySummaryUseCase = get(),
                 computeCashFlowForecastUseCase = get(),
                 openFinanceSyncService = get(),
+                savingsRepository = get(),
             )
         }
         single {
@@ -168,6 +171,7 @@ private val sharedModule =
                 computeMonthlySummaryUseCase = get(),
                 computeCashFlowForecastUseCase = get(),
                 handleMonthRolloverUseCase = get(),
+                savingsRepository = get(),
             )
         }
     }

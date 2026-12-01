@@ -1,9 +1,12 @@
 package com.samluiz.gyst.data.openfinance
 
+import com.samluiz.gyst.domain.openfinance.BrazilianBankBrand
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
+import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBill
 import com.samluiz.gyst.domain.openfinance.OpenFinanceDirection
 import com.samluiz.gyst.domain.openfinance.OpenFinanceErrorCode
+import com.samluiz.gyst.domain.openfinance.OpenFinanceInvestment
 import com.samluiz.gyst.domain.openfinance.OpenFinanceItemInfo
 import com.samluiz.gyst.domain.openfinance.OpenFinanceProvider
 import com.samluiz.gyst.domain.openfinance.OpenFinanceProviderException
@@ -121,11 +124,13 @@ class PluggyOpenFinanceClient(
                 ?.contentOrNull
                 ?.takeIf(String::isNotBlank)
                 ?: itemId.take(8)
+        val resolvedBrand = BrazilianBankBrand.resolveFromHints(listOf(institutionName))
         return OpenFinanceItemInfo(
             itemId = root["id"]?.jsonPrimitive?.contentOrNull ?: itemId,
-            institutionName = institutionName,
+            institutionName = resolvedBrand?.displayName ?: institutionName,
             status = resolvedStatus,
             lastUpdatedAtIso = root["lastUpdatedAt"]?.jsonPrimitive?.contentOrNull,
+            brandId = resolvedBrand?.id,
         )
     }
 
@@ -155,19 +160,47 @@ class PluggyOpenFinanceClient(
                     "CREDIT" -> OpenFinanceAccountType.CREDIT
                     else -> OpenFinanceAccountType.OTHER
                 }
+            val subtype = obj["subtype"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
             val marketingName = obj["marketingName"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
             val rawName = obj["name"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
-            val displayName = marketingName ?: rawName ?: item.institutionName
+            val displayName = marketingName ?: rawName ?: item.displayLabel
             val balanceCents = obj["balance"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+            val bankData = obj["bankData"]?.asObjectOrNull()
+            val creditData = obj["creditData"]?.asObjectOrNull()
+            val autoInvestedCents =
+                bankData?.get("automaticallyInvestedBalance")?.asPrimitiveOrNull()?.contentOrNull
+                    ?.let(::parseExactJsonDecimalToCents)
+                    ?.takeIf { it > 0L }
+            val creditCloseDay =
+                creditData?.get("balanceCloseDate")?.asPrimitiveOrNull()?.contentOrNull
+                    ?.takeIf { it.length >= 10 }
+                    ?.let { runCatching { LocalDate.parse(it.substring(0, 10)).day }.getOrNull() }
+            val creditDueDay =
+                creditData?.get("balanceDueDate")?.asPrimitiveOrNull()?.contentOrNull
+                    ?.takeIf { it.length >= 10 }
+                    ?.let { runCatching { LocalDate.parse(it.substring(0, 10)).day }.getOrNull() }
+            val creditLimitCents =
+                creditData?.get("creditLimit")?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+            val availableCreditLimitCents =
+                creditData?.get("availableCreditLimit")?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+            val number =
+                obj["number"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+                    ?: bankData?.get("transferNumber")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
             OpenFinanceAccount(
                 id = accountId,
                 itemId = item.itemId,
-                institutionName = item.institutionName,
+                institutionName = item.displayLabel,
                 name = displayName,
-                number = obj["number"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank),
+                number = number,
                 type = accountType,
+                subtype = subtype,
                 balanceCents = balanceCents,
                 currencyCode = obj["currencyCode"]?.jsonPrimitive?.contentOrNull ?: "BRL",
+                creditClosingDay = creditCloseDay,
+                creditDueDay = creditDueDay,
+                creditLimitCents = creditLimitCents,
+                availableCreditLimitCents = availableCreditLimitCents,
+                autoInvestedBalanceCents = autoInvestedCents,
             )
         }
     }
@@ -241,6 +274,97 @@ class PluggyOpenFinanceClient(
             AppLogger.w(TAG, "Upstream item refresh skipped for $itemId: ${error.message}")
         }
     }
+
+    override suspend fun fetchInvestments(
+        apiKey: String,
+        item: OpenFinanceItemInfo,
+    ): List<OpenFinanceInvestment> =
+        runCatching {
+            val response =
+                httpClient.get("$baseUrl/investments") {
+                    header(HEADER_API_KEY, apiKey)
+                    header(HttpHeaders.Accept, "application/json")
+                    parameter("itemId", item.itemId)
+                }
+            if (!response.status.isSuccess()) return@runCatching emptyList()
+            val root = json.parseToJsonElement(response.bodyAsText()).jsonObject
+            val results = root["results"]?.jsonArray ?: return@runCatching emptyList()
+            results.mapNotNull { element ->
+                val obj = element.asObjectOrNull() ?: return@mapNotNull null
+                val invId = obj["id"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val name = obj["name"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val balanceCents =
+                    obj["balance"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+                        ?: obj["amount"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+                        ?: return@mapNotNull null
+                if (balanceCents <= 0L) return@mapNotNull null
+                val grossCents = obj["amount"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+                val dueDate =
+                    obj["dueDate"]?.asPrimitiveOrNull()?.contentOrNull
+                        ?.takeIf { it.length >= 10 }
+                        ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
+                OpenFinanceInvestment(
+                    id = invId,
+                    itemId = item.itemId,
+                    institutionName = item.displayLabel,
+                    name = name,
+                    type = obj["type"]?.asPrimitiveOrNull()?.contentOrNull ?: "OTHER",
+                    subtype = obj["subtype"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank),
+                    balanceCents = balanceCents,
+                    grossAmountCents = grossCents,
+                    currencyCode = obj["currencyCode"]?.asPrimitiveOrNull()?.contentOrNull ?: "BRL",
+                    dueDate = dueDate,
+                )
+            }
+        }.getOrElse { error ->
+            AppLogger.w(TAG, "Investments fetch skipped for ${item.itemId}: ${error.message}")
+            emptyList()
+        }
+
+    override suspend fun fetchCreditBills(
+        apiKey: String,
+        account: OpenFinanceAccount,
+    ): List<OpenFinanceCreditBill> =
+        runCatching {
+            val response =
+                httpClient.get("$baseUrl/bills") {
+                    header(HEADER_API_KEY, apiKey)
+                    header(HttpHeaders.Accept, "application/json")
+                    parameter("accountId", account.id)
+                }
+            if (!response.status.isSuccess()) return@runCatching emptyList()
+            val root = json.parseToJsonElement(response.bodyAsText()).jsonObject
+            val results = root["results"]?.jsonArray ?: return@runCatching emptyList()
+            results.mapNotNull { element ->
+                val obj = element.asObjectOrNull() ?: return@mapNotNull null
+                val billId = obj["id"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val dueDate =
+                    obj["dueDate"]?.asPrimitiveOrNull()?.contentOrNull
+                        ?.takeIf { it.length >= 10 }
+                        ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
+                        ?: return@mapNotNull null
+                val totalCents =
+                    obj["totalAmount"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+                        ?: return@mapNotNull null
+                val minCents =
+                    obj["minimumPaymentAmount"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+                val closingDate =
+                    obj["closingDate"]?.asPrimitiveOrNull()?.contentOrNull
+                        ?.takeIf { it.length >= 10 }
+                        ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
+                OpenFinanceCreditBill(
+                    id = billId,
+                    accountId = account.id,
+                    dueDate = dueDate,
+                    closingDate = closingDate,
+                    totalAmountCents = abs(totalCents),
+                    minimumPaymentCents = minCents?.let(::abs),
+                )
+            }.sortedByDescending { it.dueDate }
+        }.getOrElse { error ->
+            AppLogger.w(TAG, "Credit bills fetch skipped for ${account.id}: ${error.message}")
+            emptyList()
+        }
 
     private fun parseTransaction(
         element: JsonElement,

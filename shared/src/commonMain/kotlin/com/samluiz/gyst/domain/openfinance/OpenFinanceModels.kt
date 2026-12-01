@@ -2,6 +2,7 @@ package com.samluiz.gyst.domain.openfinance
 
 import com.samluiz.gyst.domain.importer.StatementRowKind
 import com.samluiz.gyst.domain.model.PaymentMethod
+import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
 import kotlinx.datetime.LocalDate
 
 enum class LedgerMode {
@@ -38,7 +39,12 @@ data class OpenFinanceItemInfo(
     val institutionName: String,
     val status: String,
     val lastUpdatedAtIso: String? = null,
-)
+    val brandId: String? = null,
+    val customLabel: String? = null,
+) {
+    val displayLabel: String
+        get() = customLabel?.takeIf(String::isNotBlank) ?: institutionName
+}
 
 data class OpenFinanceAccount(
     val id: String,
@@ -47,10 +53,47 @@ data class OpenFinanceAccount(
     val name: String,
     val number: String? = null,
     val type: OpenFinanceAccountType,
+    val subtype: String? = null,
     val balanceCents: Long? = null,
     val currencyCode: String = "BRL",
     val enabled: Boolean = true,
     val mappedCreditCardId: String? = null,
+    val creditClosingDay: Int? = null,
+    val creditDueDay: Int? = null,
+    val creditLimitCents: Long? = null,
+    val availableCreditLimitCents: Long? = null,
+    val autoInvestedBalanceCents: Long? = null,
+)
+
+data class OpenFinanceInvestment(
+    val id: String,
+    val itemId: String,
+    val institutionName: String,
+    val name: String,
+    val type: String,
+    val subtype: String? = null,
+    val balanceCents: Long,
+    val grossAmountCents: Long? = null,
+    val currencyCode: String = "BRL",
+    val dueDate: LocalDate? = null,
+)
+
+data class OpenFinanceCreditBill(
+    val id: String,
+    val accountId: String,
+    val dueDate: LocalDate,
+    val closingDate: LocalDate? = null,
+    val totalAmountCents: Long,
+    val minimumPaymentCents: Long? = null,
+)
+
+data class OpenFinanceUpcomingDebit(
+    val externalId: String,
+    val accountId: String,
+    val institutionName: String,
+    val date: LocalDate,
+    val description: String,
+    val amountCents: Long,
 )
 
 data class OpenFinanceTransaction(
@@ -113,6 +156,10 @@ data class OpenFinanceSyncState(
     val config: OpenFinanceConfig = OpenFinanceConfig(),
     val items: List<OpenFinanceItemInfo> = emptyList(),
     val accounts: List<OpenFinanceAccount> = emptyList(),
+    val investments: List<OpenFinanceInvestment> = emptyList(),
+    val creditBills: List<OpenFinanceCreditBill> = emptyList(),
+    val upcomingScheduledDebits: List<OpenFinanceUpcomingDebit> = emptyList(),
+    val detectedInstallments: List<DetectedOpenFinanceInstallment> = emptyList(),
     val pendingReview: List<OpenFinanceReviewItem> = emptyList(),
     val isConnecting: Boolean = false,
     val isSyncing: Boolean = false,

@@ -40,10 +40,12 @@ import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.domain.importer.StatementRowKind
 import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.CreditCard
+import com.samluiz.gyst.domain.openfinance.BrazilianBankBrand
 import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import com.samluiz.gyst.domain.openfinance.OpenFinanceErrorCode
+import com.samluiz.gyst.domain.openfinance.OpenFinanceItemInfo
 import com.samluiz.gyst.domain.openfinance.OpenFinanceReviewItem
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncState
@@ -64,6 +66,7 @@ internal fun OpenFinanceRoute(
     onSyncNow: () -> Unit,
     onSyncFullHistory: () -> Unit,
     onRebuildFromOpenFinance: () -> Unit,
+    onSetItemBrand: (String, String?, String?) -> Unit = { _, _, _ -> },
     onImportCompleted: () -> Unit,
 ) {
     val state by service.state.collectAsState()
@@ -96,6 +99,7 @@ internal fun OpenFinanceRoute(
         onSetLiveSync = onSetLiveSync,
         onSetAccountEnabled = { id, enabled -> scope.launch { service.setAccountEnabled(id, enabled) } },
         onMapCreditCard = { accountId, cardId -> scope.launch { service.mapAccountCreditCard(accountId, cardId) } },
+        onSetItemBrand = onSetItemBrand,
         onSyncNow = onSyncNow,
         onSyncFullHistory = onSyncFullHistory,
         onRebuildFromOpenFinance = onRebuildFromOpenFinance,
@@ -128,6 +132,7 @@ private fun OpenFinanceScreen(
     onSetLiveSync: (Boolean) -> Unit,
     onSetAccountEnabled: (String, Boolean) -> Unit,
     onMapCreditCard: (String, String?) -> Unit,
+    onSetItemBrand: (String, String?, String?) -> Unit,
     onSyncNow: () -> Unit,
     onSyncFullHistory: () -> Unit,
     onRebuildFromOpenFinance: () -> Unit,
@@ -144,6 +149,7 @@ private fun OpenFinanceScreen(
     var clientSecret by remember { mutableStateOf("") }
     var itemIdsText by remember(config.itemIds) { mutableStateOf(config.itemIds.joinToString("\n")) }
     var showRebuildConfirm by remember { mutableStateOf(false) }
+    var identifyingItem by remember { mutableStateOf<OpenFinanceItemInfo?>(null) }
     val categoryById = remember(categories) { categories.associateBy { it.id } }
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -395,8 +401,19 @@ private fun OpenFinanceScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                state.items.forEach { item -> BankHealthPill(s = s, item = item) }
+                                state.items.forEach { item ->
+                                    BankHealthPill(
+                                        s = s,
+                                        item = item,
+                                        onClick = { identifyingItem = item },
+                                    )
+                                }
                             }
+                            Text(
+                                text = s.v31.identifyBankHint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             HairlineDivider()
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -443,6 +460,57 @@ private fun OpenFinanceScreen(
                     onRebuildFromOpenFinance()
                 },
             )
+        }
+    }
+
+    identifyingItem?.let { item ->
+        var customLabel by remember(item) { mutableStateOf(item.customLabel.orEmpty()) }
+        AppDialog(
+            title = "${s.v31.identifyBankTitle} • ${item.itemId.take(8)}",
+            onClose = { identifyingItem = null },
+            closeLabel = s.close,
+            maxWidth = 460.dp,
+            onDismissRequest = { identifyingItem = null },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = s.v31.identifyBankHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BrazilianBankBrand.entries.forEach { brand ->
+                        AppToggleChip(
+                            selected = item.brandId == brand.id,
+                            onClick = {
+                                onSetItemBrand(item.itemId, brand.displayName, brand.id)
+                                identifyingItem = null
+                            },
+                            text = brand.displayName,
+                        )
+                    }
+                }
+                CompactInput(
+                    value = customLabel,
+                    onValueChange = { customLabel = it },
+                    label = s.v31.customBankLabel,
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    CompactPrimaryButton(
+                        text = s.save,
+                        compact = true,
+                        squared = true,
+                        enabled = customLabel.trim().isNotEmpty(),
+                        onClick = {
+                            onSetItemBrand(item.itemId, customLabel.trim(), item.brandId)
+                            identifyingItem = null
+                        },
+                    )
+                }
+            }
         }
     }
 }

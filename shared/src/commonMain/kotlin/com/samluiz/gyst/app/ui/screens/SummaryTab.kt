@@ -36,14 +36,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
-import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import com.samluiz.gyst.domain.openfinance.OpenFinanceItemInfo
+import com.samluiz.gyst.domain.usecase.GoalProgressSummary
 import com.samluiz.gyst.domain.usecase.OpenCardBillSummary
-import com.samluiz.gyst.domain.usecase.monthBounds
 import com.samluiz.gyst.presentation.MainState
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -60,6 +60,7 @@ internal fun ResumoTab(
     onOpenOpenFinance: () -> Unit = {},
     onOpenReplan: () -> Unit = {},
     onOpenCardExpenses: (String) -> Unit = {},
+    onOpenGoals: () -> Unit = {},
 ) {
     val summary = state.summary
     var budgetCentsDigits by remember(state.currentMonth, summary?.plannedIncomeCents, summary?.totalIncomeCents) {
@@ -73,7 +74,8 @@ internal fun ResumoTab(
     val budget = summary?.totalIncomeCents ?: 0L
     val expenses = summary?.spentTotalCents ?: 0L
     val billings = summary?.commitmentsCents ?: 0L
-    val remaining = budget - (expenses + billings)
+    val goalAllocation = summary?.goalAllocationCents ?: state.totalGoalAllocationCents
+    val remaining = summary?.remainingTotalCents ?: (budget - (expenses + billings + goalAllocation))
     val loggedIncome = summary?.loggedIncomeCents ?: 0L
     val plannedIncome = summary?.plannedIncomeCents ?: 0L
 
@@ -87,12 +89,18 @@ internal fun ResumoTab(
             else -> null
         }
 
+    val todayDate = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date }
+    val activeCycleMonth = remember(todayDate, state.cycleConfig) { FinancialCycle.cycleMonthForDate(todayDate, state.cycleConfig) }
+    val isActiveCycle = state.currentMonth == activeCycleMonth
+    val (elapsedCycleDays, totalCycleDays) =
+        remember(state.currentMonth, todayDate, state.cycleConfig) {
+            FinancialCycle.elapsedAndTotalDays(state.currentMonth, todayDate, state.cycleConfig)
+        }
+
     val dailyPaceHint =
-        remember(state.currentMonth, remaining, s.ledger.dailySafeSpend) {
-            val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
-            if (YearMonth.fromDate(today) == state.currentMonth && remaining > 0L) {
-                val lastDay = monthBounds(state.currentMonth).second.day
-                val remainingDays = (lastDay - today.day + 1).coerceAtLeast(1)
+        remember(isActiveCycle, elapsedCycleDays, totalCycleDays, remaining, s.ledger.dailySafeSpend) {
+            if (isActiveCycle && remaining > 0L) {
+                val remainingDays = (totalCycleDays - elapsedCycleDays + 1).coerceAtLeast(1)
                 "${s.ledger.dailySafeSpend}: ${formatBrl(remaining / remainingDays)}"
             } else {
                 null
@@ -151,6 +159,7 @@ internal fun ResumoTab(
                             budget = budget,
                             expenses = expenses,
                             billings = billings,
+                            goalAllocation = goalAllocation,
                             remaining = remaining,
                             incomeClarityHint = incomeClarityHint,
                             dailyPaceHint = dailyPaceHint,
@@ -202,6 +211,16 @@ internal fun ResumoTab(
                             )
                         }
                     }
+                    if (state.totalSavedCents > 0L || state.goalProgress.isNotEmpty()) {
+                        item {
+                            PatrimonySummarySection(
+                                s = s,
+                                totalSavedCents = state.totalSavedCents,
+                                goalProgress = state.goalProgress,
+                                onOpenGoals = onOpenGoals,
+                            )
+                        }
+                    }
                     if (state.openCardBills.isNotEmpty()) {
                         item {
                             OpenCardBillsSection(
@@ -211,7 +230,7 @@ internal fun ResumoTab(
                             )
                         }
                     }
-                    if (dueSchedules.isNotEmpty()) {
+                    if (dueSchedules.isNotEmpty() || state.openFinance.upcomingScheduledDebits.isNotEmpty()) {
                         item {
                             UpcomingBillsSection(
                                 s = s,
@@ -222,7 +241,13 @@ internal fun ResumoTab(
                         }
                     }
                     state.comparison?.let { comparison ->
-                        item { MonthComparisonSection(s = s, comparison = comparison) }
+                        item {
+                            MonthComparisonSection(
+                                s = s,
+                                comparison = comparison,
+                                paceDay = if (isActiveCycle) elapsedCycleDays else null,
+                            )
+                        }
                     }
                 }
             }
@@ -247,6 +272,7 @@ internal fun ResumoTab(
                         budget = budget,
                         expenses = expenses,
                         billings = billings,
+                        goalAllocation = goalAllocation,
                         remaining = remaining,
                         incomeClarityHint = incomeClarityHint,
                         dailyPaceHint = dailyPaceHint,
@@ -261,6 +287,16 @@ internal fun ResumoTab(
                             editingIncome = false
                         },
                     )
+                }
+                if (state.totalSavedCents > 0L || state.goalProgress.isNotEmpty()) {
+                    item {
+                        PatrimonySummarySection(
+                            s = s,
+                            totalSavedCents = state.totalSavedCents,
+                            goalProgress = state.goalProgress,
+                            onOpenGoals = onOpenGoals,
+                        )
+                    }
                 }
                 if (burnPoints.size >= 2) {
                     item {
@@ -292,7 +328,7 @@ internal fun ResumoTab(
                         }
                     }
                 }
-                if (dueSchedules.isNotEmpty()) {
+                if (dueSchedules.isNotEmpty() || state.openFinance.upcomingScheduledDebits.isNotEmpty()) {
                     item {
                         UpcomingBillsSection(
                             s = s,
@@ -303,7 +339,13 @@ internal fun ResumoTab(
                     }
                 }
                 state.comparison?.let { comparison ->
-                    item { MonthComparisonSection(s = s, comparison = comparison) }
+                    item {
+                        MonthComparisonSection(
+                            s = s,
+                            comparison = comparison,
+                            paceDay = if (isActiveCycle) elapsedCycleDays else null,
+                        )
+                    }
                 }
             }
         }
@@ -316,6 +358,7 @@ private fun EditorialPulseHero(
     budget: Long,
     expenses: Long,
     billings: Long,
+    goalAllocation: Long,
     remaining: Long,
     incomeClarityHint: String?,
     dailyPaceHint: String?,
@@ -349,14 +392,17 @@ private fun EditorialPulseHero(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            HeroStatItem(label = s.monthlyBudget, value = formatBrl(budget), modifier = Modifier.weight(1f))
-            HeroStatItem(label = s.expenses, value = formatBrl(expenses), modifier = Modifier.weight(1f))
-            HeroStatItem(label = s.billings, value = formatBrl(billings), modifier = Modifier.weight(1f))
+            HeroStatItem(label = s.monthlyBudget, value = formatBrl(budget))
+            HeroStatItem(label = s.expenses, value = formatBrl(expenses))
+            HeroStatItem(label = s.billings, value = formatBrl(billings))
+            if (goalAllocation > 0L) {
+                HeroStatItem(label = s.v31.goalAllocationsLabel, value = formatBrl(goalAllocation))
+            }
         }
         if (incomeClarityHint != null || dailyPaceHint != null) {
             FlowRow(
@@ -565,25 +611,66 @@ private fun OpenFinanceCockpitRailCard(
 internal fun BankHealthPill(
     s: AppStrings,
     item: OpenFinanceItemInfo,
+    onClick: (() -> Unit)? = null,
 ) {
-    val palette = LocalGystPalette.current
-    val needsRenewal =
-        item.status.equals("CONSENT_EXPIRED", ignoreCase = true) ||
-            item.status.equals("LOGIN_ERROR", ignoreCase = true)
-    val isError = item.status.contains("ERROR", ignoreCase = true) && !needsRenewal
-    val color =
-        when {
-            needsRenewal -> palette.warning
-            isError -> palette.negative
-            else -> palette.positive
+    BankHealthChip(s = s, item = item, onClick = onClick)
+}
+
+@Composable
+private fun PatrimonySummarySection(
+    s: AppStrings,
+    totalSavedCents: Long,
+    goalProgress: List<GoalProgressSummary>,
+    onOpenGoals: () -> Unit,
+) {
+    val g = s.v31
+    EditorialSection(
+        eyebrow = g.patrimonyEyebrow,
+        trailing = {
+            CompactPrimaryButton(
+                text = g.viewAllGoalsCta,
+                compact = true,
+                subtle = true,
+                squared = true,
+                onClick = onOpenGoals,
+            )
+        },
+    ) {
+        Text(
+            text = formatBrl(totalSavedCents),
+            style = MaterialTheme.typography.headlineMedium,
+            color = gystPositiveColor(),
+        )
+        goalProgress.take(3).forEach { gp ->
+            val pct = (gp.progressRatio * 100f).toInt().coerceIn(0, 100)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = gp.goal.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "${formatBrl(gp.currentSavedCents)} / ${formatBrl(gp.goal.targetAmountCents)} ($pct%)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { gp.progressRatio },
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(3.dp)),
+                    color = if (gp.remainingCents == 0L) gystPositiveColor() else MaterialTheme.colorScheme.primary,
+                )
+            }
         }
-    val statusSuffix =
-        when {
-            needsRenewal -> " • ${s.v3.bankStatusRenew}"
-            isError -> " • ${s.v3.bankStatusError}"
-            else -> ""
-        }
-    StatusPill(label = "${item.institutionName}$statusSuffix", accentColor = color)
+    }
 }
 
 @Composable
@@ -655,6 +742,7 @@ private fun UpcomingBillsSection(
 ) {
     val subById = remember(state.subscriptions) { state.subscriptions.associateBy { it.id } }
     val instById = remember(state.installments) { state.installments.associateBy { it.id } }
+    val bankScheduled = state.openFinance.upcomingScheduledDebits.take(4)
 
     PanelCard(title = s.ledger.upcomingBills, icon = Icons.Default.Event) {
         dueSchedules.take(5).forEachIndexed { index, item ->
@@ -699,7 +787,37 @@ private fun UpcomingBillsSection(
                     )
                 }
             }
-            if (index < minOf(dueSchedules.size, 5) - 1) {
+            if (index < minOf(dueSchedules.size, 5) - 1 || bankScheduled.isNotEmpty()) {
+                HairlineDivider()
+            }
+        }
+        bankScheduled.forEachIndexed { index, debit ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = debit.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${formatLocalDateHuman(debit.date, s.languageCode)} • ${s.v31.scheduledUpcomingBadge}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = formatBrl(debit.amountCents),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            if (index < bankScheduled.lastIndex) {
                 HairlineDivider()
             }
         }
@@ -710,10 +828,17 @@ private fun UpcomingBillsSection(
 private fun MonthComparisonSection(
     s: AppStrings,
     comparison: com.samluiz.gyst.domain.model.MonthComparison,
+    paceDay: Int? = null,
 ) {
+    val subtitle =
+        if (paceDay != null) {
+            s.v31.paceComparedHint.replace("{day}", paceDay.toString())
+        } else {
+            "${s.comparedTo} ${formatYearMonthHuman(comparison.previousMonth, s.languageCode)}"
+        }
     EditorialSection(
         eyebrow = s.monthComparison,
-        subtitle = "${s.comparedTo} ${formatYearMonthHuman(comparison.previousMonth, s.languageCode)}",
+        subtitle = subtitle,
         showBottomRule = false,
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {

@@ -48,31 +48,62 @@ class ComputeMonthlySummaryUseCase(
     private val scheduleRepository: ScheduleRepository,
     private val incomeRepository: IncomeRepository? = null,
 ) {
-    suspend operator fun invoke(yearMonth: YearMonth): MonthlySummary {
+    suspend operator fun invoke(
+        yearMonth: YearMonth,
+        cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
+        goalAllocationPercentBps: Int = 0,
+        fallbackIncomeCents: Long = 0L,
+    ): MonthlySummary {
         val budget = budgetRepository.findByYearMonth(yearMonth)
         val plannedIncomeCents = budget?.totalIncomeCents ?: 0L
-        val loggedIncomeCents = incomeRepository?.monthlyTotal(yearMonth) ?: 0L
-        val todayMonth =
-            YearMonth.fromDate(
-                Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date,
-            )
+        val (cycleStart, cycleEnd) = FinancialCycle.bounds(yearMonth, cycleConfig)
+        val loggedIncomeCents =
+            if (cycleConfig.isCustomCycle) {
+                incomeRepository?.totalByDateRange(cycleStart, cycleEnd) ?: 0L
+            } else {
+                incomeRepository?.monthlyTotal(yearMonth) ?: 0L
+            }
+        val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+        val todayCycleMonth = FinancialCycle.cycleMonthForDate(today, cycleConfig)
+        val baselinePlannedIncome = plannedIncomeCents.takeIf { it > 0L } ?: fallbackIncomeCents
         val effectiveIncomeCents =
             when {
-                yearMonth >= todayMonth && plannedIncomeCents > 0L -> maxOf(loggedIncomeCents, plannedIncomeCents)
+                yearMonth >= todayCycleMonth && baselinePlannedIncome > 0L ->
+                    maxOf(loggedIncomeCents, baselinePlannedIncome)
                 loggedIncomeCents > 0L -> loggedIncomeCents
-                else -> plannedIncomeCents
+                else -> baselinePlannedIncome
             }
         val allocations = budget?.let { budgetRepository.allocationsByBudgetMonth(it.id) }.orEmpty()
-        val spentMap = expenseRepository.monthlySpentByCategory(yearMonth)
-        val monthRange = monthBounds(yearMonth)
+        val spentMap =
+            if (cycleConfig.isCustomCycle) {
+                expenseRepository.spentByCategoryInDateRange(cycleStart, cycleEnd)
+            } else {
+                expenseRepository.monthlySpentByCategory(yearMonth)
+            }
         val monthScheduleItems =
             scheduleRepository
-                .byDateRange(monthRange.first, monthRange.second)
+                .byDateRange(cycleStart, cycleEnd)
                 .filter { it.status == ScheduleStatus.DUE }
 
         val plannedTotal = allocations.sumOf { it.plannedCents }
-        val spentTotal = expenseRepository.monthlyTotal(yearMonth)
-        val commitments = scheduleRepository.commitmentsForMonth(yearMonth)
+        val spentTotal =
+            if (cycleConfig.isCustomCycle) {
+                expenseRepository.totalByDateRange(cycleStart, cycleEnd)
+            } else {
+                expenseRepository.monthlyTotal(yearMonth)
+            }
+        val commitments =
+            if (cycleConfig.isCustomCycle) {
+                scheduleRepository.commitmentsForDateRange(cycleStart, cycleEnd)
+            } else {
+                scheduleRepository.commitmentsForMonth(yearMonth)
+            }
+        val goalAllocationCents =
+            if (goalAllocationPercentBps > 0 && effectiveIncomeCents > 0L) {
+                (effectiveIncomeCents * goalAllocationPercentBps.coerceIn(0, 10_000).toLong()) / 10_000L
+            } else {
+                0L
+            }
         val commitmentsByCategory = mutableMapOf<String, Long>()
         monthScheduleItems.forEach { item ->
             commitmentsByCategory[item.categoryId] =
@@ -100,11 +131,14 @@ class ComputeMonthlySummaryUseCase(
             totalIncomeCents = effectiveIncomeCents,
             plannedTotalCents = plannedTotal,
             spentTotalCents = spentTotal,
-            remainingTotalCents = effectiveIncomeCents - spentTotal - commitments,
+            remainingTotalCents = effectiveIncomeCents - spentTotal - commitments - goalAllocationCents,
             commitmentsCents = commitments,
             perCategory = categories,
             loggedIncomeCents = loggedIncomeCents,
-            plannedIncomeCents = plannedIncomeCents,
+            plannedIncomeCents = baselinePlannedIncome,
+            goalAllocationCents = goalAllocationCents,
+            cycleStartDate = cycleStart,
+            cycleEndDate = cycleEnd,
         )
     }
 }
@@ -119,17 +153,30 @@ class ComputeCashFlowForecastUseCase(
     suspend operator fun invoke(
         fromDate: LocalDate,
         monthsAhead: Int,
+        cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
+        variableBaselineCents: Long = 0L,
+        goalAllocationPercentBps: Int = 0,
+        fallbackIncomeCents: Long = 0L,
     ): List<ForecastMonth> {
-        val start = YearMonth.fromDate(fromDate)
+        val start = FinancialCycle.cycleMonthForDate(fromDate, cycleConfig)
         val startBudget = budgetRepository.findByYearMonth(start)
-        val startLoggedIncome = incomeRepository?.monthlyTotal(start) ?: 0L
-        var carryIncome = maxOf(startLoggedIncome, startBudget?.totalIncomeCents ?: 0L)
+        val (startFrom, startTo) = FinancialCycle.bounds(start, cycleConfig)
+        val startLoggedIncome =
+            if (cycleConfig.isCustomCycle) {
+                incomeRepository?.totalByDateRange(startFrom, startTo) ?: 0L
+            } else {
+                incomeRepository?.monthlyTotal(start) ?: 0L
+            }
+        var carryIncome = maxOf(startLoggedIncome, startBudget?.totalIncomeCents ?: 0L, fallbackIncomeCents)
         var carryPlanned =
             startBudget
                 ?.let { budgetRepository.allocationsByBudgetMonth(it.id).sumOf { alloc -> alloc.plannedCents } }
                 ?: 0L
+        val safeVariableBaseline = variableBaselineCents.coerceAtLeast(0L)
+        val safeGoalBps = goalAllocationPercentBps.coerceIn(0, 10_000).toLong()
         return (0 until monthsAhead).map { offset ->
             val ym = start.plusMonths(offset)
+            val (ymFrom, ymTo) = FinancialCycle.bounds(ym, cycleConfig)
             val budget = if (offset == 0) startBudget else budgetRepository.findByYearMonth(ym)
             val allocations = budget?.let { budgetRepository.allocationsByBudgetMonth(it.id) }.orEmpty()
             val planned =
@@ -137,25 +184,53 @@ class ComputeCashFlowForecastUseCase(
                     budget == null || allocations.isEmpty() -> carryPlanned
                     else -> allocations.sumOf { it.plannedCents }
                 }
-            val commitments = scheduleRepository.commitmentsForMonth(ym)
+            val commitments =
+                if (cycleConfig.isCustomCycle) {
+                    scheduleRepository.commitmentsForDateRange(ymFrom, ymTo)
+                } else {
+                    scheduleRepository.commitmentsForMonth(ym)
+                }
             val recurring = recurringExpenseRepository.activeForMonth(ym).sumOf { it.amountCents }
-            val loggedIncome = if (offset == 0) startLoggedIncome else incomeRepository?.monthlyTotal(ym) ?: 0L
+            val loggedIncome =
+                when {
+                    offset == 0 -> startLoggedIncome
+                    cycleConfig.isCustomCycle -> incomeRepository?.totalByDateRange(ymFrom, ymTo) ?: 0L
+                    else -> incomeRepository?.monthlyTotal(ym) ?: 0L
+                }
+            val budgetIncome = budget?.totalIncomeCents ?: 0L
             val income =
                 when {
+                    budgetIncome > 0L -> maxOf(loggedIncome, budgetIncome)
+                    carryIncome > 0L -> maxOf(loggedIncome, carryIncome)
                     loggedIncome > 0L -> loggedIncome
-                    budget != null -> budget.totalIncomeCents
-                    else -> carryIncome
+                    else -> 0L
                 }
-            if (loggedIncome > 0L || budget != null) {
+            if (budgetIncome > 0L || loggedIncome > carryIncome) {
                 carryIncome = income
                 if (allocations.isNotEmpty()) carryPlanned = allocations.sumOf { it.plannedCents }
             }
-            val actualSpent = if (offset == 0) expenseRepository?.monthlyTotal(ym) ?: 0L else 0L
-            val expectedSpend =
-                if (offset == 0 && actualSpent > 0L) {
-                    maxOf(actualSpent, recurring) + commitments
+            val actualSpent =
+                if (offset == 0) {
+                    if (cycleConfig.isCustomCycle) {
+                        expenseRepository?.totalByDateRange(ymFrom, ymTo) ?: 0L
+                    } else {
+                        expenseRepository?.monthlyTotal(ym) ?: 0L
+                    }
                 } else {
-                    commitments + recurring
+                    0L
+                }
+            val goalAllocation = if (safeGoalBps > 0L && income > 0L) (income * safeGoalBps) / 10_000L else 0L
+            val fixedSpend =
+                if (offset == 0 && actualSpent > 0L) {
+                    maxOf(actualSpent, recurring) + commitments + goalAllocation
+                } else {
+                    commitments + recurring + goalAllocation
+                }
+            val realisticSpend =
+                if (offset == 0) {
+                    maxOf(actualSpent, recurring + safeVariableBaseline) + commitments + goalAllocation
+                } else {
+                    commitments + recurring + safeVariableBaseline + goalAllocation
                 }
             ForecastMonth(
                 yearMonth = ym,
@@ -163,8 +238,12 @@ class ComputeCashFlowForecastUseCase(
                 plannedCents = planned,
                 commitmentsCents = commitments,
                 recurringCents = recurring,
-                expectedSpendCents = expectedSpend,
-                expectedFreeBalanceCents = income - expectedSpend,
+                expectedSpendCents = fixedSpend,
+                expectedFreeBalanceCents = income - fixedSpend,
+                variableBaselineCents = safeVariableBaseline,
+                goalAllocationCents = goalAllocation,
+                realisticSpendCents = realisticSpend,
+                realisticFreeBalanceCents = income - realisticSpend,
             )
         }
     }

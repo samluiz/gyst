@@ -4,7 +4,7 @@ import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.service.AdvisorFinancialContext
 import kotlin.math.absoluteValue
 
-internal const val ADVISOR_PROMPT_VERSION = "advisor-v2"
+internal const val ADVISOR_PROMPT_VERSION = "advisor-v3"
 
 internal object AdvisorPromptBuilder {
     fun conversation(
@@ -57,9 +57,31 @@ internal object AdvisorPromptBuilder {
             context.forecast.joinToString("\n") { month ->
                 "    <month date=\"${formatMonth(month.yearMonth, locale)}\" " +
                     "income=\"${formatMoney(month.incomeCents, locale)}\" " +
-                    "expected_expenses=\"${formatMoney(month.expectedSpendCents, locale)}\" " +
+                    "fixed_and_goals=\"${formatMoney(month.expectedSpendCents, locale)}\" " +
+                    "realistic_spend=\"${formatMoney(month.realisticSpendCents, locale)}\" " +
                     "commitments=\"${formatMoney(month.commitmentsCents, locale)}\" " +
-                    "available=\"${formatMoney(month.expectedFreeBalanceCents, locale)}\" />"
+                    "goal_allocation=\"${formatMoney(month.goalAllocationCents, locale)}\" " +
+                    "realistic_available=\"${formatMoney(month.realisticFreeBalanceCents, locale)}\" />"
+            }.ifBlank { "    <none />" }
+        val reserves =
+            context.reserves.joinToString("\n") { reserve ->
+                "    <reserve name=\"${xmlEscape(reserve.name)}\" kind=\"${reserve.kind}\" " +
+                    "source=\"${reserve.source}\" balance=\"${formatMoney(reserve.balanceCents, locale)}\" " +
+                    "institution=\"${xmlEscape(reserve.institutionName ?: "-")}\" " +
+                    "linked_goal=\"${xmlEscape(reserve.linkedGoalName ?: locale.none)}\" />"
+            }.ifBlank { "    <none />" }
+        val goals =
+            context.goals.joinToString("\n") { goal ->
+                val pct = "${goal.monthlyAllocationPercentBps / 100}.${(goal.monthlyAllocationPercentBps % 100) / 10}%"
+                "    <goal name=\"${xmlEscape(goal.name)}\" category=\"${goal.category}\" " +
+                    "target=\"${formatMoney(goal.targetCents, locale)}\" " +
+                    "saved=\"${formatMoney(goal.savedCents, locale)}\" " +
+                    "remaining=\"${formatMoney(goal.remainingCents, locale)}\" " +
+                    "monthly_percent=\"$pct\" " +
+                    "monthly_contribution=\"${formatMoney(goal.monthlyContributionCents, locale)}\" " +
+                    "target_month=\"${goal.targetMonth?.let { formatMonth(it, locale) } ?: locale.noEndDate}\" " +
+                    "estimated_completion=\"${goal.estimatedCompletionMonth?.let { formatMonth(it, locale) } ?: locale.none}\" " +
+                    "monthly_gap=\"${goal.monthlyGapCents?.let { formatMoney(it, locale) } ?: locale.none}\" />"
             }.ifBlank { "    <none />" }
         val comparison =
             context.previousMonthComparison?.let { previous ->
@@ -71,11 +93,15 @@ internal object AdvisorPromptBuilder {
         return buildString {
             append("<financial_context locale=\"").append(locale.localeTag).appendLine("\" currency=\"BRL\">")
             append("  <data_quality recorded_months=\"").append(context.recordedMonthCount)
-            append("\" assessment=\"").append(assessment).appendLine("\" />")
+            append("\" assessment=\"").append(assessment)
+            context.cycleLabel?.let { append("\" cycle=\"").append(xmlEscape(it)) }
+            appendLine("\" />")
             append("  <current_month date=\"").append(formatMonth(context.month, locale))
             append("\" income=\"").append(formatMoney(summary?.totalIncomeCents ?: 0L, locale))
             append("\" recorded_expenses=\"").append(formatMoney(summary?.spentTotalCents ?: 0L, locale))
             append("\" commitments=\"").append(formatMoney(summary?.commitmentsCents ?: 0L, locale))
+            append("\" goal_allocations=\"").append(formatMoney(context.totalGoalAllocationCents, locale))
+            append("\" variable_baseline_3m=\"").append(formatMoney(context.variableSpendBaselineCents, locale))
             append("\" total_outflow=\"").append(formatMoney(totalOutflow, locale))
             append("\" available=\"").append(formatMoney(summary?.remainingTotalCents ?: 0L, locale))
             append("\" available_share_of_income=\"").append(availableShare).appendLine("\" />")
@@ -85,7 +111,16 @@ internal object AdvisorPromptBuilder {
             append("\" next_freed_cash_month=\"")
             append(context.nextFreedCashMonth?.let { formatMonth(it, locale) } ?: locale.none)
             append("\" next_freed_cash_monthly=\"").append(formatMoney(context.nextFreedCashCents, locale))
+            append("\" total_saved_reserves=\"").append(formatMoney(context.totalSavedCents, locale))
+            append("\" total_goal_allocation_pct=\"")
+            append("${context.totalGoalAllocationPercentBps / 100}.${(context.totalGoalAllocationPercentBps % 100) / 10}%")
             appendLine("\" />")
+            appendLine("  <savings_reserves>")
+            appendLine(reserves)
+            appendLine("  </savings_reserves>")
+            appendLine("  <savings_goals>")
+            appendLine(goals)
+            appendLine("  </savings_goals>")
             appendLine("  <categories>")
             appendLine(categories)
             appendLine("  </categories>")

@@ -79,6 +79,28 @@ data class AdvisorCommitmentContext(
     val endMonth: YearMonth?,
 )
 
+data class AdvisorReserveContext(
+    val name: String,
+    val kind: String,
+    val source: String,
+    val balanceCents: Long,
+    val institutionName: String?,
+    val linkedGoalName: String?,
+)
+
+data class AdvisorGoalContext(
+    val name: String,
+    val category: String,
+    val targetCents: Long,
+    val savedCents: Long,
+    val remainingCents: Long,
+    val monthlyAllocationPercentBps: Int,
+    val monthlyContributionCents: Long,
+    val targetMonth: YearMonth?,
+    val estimatedCompletionMonth: YearMonth?,
+    val monthlyGapCents: Long?,
+)
+
 data class AdvisorFinancialContext(
     val month: YearMonth,
     val summary: MonthlySummary?,
@@ -92,6 +114,13 @@ data class AdvisorFinancialContext(
     val commitments: List<AdvisorCommitmentContext> = emptyList(),
     val previousMonthComparison: MonthComparison?,
     val recordedMonthCount: Int,
+    val cycleLabel: String? = null,
+    val variableSpendBaselineCents: Long = 0L,
+    val totalSavedCents: Long = 0L,
+    val totalGoalAllocationPercentBps: Int = 0,
+    val totalGoalAllocationCents: Long = 0L,
+    val reserves: List<AdvisorReserveContext> = emptyList(),
+    val goals: List<AdvisorGoalContext> = emptyList(),
 )
 
 data class AdvisorState(

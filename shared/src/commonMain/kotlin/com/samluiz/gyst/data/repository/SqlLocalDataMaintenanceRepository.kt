@@ -27,6 +27,8 @@ class SqlLocalDataMaintenanceRepository(private val holder: DatabaseHolder) : Lo
                 q.deleteAllBudgetMonths()
                 q.deleteAllCategories()
                 q.deleteAllSettings()
+                q.deleteAllSavingsReserves()
+                q.deleteAllSavingsGoals()
             }
         }
     }

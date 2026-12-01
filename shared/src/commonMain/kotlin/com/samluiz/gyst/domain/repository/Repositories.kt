@@ -42,11 +42,23 @@ interface ExpenseRepository {
 
     suspend fun byMonth(yearMonth: YearMonth): List<Expense>
 
+    suspend fun byDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): List<Expense> = byMonth(YearMonth.fromDate(from))
+
     suspend fun byMonthPaged(
         yearMonth: YearMonth,
         limit: Long,
         offset: Long,
     ): List<Expense>
+
+    suspend fun byDateRangePaged(
+        from: LocalDate,
+        to: LocalDate,
+        limit: Long,
+        offset: Long,
+    ): List<Expense> = byMonthPaged(YearMonth.fromDate(from), limit, offset)
 
     suspend fun search(
         yearMonth: YearMonth,
@@ -74,7 +86,17 @@ interface ExpenseRepository {
 
     suspend fun monthlySpentByCategory(yearMonth: YearMonth): Map<String, Long>
 
+    suspend fun spentByCategoryInDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): Map<String, Long> = monthlySpentByCategory(YearMonth.fromDate(from))
+
     suspend fun monthlyTotal(yearMonth: YearMonth): Long
+
+    suspend fun totalByDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): Long = monthlyTotal(YearMonth.fromDate(from))
 
     suspend fun countByNormalizedMerchant(
         normalizedMerchant: String,
@@ -148,6 +170,11 @@ interface ScheduleRepository {
     )
 
     suspend fun commitmentsForMonth(yearMonth: YearMonth): Long
+
+    suspend fun commitmentsForDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): Long = commitmentsForMonth(YearMonth.fromDate(from))
 }
 
 interface SettingsRepository {
@@ -183,7 +210,17 @@ interface IncomeRepository {
 
     suspend fun byMonth(yearMonth: YearMonth): List<IncomeEntry>
 
+    suspend fun byDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): List<IncomeEntry> = byMonth(YearMonth.fromDate(from))
+
     suspend fun monthlyTotal(yearMonth: YearMonth): Long
+
+    suspend fun totalByDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): Long = monthlyTotal(YearMonth.fromDate(from))
 }
 
 interface CreditCardRepository {
@@ -194,4 +231,20 @@ interface CreditCardRepository {
     suspend fun list(): List<CreditCard>
 
     suspend fun listActive(): List<CreditCard>
+}
+
+interface SavingsRepository {
+    suspend fun listReserves(): List<SavingsReserve>
+
+    suspend fun upsertReserve(reserve: SavingsReserve)
+
+    suspend fun deleteReserve(id: String)
+
+    suspend fun findReserveByExternalId(externalId: String): SavingsReserve?
+
+    suspend fun listGoals(): List<SavingsGoal>
+
+    suspend fun upsertGoal(goal: SavingsGoal)
+
+    suspend fun deleteGoal(id: String)
 }

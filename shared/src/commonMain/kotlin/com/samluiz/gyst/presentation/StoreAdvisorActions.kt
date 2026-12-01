@@ -1,10 +1,13 @@
 package com.samluiz.gyst.presentation
 
+import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.service.AdvisorCategoryContext
 import com.samluiz.gyst.domain.service.AdvisorCommitmentContext
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.service.AdvisorExpenseContext
+import com.samluiz.gyst.domain.service.AdvisorGoalContext
+import com.samluiz.gyst.domain.service.AdvisorReserveContext
 import com.samluiz.gyst.domain.service.AdvisorService
 
 internal class StoreAdvisorActions(
@@ -125,12 +128,50 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
                     endMonth = it.endYearMonth,
                 )
             }
+    val goalsById = savingsGoals.associateBy { it.id }
+    val reserveContexts =
+        savingsReserves
+            .filter { it.active }
+            .sortedByDescending { it.balanceCents }
+            .take(15)
+            .map { reserve ->
+                AdvisorReserveContext(
+                    name = reserve.name,
+                    kind = reserve.kind.name,
+                    source = reserve.source.name,
+                    balanceCents = reserve.balanceCents,
+                    institutionName = reserve.institutionName,
+                    linkedGoalName = reserve.linkedGoalId?.let { goalsById[it]?.name },
+                )
+            }
+    val goalContexts =
+        goalProgress.map { gp ->
+            AdvisorGoalContext(
+                name = gp.goal.name,
+                category = gp.goal.category.name,
+                targetCents = gp.goal.targetAmountCents,
+                savedCents = gp.currentSavedCents,
+                remainingCents = gp.remainingCents,
+                monthlyAllocationPercentBps = gp.goal.monthlyAllocationPercentBps,
+                monthlyContributionCents = gp.monthlyContributionCents,
+                targetMonth = gp.goal.targetMonth,
+                estimatedCompletionMonth = gp.estimatedCompletionMonth,
+                monthlyGapCents = gp.monthlyGapCents,
+            )
+        }
+    val cycleLabel =
+        if (cycleConfig.isCustomCycle) {
+            val (start, end) = FinancialCycle.bounds(currentMonth, cycleConfig)
+            "${cycleConfig.mode.id}: $start..$end"
+        } else {
+            null
+        }
     return com.samluiz.gyst.domain.service.AdvisorFinancialContext(
         month = currentMonth,
         summary = summary,
         forecast = forecast,
         activeSubscriptions = subscriptions.count { it.active },
-        activeInstallments = installments.count { it.active },
+        activeInstallments = activeInstallments.size,
         nextFreedCashMonth = nextFreedCashMonth,
         nextFreedCashCents = nextFreedCashCents,
         categoryBreakdown = categoryBreakdown,
@@ -138,5 +179,12 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
         commitments = commitmentDetails.sortedByDescending { it.monthlyCents }.take(16),
         previousMonthComparison = comparison,
         recordedMonthCount = monthHistory.size,
+        cycleLabel = cycleLabel,
+        variableSpendBaselineCents = variableSpendBaselineCents,
+        totalSavedCents = totalSavedCents,
+        totalGoalAllocationPercentBps = totalGoalAllocationPercentBps,
+        totalGoalAllocationCents = totalGoalAllocationCents,
+        reserves = reserveContexts,
+        goals = goalContexts,
     )
 }
