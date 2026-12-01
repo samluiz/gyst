@@ -20,6 +20,7 @@ class SqlExpenseRepository(private val holder: DatabaseHolder) : ExpenseReposito
                 created_at = expense.createdAt.toString(),
                 schedule_item_id = expense.scheduleItemId,
                 recurrence_series_id = expense.recurrenceSeriesId,
+                credit_card_id = expense.creditCardId,
                 id = expense.id,
                 id_ = expense.id,
                 occurred_at_ = expense.occurredAt.toString(),
@@ -32,6 +33,7 @@ class SqlExpenseRepository(private val holder: DatabaseHolder) : ExpenseReposito
                 created_at_ = expense.createdAt.toString(),
                 schedule_item_id_ = expense.scheduleItemId,
                 recurrence_series_id_ = expense.recurrenceSeriesId,
+                credit_card_id_ = expense.creditCardId,
             )
         }
     }
@@ -57,6 +59,7 @@ class SqlExpenseRepository(private val holder: DatabaseHolder) : ExpenseReposito
                     createdAt = Instant.parse(it.created_at),
                     scheduleItemId = it.schedule_item_id,
                     recurrenceSeriesId = it.recurrence_series_id,
+                    creditCardId = it.credit_card_id,
                 )
             }
         }
@@ -78,6 +81,7 @@ class SqlExpenseRepository(private val holder: DatabaseHolder) : ExpenseReposito
                         createdAt = Instant.parse(it.created_at),
                         scheduleItemId = it.schedule_item_id,
                         recurrenceSeriesId = it.recurrence_series_id,
+                        creditCardId = it.credit_card_id,
                     )
                 }
         }
@@ -107,6 +111,7 @@ class SqlExpenseRepository(private val holder: DatabaseHolder) : ExpenseReposito
                     createdAt = Instant.parse(it.created_at),
                     scheduleItemId = it.schedule_item_id,
                     recurrenceSeriesId = it.recurrence_series_id,
+                    creditCardId = it.credit_card_id,
                 )
             }
         }
@@ -136,6 +141,7 @@ class SqlExpenseRepository(private val holder: DatabaseHolder) : ExpenseReposito
                     createdAt = Instant.parse(it.created_at),
                     scheduleItemId = it.schedule_item_id,
                     recurrenceSeriesId = it.recurrence_series_id,
+                    creditCardId = it.credit_card_id,
                 )
             }
         }

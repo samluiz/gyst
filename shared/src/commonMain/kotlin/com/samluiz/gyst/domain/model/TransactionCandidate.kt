@@ -259,6 +259,7 @@ fun inferExpensePaymentMethod(vararg evidence: String?): PaymentMethod {
     val normalized = normalizeTransactionText(evidence.filterNotNull().joinToString(" "))
     return when {
         normalized.containsAny("pix", "instant payment") -> PaymentMethod.PIX
+        normalized.containsAny("credit card", "cartao de credito", "credito", "credit") -> PaymentMethod.CREDIT
         normalized.containsAny("cash", "dinheiro", "especie") -> PaymentMethod.CASH
         normalized.containsAny("transfer", "transferencia", "ted", "doc") -> PaymentMethod.TRANSFER
         else -> PaymentMethod.DEBIT

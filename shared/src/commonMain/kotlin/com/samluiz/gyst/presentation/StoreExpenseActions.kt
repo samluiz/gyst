@@ -41,8 +41,9 @@ internal class StoreExpenseActions(
         val nowDate = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
         val targetMonth = getState().currentMonth
         val day = nowDate.day.coerceAtMost(monthBounds(targetMonth).second.day)
-        val occurredAt = LocalDate(targetMonth.year, targetMonth.month, day)
+        val occurredAt = draft.occurredAt ?: LocalDate(targetMonth.year, targetMonth.month, day)
         val recurrenceSeriesId = id("rec").takeIf { draft.recurringMonthly }
+        val resolvedCardId = draft.creditCardId.takeIf { draft.paymentMethod == PaymentMethod.CREDIT }
         val expense =
             Expense(
                 id = id("exp"),
@@ -50,10 +51,11 @@ internal class StoreExpenseActions(
                 amountCents = draft.amountCents,
                 categoryId = draft.categoryId,
                 note = sanitizeNote(draft.note),
-                paymentMethod = PaymentMethod.DEBIT,
+                paymentMethod = draft.paymentMethod,
                 recurrenceType = if (draft.recurringMonthly) RecurrenceType.MONTHLY else RecurrenceType.ONE_TIME,
                 createdAt = Clock.System.now(),
                 recurrenceSeriesId = recurrenceSeriesId,
+                creditCardId = resolvedCardId,
             )
         if (recurrenceSeriesId != null) {
             recurringExpenseRepository.upsert(expense.toRecurringSeries(recurrenceSeriesId))
@@ -120,16 +122,29 @@ internal class StoreExpenseActions(
         categoryId: String,
         description: String?,
         recurringMonthly: Boolean,
+        occurredAt: LocalDate? = null,
+        paymentMethod: PaymentMethod? = null,
+        creditCardId: String? = null,
     ) {
         requireNonNegative(amountCents)
         requireCategoryId(categoryId)
         val current = expenseRepository.getById(expenseId) ?: return
+        val resolvedMethod = paymentMethod ?: current.paymentMethod
+        val resolvedCardId =
+            when {
+                resolvedMethod != PaymentMethod.CREDIT -> null
+                paymentMethod != null -> creditCardId
+                else -> current.creditCardId
+            }
         var updated =
             current.copy(
+                occurredAt = occurredAt ?: current.occurredAt,
                 amountCents = amountCents,
                 categoryId = categoryId,
                 note = sanitizeOptionalNote(description),
+                paymentMethod = resolvedMethod,
                 recurrenceType = if (recurringMonthly) RecurrenceType.MONTHLY else RecurrenceType.ONE_TIME,
+                creditCardId = resolvedCardId,
             )
         val currentSeriesId = current.recurrenceSeriesId
         when {

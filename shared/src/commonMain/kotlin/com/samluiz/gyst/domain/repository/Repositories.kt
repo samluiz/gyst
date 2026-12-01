@@ -159,3 +159,25 @@ interface CommitmentPaymentRepository {
 interface LocalDataMaintenanceRepository {
     suspend fun resetLocalData()
 }
+
+interface IncomeRepository {
+    suspend fun upsert(entry: IncomeEntry)
+
+    suspend fun delete(id: String)
+
+    suspend fun getById(id: String): IncomeEntry?
+
+    suspend fun byMonth(yearMonth: YearMonth): List<IncomeEntry>
+
+    suspend fun monthlyTotal(yearMonth: YearMonth): Long
+}
+
+interface CreditCardRepository {
+    suspend fun upsert(card: CreditCard)
+
+    suspend fun deactivate(id: String)
+
+    suspend fun list(): List<CreditCard>
+
+    suspend fun listActive(): List<CreditCard>
+}

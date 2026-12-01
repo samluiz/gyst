@@ -1586,6 +1586,7 @@ private fun normalizePaymentMethod(value: String?): String? {
     val normalized = normalizeTransactionText(value.orEmpty())
     return when {
         normalized == "pix" || normalized.contains("instant payment") -> PaymentMethod.PIX.name
+        normalized.contains("credit") || normalized.contains("credito") -> PaymentMethod.CREDIT.name
         normalized.contains("debit") || normalized.contains("debito") -> PaymentMethod.DEBIT.name
         normalized.contains("cash") || normalized.contains("dinheiro") -> PaymentMethod.CASH.name
         normalized.contains("transfer") || normalized.contains("transferencia") -> PaymentMethod.TRANSFER.name

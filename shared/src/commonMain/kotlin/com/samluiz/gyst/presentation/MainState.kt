@@ -19,6 +19,8 @@ data class MainState(
     val categories: List<Category> = emptyList(),
     val allocations: List<BudgetAllocation> = emptyList(),
     val expenses: List<Expense> = emptyList(),
+    val incomes: List<IncomeEntry> = emptyList(),
+    val creditCards: List<CreditCard> = emptyList(),
     val upcomingDues: List<PaymentScheduleItem> = emptyList(),
     val subscriptions: List<Subscription> = emptyList(),
     val installments: List<InstallmentPlan> = emptyList(),

@@ -89,7 +89,7 @@ class Version150MigrationTest {
 
     private fun verifyMigratedDatabase(databaseUrl: String) {
         openDriver(databaseUrl).use { driver ->
-            assertEquals(8L, GystDatabase.Schema.version)
+            assertEquals(9L, GystDatabase.Schema.version)
             assertEquals(GystDatabase.Schema.version, scalar(driver, "PRAGMA user_version"))
 
             val database = GystDatabase(driver)
@@ -98,11 +98,14 @@ class Version150MigrationTest {
 
             val tables = installedObjects(driver, "table")
             assertTrue(tables.containsAll(V8_TABLES), "Missing v1.5.0 tables: ${V8_TABLES - tables}")
+            assertTrue(tables.containsAll(V9_TABLES), "Missing v1.7.0 tables: ${V9_TABLES - tables}")
 
             val indexes = installedObjects(driver, "index")
             assertTrue(indexes.containsAll(V8_INDEXES), "Missing v1.5.0 indexes: ${V8_INDEXES - indexes}")
+            assertTrue(indexes.containsAll(V9_INDEXES), "Missing v1.7.0 indexes: ${V9_INDEXES - indexes}")
 
             assertNewForeignKeysCascadesAndUniqueness(driver)
+            assertCreditCardAndIncomeSupport(driver)
             assertEquals(0L, scalar(driver, "SELECT COUNT(*) FROM pragma_foreign_key_check"))
         }
     }
@@ -366,6 +369,43 @@ class Version150MigrationTest {
         assertEquals(0L, scalar(driver, "SELECT COUNT(*) FROM transaction_candidate WHERE id='candidate-cascade'"))
     }
 
+    private fun assertCreditCardAndIncomeSupport(driver: JdbcSqliteDriver) {
+        driver.execute(
+            null,
+            """
+            INSERT INTO credit_card(id, name, closing_day, due_day, active)
+            VALUES ('card-nubank', 'Nubank', 25, 5, 1)
+            """.trimIndent(),
+            0,
+        )
+        driver.execute(
+            null,
+            """
+            INSERT INTO expense(
+                id, occurred_at, amount_cents, category_id, note, merchant,
+                payment_method, recurrence_type, created_at, schedule_item_id,
+                recurrence_series_id, credit_card_id
+            ) VALUES (
+                'expense-credit-1', '2026-07-15', 14990, 'category-leisure',
+                'Jantar', 'Restaurante', 'CREDIT', 'ONE_TIME',
+                '2026-07-15T20:00:00Z', NULL, NULL, 'card-nubank'
+            )
+            """.trimIndent(),
+            0,
+        )
+        driver.execute(
+            null,
+            """
+            INSERT INTO income_entry(id, received_at, amount_cents, description, kind, created_at)
+            VALUES ('inc-1', '2026-07-05', 650000, 'Salario', 'INCOME', '2026-07-05T09:00:00Z')
+            """.trimIndent(),
+            0,
+        )
+        assertEquals(1L, scalar(driver, "SELECT COUNT(*) FROM credit_card WHERE id='card-nubank'"))
+        assertEquals(1L, scalar(driver, "SELECT COUNT(*) FROM expense WHERE id='expense-credit-1' AND payment_method='CREDIT'"))
+        assertEquals(1L, scalar(driver, "SELECT COUNT(*) FROM income_entry WHERE id='inc-1'"))
+    }
+
     private fun scalar(
         driver: JdbcSqliteDriver,
         sql: String,
@@ -437,6 +477,18 @@ class Version150MigrationTest {
                 "idx_notification_processing",
                 "idx_notification_candidate",
                 "idx_expense_origin_fingerprint",
+            )
+
+        val V9_TABLES =
+            setOf(
+                "credit_card",
+                "income_entry",
+            )
+
+        val V9_INDEXES =
+            setOf(
+                "idx_income_entry_received_at",
+                "idx_expense_credit_card",
             )
     }
 }

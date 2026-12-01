@@ -15,7 +15,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoGraph
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,26 +28,56 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.domain.model.CategorySummary
+import com.samluiz.gyst.domain.model.ScheduleKind
+import com.samluiz.gyst.domain.model.ScheduleStatus
+import com.samluiz.gyst.domain.model.YearMonth
+import com.samluiz.gyst.domain.usecase.monthBounds
 import com.samluiz.gyst.presentation.MainState
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
 
 @Composable
 internal fun ResumoTab(
     s: AppStrings,
     state: MainState,
     onSaveIncome: (Long, Boolean) -> Unit,
+    onMarkSchedulePaid: (String) -> Unit,
 ) {
-    var budgetCentsDigits by remember(state.currentMonth, state.summary?.totalIncomeCents) {
-        mutableStateOf((state.summary?.totalIncomeCents ?: 0L).toString())
+    val summary = state.summary
+    var budgetCentsDigits by remember(state.currentMonth, summary?.totalIncomeCents) {
+        mutableStateOf((summary?.totalIncomeCents ?: 0L).toString())
     }
     var applyForward by rememberSaveable(state.currentMonth) { mutableStateOf(false) }
-    val budget = state.summary?.totalIncomeCents ?: 0L
+    val budget = summary?.totalIncomeCents ?: 0L
+    val expenses = summary?.spentTotalCents ?: 0L
+    val billings = summary?.commitmentsCents ?: 0L
+    val remaining = budget - (expenses + billings)
+    val subtitleHint =
+        s.ledger.receivedIncomeHint.takeIf { (summary?.loggedIncomeCents ?: 0L) > 0L }
+    val dailyPaceHint =
+        remember(state.currentMonth, remaining, s.ledger.dailySafeSpend) {
+            val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+            if (YearMonth.fromDate(today) == state.currentMonth && remaining > 0L) {
+                val lastDay = monthBounds(state.currentMonth).second.day
+                val remainingDays = (lastDay - today.day + 1).coerceAtLeast(1)
+                "${s.ledger.dailySafeSpend}: ${formatBrl(remaining / remainingDays)}"
+            } else {
+                null
+            }
+        }
+    val dueSchedules =
+        remember(state.upcomingDues) {
+            state.upcomingDues
+                .filter { it.status == ScheduleStatus.DUE }
+                .sortedBy { it.dueDate }
+        }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
         item {
@@ -60,18 +92,90 @@ internal fun ResumoTab(
                     )
                 },
                 budget = budget,
-                expenses = state.summary?.spentTotalCents ?: 0L,
-                billings = state.summary?.commitmentsCents ?: 0L,
+                expenses = expenses,
+                billings = billings,
                 applyForward = applyForward,
                 onApplyForwardChange = { applyForward = it },
                 showApplyForward = true,
+                subtitleHint = subtitleHint,
+                dailyPaceHint = dailyPaceHint,
             )
+        }
+        if (dueSchedules.isNotEmpty()) {
+            item {
+                UpcomingBillsCard(
+                    s = s,
+                    state = state,
+                    dueSchedules = dueSchedules,
+                    onMarkSchedulePaid = onMarkSchedulePaid,
+                )
+            }
         }
         item {
             MonthComparisonCard(s, state)
         }
         item {
             CategoryDistributionCard(s, state)
+        }
+    }
+}
+
+@Composable
+private fun UpcomingBillsCard(
+    s: AppStrings,
+    state: MainState,
+    dueSchedules: List<com.samluiz.gyst.domain.model.PaymentScheduleItem>,
+    onMarkSchedulePaid: (String) -> Unit,
+) {
+    val subscriptionNameById = remember(state.subscriptions) { state.subscriptions.associate { it.id to it.name } }
+    val installmentNameById = remember(state.installments) { state.installments.associate { it.id to it.name } }
+    val categoryNameById = remember(state.categories) { state.categories.associate { it.id to it.name } }
+
+    PanelCard(title = s.ledger.upcomingBills, icon = Icons.Default.Event) {
+        dueSchedules.take(5).forEachIndexed { index, item ->
+            val label =
+                when (item.kind) {
+                    ScheduleKind.SUBSCRIPTION -> subscriptionNameById[item.refId] ?: s.subscriptions
+                    ScheduleKind.INSTALLMENT -> installmentNameById[item.refId] ?: s.installments
+                }
+            val subtitle =
+                "${formatLocalDateHuman(item.dueDate, s.languageCode)} • ${categoryNameById[item.categoryId] ?: s.category}"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    formatBrl(item.amountCents),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                CompactPrimaryButton(
+                    text = s.ledger.markPaid,
+                    compact = true,
+                    subtle = true,
+                    squared = true,
+                    onClick = { onMarkSchedulePaid(item.id) },
+                )
+            }
+            if (index < dueSchedules.take(5).lastIndex) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            }
         }
     }
 }

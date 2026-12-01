@@ -317,6 +317,8 @@ internal fun BudgetHero(
     applyForward: Boolean,
     onApplyForwardChange: (Boolean) -> Unit,
     showApplyForward: Boolean,
+    subtitleHint: String? = null,
+    dailyPaceHint: String? = null,
 ) {
     val used = expenses + billings
     val progress = if (budget > 0L) (used.toFloat() / budget.toFloat()).coerceIn(0f, 1f) else 0f
@@ -362,7 +364,22 @@ internal fun BudgetHero(
         shape = RoundedCornerShape(20.dp),
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(s.monthlyBudget, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(s.monthlyBudget, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
+                subtitleHint?.let { hint ->
+                    Text(
+                        hint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
 
             if (!editing) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -446,6 +463,13 @@ internal fun BudgetHero(
                 MiniMetric(s.billings, formatBrl(billings))
                 MiniMetric(s.remaining, formatBrl(remaining))
             }
+            dailyPaceHint?.let { pace ->
+                Text(
+                    pace,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -460,5 +484,3 @@ internal fun MiniMetric(
         Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
     }
 }
-
-internal enum class ExpensesSection { DESPESAS, ASSINATURAS, PARCELAMENTOS }

@@ -363,6 +363,60 @@ class FinanceUseCasesTest {
             assertEquals(1, august.size)
             assertEquals(400_00, august.first().amountCents)
         }
+
+    @Test
+    fun creditCardInvoiceMonthAdvancesOnOrAfterClosingDay() {
+        assertEquals(YearMonth(2026, 7), creditCardInvoiceMonth(LocalDate(2026, 7, 24), closingDay = 25))
+        assertEquals(YearMonth(2026, 8), creditCardInvoiceMonth(LocalDate(2026, 7, 25), closingDay = 25))
+        assertEquals(YearMonth(2026, 8), creditCardInvoiceMonth(LocalDate(2026, 7, 26), closingDay = 25))
+        assertEquals(YearMonth(2027, 1), creditCardInvoiceMonth(LocalDate(2026, 12, 28), closingDay = 25))
+        assertEquals(YearMonth(2026, 3), creditCardInvoiceMonth(LocalDate(2026, 2, 28), closingDay = 31))
+    }
+
+    @Test
+    fun monthlySummaryPrefersLoggedInflowsAndFallsBackToPlannedBudget() =
+        runTest {
+            val budgetRepo = FakeBudgetRepository()
+            val expenseRepo = FakeExpenseRepository()
+            val scheduleRepo = FakeScheduleRepository()
+            val incomeRepo = FakeIncomeRepository()
+
+            val month = YearMonth(2026, 7)
+            budgetRepo.createOrUpdateMonth(month, 5_000_00)
+            val useCase = ComputeMonthlySummaryUseCase(budgetRepo, expenseRepo, scheduleRepo, incomeRepo)
+
+            val fallbackSummary = useCase(month)
+            assertEquals(5_000_00, fallbackSummary.totalIncomeCents)
+            assertEquals(5_000_00, fallbackSummary.plannedIncomeCents)
+            assertEquals(0L, fallbackSummary.loggedIncomeCents)
+
+            incomeRepo.upsert(
+                IncomeEntry(
+                    id = "inc-1",
+                    receivedAt = LocalDate(2026, 7, 5),
+                    amountCents = 6_200_00,
+                    description = "Salario",
+                    kind = IncomeKind.INCOME,
+                    createdAt = Instant.parse("2026-07-05T09:00:00Z"),
+                ),
+            )
+            incomeRepo.upsert(
+                IncomeEntry(
+                    id = "inc-2",
+                    receivedAt = LocalDate(2026, 7, 12),
+                    amountCents = 300_00,
+                    description = "Reembolso",
+                    kind = IncomeKind.REFUND,
+                    createdAt = Instant.parse("2026-07-12T10:00:00Z"),
+                ),
+            )
+
+            val loggedSummary = useCase(month)
+            assertEquals(6_500_00, loggedSummary.totalIncomeCents)
+            assertEquals(6_500_00, loggedSummary.loggedIncomeCents)
+            assertEquals(5_000_00, loggedSummary.plannedIncomeCents)
+            assertEquals(6_500_00, loggedSummary.remainingTotalCents)
+        }
 }
 
 private class FakeBudgetRepository : BudgetRepository {
@@ -599,4 +653,24 @@ private class FakeSettingsRepository : SettingsRepository {
     ) {
         values[key] = value
     }
+}
+
+private class FakeIncomeRepository : IncomeRepository {
+    private val entries = mutableListOf<IncomeEntry>()
+
+    override suspend fun upsert(entry: IncomeEntry) {
+        entries.removeAll { it.id == entry.id }
+        entries.add(entry)
+    }
+
+    override suspend fun delete(id: String) {
+        entries.removeAll { it.id == id }
+    }
+
+    override suspend fun getById(id: String): IncomeEntry? = entries.find { it.id == id }
+
+    override suspend fun byMonth(yearMonth: YearMonth): List<IncomeEntry> =
+        entries.filter { YearMonth.fromDate(it.receivedAt) == yearMonth }
+
+    override suspend fun monthlyTotal(yearMonth: YearMonth): Long = byMonth(yearMonth).sumOf { it.amountCents }
 }

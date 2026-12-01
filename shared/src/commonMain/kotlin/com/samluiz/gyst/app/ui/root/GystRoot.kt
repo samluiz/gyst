@@ -272,15 +272,20 @@ fun GystRoot() {
                                                 s = s,
                                                 state = state,
                                                 onSaveIncome = store::saveIncome,
+                                                onMarkSchedulePaid = store::markSchedulePaid,
                                             )
                                         MainTab.EXPENSES ->
                                             DespesasTab(
-                                                s,
-                                                state,
+                                                s = s,
+                                                state = state,
                                                 selectedSectionIndex = despesasSectionIndex,
                                                 onSelectedSectionChange = { despesasSectionIndex = it },
                                                 onLoadMoreExpenses = store::loadMoreExpenses,
                                                 onAddExpense = store::addExpense,
+                                                onAddIncomeEntry = store::addIncomeEntry,
+                                                onUpdateIncomeEntry = store::updateIncomeEntry,
+                                                onDeleteIncomeEntry = store::deleteIncomeEntry,
+                                                onAddCreditCard = store::addCreditCard,
                                                 onAddCategory = store::addCategory,
                                                 onUpdateCategory = store::updateCategoryName,
                                                 onDeleteCategory = store::deleteCategory,

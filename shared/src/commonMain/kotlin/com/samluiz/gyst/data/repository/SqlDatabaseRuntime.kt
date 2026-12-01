@@ -11,6 +11,8 @@ private val REQUIRED_SCHEMA_TABLES =
         "category",
         "budget_month",
         "budget_allocation",
+        "credit_card",
+        "income_entry",
         "expense",
         "recurring_expense_series",
         "subscription",

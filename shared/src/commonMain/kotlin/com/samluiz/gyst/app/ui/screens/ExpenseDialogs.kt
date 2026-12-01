@@ -1,9 +1,12 @@
 package com.samluiz.gyst.app
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -17,456 +20,759 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.samluiz.gyst.domain.model.CreditCard
+import com.samluiz.gyst.domain.model.IncomeKind
+import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.RecurrenceType
+import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
+import com.samluiz.gyst.domain.usecase.monthBounds
 import com.samluiz.gyst.presentation.MainState
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
 
 internal class ExpenseDialogState {
     var showAddExpenseDialog by mutableStateOf(false)
+    var showAddIncomeDialog by mutableStateOf(false)
     var showAddSubscriptionDialog by mutableStateOf(false)
     var showAddInstallmentDialog by mutableStateOf(false)
+    var showAddCreditCardDialog by mutableStateOf(false)
+    var pendingCreditCardCallback by mutableStateOf<((String) -> Unit)?>(null)
     var editingExpenseId by mutableStateOf<String?>(null)
+    var editingIncomeId by mutableStateOf<String?>(null)
     var editingSubscriptionId by mutableStateOf<String?>(null)
     var editingInstallmentId by mutableStateOf<String?>(null)
 }
+
+internal fun paymentMethodLabel(
+    method: PaymentMethod,
+    s: AppStrings,
+): String =
+    when (method) {
+        PaymentMethod.PIX -> s.imageImportPaymentPix
+        PaymentMethod.DEBIT -> s.imageImportPaymentDebit
+        PaymentMethod.CREDIT -> s.ledger.paymentCredit
+        PaymentMethod.CASH -> s.imageImportPaymentCash
+        PaymentMethod.TRANSFER -> s.imageImportPaymentTransfer
+    }
+
+internal fun incomeKindLabel(
+    kind: IncomeKind,
+    s: AppStrings,
+): String =
+    when (kind) {
+        IncomeKind.INCOME -> s.ledger.inflowKindIncome
+        IncomeKind.REFUND -> s.ledger.inflowKindRefund
+        IncomeKind.OTHER -> s.ledger.inflowKindOther
+    }
+
+private fun defaultDateForMonth(month: YearMonth): LocalDate {
+    val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+    val day = today.day.coerceAtMost(monthBounds(month).second.day)
+    return LocalDate(month.year, month.month, day)
+}
+
+private fun parseIsoLocalDate(raw: String): LocalDate? = runCatching { LocalDate.parse(raw.trim()) }.getOrNull()
 
 @Composable
 internal fun ExpenseDialogs(
     s: AppStrings,
     state: MainState,
     dialogs: ExpenseDialogState,
-    onAddExpense: (Long, String, String?, Boolean) -> Unit,
+    onAddExpense: (Long, String, String?, Boolean, LocalDate?, PaymentMethod, String?) -> Unit,
+    onAddIncomeEntry: (String, Long, LocalDate, IncomeKind) -> Unit,
+    onUpdateIncomeEntry: (String, String, Long, LocalDate, IncomeKind) -> Unit,
+    onAddCreditCard: (String, Int, Int, ((String) -> Unit)?) -> Unit,
     onAddCategory: (String, ((String) -> Unit)?) -> Unit,
     onUpdateCategory: (String, String, ((Boolean) -> Unit)?) -> Unit,
     onDeleteCategory: (String, ((Boolean, Long) -> Unit)?) -> Unit,
     onAddSubscription: (String, Long, Int, String) -> Unit,
     onAddInstallment: (String, Long, Int, String) -> Unit,
-    onUpdateExpense: (String, Long, String, String?, Boolean) -> Unit,
+    onUpdateExpense: (String, Long, String, String?, Boolean, LocalDate?, PaymentMethod?, String?) -> Unit,
     onUpdateSubscription: (String, String, Long, Int, String) -> Unit,
     onUpdateInstallment: (String, String, Long, Int, String) -> Unit,
 ) {
     if (dialogs.showAddExpenseDialog) {
-        var description by remember { mutableStateOf("") }
-        var amountCentsDigits by remember { mutableStateOf("") }
-        var recurring by remember { mutableStateOf(false) }
-        var selectedCategoryId by remember { mutableStateOf<String?>(null) }
-        var attemptedSave by remember { mutableStateOf(false) }
-        val selectedCategory = state.categories.firstOrNull { it.id == selectedCategoryId }
-        val amountCents = amountCentsDigits.toLongOrNull() ?: 0L
-        val amountInvalid = amountCents <= 0L
-        val categoryInvalid = selectedCategory == null
-        val canSave = !amountInvalid && !categoryInvalid
-        AppDialog(
+        val defaultDate = remember(state.currentMonth) { defaultDateForMonth(state.currentMonth) }
+        ExpenseFormDialog(
+            s = s,
+            state = state,
             title = s.newExpense,
-            onClose = { dialogs.showAddExpenseDialog = false },
-            closeLabel = s.close,
-            maxWidth = 420.dp,
-            onDismissRequest = { dialogs.showAddExpenseDialog = false },
-        ) {
-            CompactInput(description, { description = it }, s.description)
-            CompactMoneyInput(
-                amountCentsDigits,
-                { amountCentsDigits = it.filter(Char::isDigit) },
-                s.amount,
-                isError = attemptedSave && amountInvalid,
-            )
-            CategoryPicker(
+            submitLabel = s.add,
+            initialDescription = "",
+            initialAmountCents = "",
+            initialDate = defaultDate.toString(),
+            initialPaymentMethod = PaymentMethod.DEBIT,
+            initialCreditCardId = null,
+            initialCategoryId = null,
+            initialRecurring = false,
+            onDismiss = { dialogs.showAddExpenseDialog = false },
+            onRequestNewCreditCard = { callback ->
+                dialogs.pendingCreditCardCallback = callback
+                dialogs.showAddCreditCardDialog = true
+            },
+            onAddCategory = onAddCategory,
+            onUpdateCategory = onUpdateCategory,
+            onDeleteCategory = onDeleteCategory,
+            onSubmit = { amountCents, categoryId, note, recurring, date, method, cardId ->
+                onAddExpense(amountCents, categoryId, note, recurring, date, method, cardId)
+                dialogs.showAddExpenseDialog = false
+            },
+        )
+    }
+
+    dialogs.editingExpenseId?.let { expenseId ->
+        val current = state.expenses.firstOrNull { it.id == expenseId }
+        if (current != null) {
+            ExpenseFormDialog(
                 s = s,
-                categories = state.categories,
-                selectedCategoryId = selectedCategoryId,
-                onSelectCategory = { selectedCategoryId = it },
+                state = state,
+                title = s.newExpense,
+                submitLabel = s.edit,
+                initialDescription = current.displayDescription().orEmpty(),
+                initialAmountCents = current.amountCents.toString(),
+                initialDate = current.occurredAt.toString(),
+                initialPaymentMethod = current.paymentMethod,
+                initialCreditCardId = current.creditCardId,
+                initialCategoryId = current.categoryId,
+                initialRecurring = current.recurrenceType == RecurrenceType.MONTHLY,
+                onDismiss = { dialogs.editingExpenseId = null },
+                onRequestNewCreditCard = { callback ->
+                    dialogs.pendingCreditCardCallback = callback
+                    dialogs.showAddCreditCardDialog = true
+                },
                 onAddCategory = onAddCategory,
                 onUpdateCategory = onUpdateCategory,
                 onDeleteCategory = onDeleteCategory,
-                isError = attemptedSave && categoryInvalid,
+                onSubmit = { amountCents, categoryId, note, recurring, date, method, cardId ->
+                    onUpdateExpense(expenseId, amountCents, categoryId, note, recurring, date, method, cardId)
+                    dialogs.editingExpenseId = null
+                },
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(s.monthly, style = MaterialTheme.typography.labelMedium)
-                Switch(
-                    checked = recurring,
-                    onCheckedChange = { recurring = it },
-                    modifier = Modifier.scale(0.82f),
-                    colors = appSwitchColors(),
-                )
-            }
-            CompactPrimaryButton(
-                s.add,
-                enabled = canSave,
-                compact = true,
-                squared = true,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    attemptedSave = true
-                    if (!canSave) return@CompactPrimaryButton
-                    val category = selectedCategory
-                    onAddExpense(amountCents, category.id, description.takeIf(String::isNotBlank), recurring)
-                    dialogs.showAddExpenseDialog = false
+        }
+    }
+
+    if (dialogs.showAddIncomeDialog) {
+        val defaultDate = remember(state.currentMonth) { defaultDateForMonth(state.currentMonth) }
+        IncomeFormDialog(
+            s = s,
+            title = s.ledger.newInflow,
+            submitLabel = s.add,
+            initialDescription = "",
+            initialAmountCents = "",
+            initialDate = defaultDate.toString(),
+            initialKind = IncomeKind.INCOME,
+            onDismiss = { dialogs.showAddIncomeDialog = false },
+            onSubmit = { description, amountCents, date, kind ->
+                onAddIncomeEntry(description, amountCents, date, kind)
+                dialogs.showAddIncomeDialog = false
+            },
+        )
+    }
+
+    dialogs.editingIncomeId?.let { incomeId ->
+        val current = state.incomes.firstOrNull { it.id == incomeId }
+        if (current != null) {
+            IncomeFormDialog(
+                s = s,
+                title = s.ledger.newInflow,
+                submitLabel = s.edit,
+                initialDescription = current.description,
+                initialAmountCents = current.amountCents.toString(),
+                initialDate = current.receivedAt.toString(),
+                initialKind = current.kind,
+                onDismiss = { dialogs.editingIncomeId = null },
+                onSubmit = { description, amountCents, date, kind ->
+                    onUpdateIncomeEntry(incomeId, description, amountCents, date, kind)
+                    dialogs.editingIncomeId = null
                 },
             )
         }
     }
 
     if (dialogs.showAddSubscriptionDialog) {
-        var description by remember { mutableStateOf("") }
-        var amountCentsDigits by remember { mutableStateOf("") }
-        var day by remember { mutableStateOf("10") }
-        var selectedCategoryId by remember { mutableStateOf<String?>(null) }
-        var attemptedSave by remember { mutableStateOf(false) }
-        val selectedCategory = state.categories.firstOrNull { it.id == selectedCategoryId }
-        val amountCents = amountCentsDigits.toLongOrNull() ?: 0L
-        val dayInt = day.toIntOrNull() ?: 0
-        val descriptionInvalid = description.isBlank()
-        val amountInvalid = amountCents <= 0L
-        val dayInvalid = dayInt !in 1..31
-        val categoryInvalid = selectedCategory == null
-        val canSave = !descriptionInvalid && !amountInvalid && !dayInvalid && !categoryInvalid
-        AppDialog(
-            title = s.subscriptions,
-            onClose = { dialogs.showAddSubscriptionDialog = false },
-            closeLabel = s.close,
-            maxWidth = 420.dp,
-            onDismissRequest = { dialogs.showAddSubscriptionDialog = false },
-        ) {
-            CompactInput(description, { description = it }, s.description, isError = attemptedSave && descriptionInvalid)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CompactMoneyInput(
-                    amountCentsDigits,
-                    { amountCentsDigits = it.filter(Char::isDigit) },
-                    s.amount,
-                    modifier = Modifier.weight(1f),
-                    isError = attemptedSave && amountInvalid,
-                )
-                CompactInput(
-                    day,
-                    { day = it.filter(Char::isDigit) },
-                    "Dia",
-                    modifier = Modifier.width(78.dp),
-                    isError = attemptedSave && dayInvalid,
-                    keyboardType = KeyboardType.Number,
-                )
-            }
-            CategoryPicker(
+        SubscriptionFormDialog(
+            s = s,
+            state = state,
+            submitLabel = s.add,
+            initialName = "",
+            initialAmountCents = "",
+            initialBillingDay = "10",
+            initialCategoryId = null,
+            onDismiss = { dialogs.showAddSubscriptionDialog = false },
+            onAddCategory = onAddCategory,
+            onUpdateCategory = onUpdateCategory,
+            onDeleteCategory = onDeleteCategory,
+            onSubmit = { name, amountCents, day, categoryId ->
+                onAddSubscription(name, amountCents, day, categoryId)
+                dialogs.showAddSubscriptionDialog = false
+            },
+        )
+    }
+
+    dialogs.editingSubscriptionId?.let { subscriptionId ->
+        val current = state.subscriptions.firstOrNull { it.id == subscriptionId }
+        if (current != null) {
+            SubscriptionFormDialog(
                 s = s,
-                categories = state.categories,
-                selectedCategoryId = selectedCategoryId,
-                onSelectCategory = { selectedCategoryId = it },
+                state = state,
+                submitLabel = s.edit,
+                initialName = current.name,
+                initialAmountCents = current.amountCents.toString(),
+                initialBillingDay = current.billingDay.toString(),
+                initialCategoryId = current.categoryId,
+                onDismiss = { dialogs.editingSubscriptionId = null },
                 onAddCategory = onAddCategory,
                 onUpdateCategory = onUpdateCategory,
                 onDeleteCategory = onDeleteCategory,
-                isError = attemptedSave && categoryInvalid,
-            )
-            CompactPrimaryButton(
-                s.add,
-                enabled = canSave,
-                compact = true,
-                squared = true,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    attemptedSave = true
-                    if (!canSave) return@CompactPrimaryButton
-                    val category = selectedCategory
-                    onAddSubscription(
-                        description,
-                        amountCents,
-                        dayInt.coerceIn(1, 31),
-                        category.id,
-                    )
-                    dialogs.showAddSubscriptionDialog = false
+                onSubmit = { name, amountCents, day, categoryId ->
+                    onUpdateSubscription(subscriptionId, name, amountCents, day, categoryId)
+                    dialogs.editingSubscriptionId = null
                 },
             )
         }
     }
 
     if (dialogs.showAddInstallmentDialog) {
-        var description by remember { mutableStateOf("") }
-        var amountCentsDigits by remember { mutableStateOf("") }
-        var total by remember { mutableStateOf("12") }
-        var selectedCategoryId by remember { mutableStateOf<String?>(null) }
-        var attemptedSave by remember { mutableStateOf(false) }
-        val selectedCategory = state.categories.firstOrNull { it.id == selectedCategoryId }
-        val totalAmountCents = amountCentsDigits.toLongOrNull() ?: 0L
-        val totalInstallments = total.toIntOrNull() ?: 0
-        val descriptionInvalid = description.isBlank()
-        val amountInvalid = totalAmountCents <= 0L
-        val totalInvalid = totalInstallments !in 1..360
-        val categoryInvalid = selectedCategory == null
-        val canSave = !descriptionInvalid && !amountInvalid && !totalInvalid && !categoryInvalid
-        AppDialog(
-            title = s.installments,
-            onClose = { dialogs.showAddInstallmentDialog = false },
-            closeLabel = s.close,
-            maxWidth = 420.dp,
-            onDismissRequest = { dialogs.showAddInstallmentDialog = false },
-        ) {
-            CompactInput(description, { description = it }, s.description, isError = attemptedSave && descriptionInvalid)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CompactMoneyInput(
-                    amountCentsDigits,
-                    { amountCentsDigits = it.filter(Char::isDigit) },
-                    s.totalAmount,
-                    modifier = Modifier.weight(1f),
-                    isError = attemptedSave && amountInvalid,
-                )
-                CompactInput(
-                    total,
-                    { total = it.filter(Char::isDigit) },
-                    s.months,
-                    modifier = Modifier.width(86.dp),
-                    isError = attemptedSave && totalInvalid,
-                    keyboardType = KeyboardType.Number,
-                )
-            }
-            CategoryPicker(
-                s = s,
-                categories = state.categories,
-                selectedCategoryId = selectedCategoryId,
-                onSelectCategory = { selectedCategoryId = it },
-                onAddCategory = onAddCategory,
-                onUpdateCategory = onUpdateCategory,
-                onDeleteCategory = onDeleteCategory,
-                isError = attemptedSave && categoryInvalid,
-            )
-            CompactPrimaryButton(
-                s.add,
-                enabled = canSave,
-                compact = true,
-                squared = true,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    attemptedSave = true
-                    if (!canSave) return@CompactPrimaryButton
-                    val category = selectedCategory
-                    onAddInstallment(
-                        description,
-                        totalAmountCents,
-                        totalInstallments.coerceIn(1, 360),
-                        category.id,
-                    )
-                    dialogs.showAddInstallmentDialog = false
-                },
-            )
-        }
-    }
-
-    dialogs.editingExpenseId?.let { expenseId ->
-        val current = state.expenses.firstOrNull { it.id == expenseId }
-        if (current != null) {
-            var description by remember(current.id) { mutableStateOf(current.displayDescription().orEmpty()) }
-            var amountCentsDigits by remember(current.id) { mutableStateOf(current.amountCents.toString()) }
-            var recurring by remember(current.id) { mutableStateOf(current.recurrenceType == RecurrenceType.MONTHLY) }
-            var selectedCategoryId by remember(current.id) { mutableStateOf<String?>(current.categoryId) }
-            var attemptedSave by remember(current.id) { mutableStateOf(false) }
-            val selectedCategory = state.categories.firstOrNull { it.id == selectedCategoryId }
-            val amountCents = amountCentsDigits.toLongOrNull() ?: 0L
-            val amountInvalid = amountCents <= 0L
-            val categoryInvalid = selectedCategory == null
-            val canSave = !amountInvalid && !categoryInvalid
-            AppDialog(
-                title = s.newExpense,
-                onClose = { dialogs.editingExpenseId = null },
-                closeLabel = s.close,
-                maxWidth = 420.dp,
-                onDismissRequest = { dialogs.editingExpenseId = null },
-            ) {
-                CompactInput(description, { description = it }, s.description)
-                CompactMoneyInput(
-                    amountCentsDigits,
-                    { amountCentsDigits = it.filter(Char::isDigit) },
-                    s.amount,
-                    isError = attemptedSave && amountInvalid,
-                )
-                CategoryPicker(
-                    s = s,
-                    categories = state.categories,
-                    selectedCategoryId = selectedCategoryId,
-                    onSelectCategory = { selectedCategoryId = it },
-                    onAddCategory = onAddCategory,
-                    onUpdateCategory = onUpdateCategory,
-                    onDeleteCategory = onDeleteCategory,
-                    isError = attemptedSave && categoryInvalid,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(s.monthly, style = MaterialTheme.typography.labelMedium)
-                    Switch(
-                        checked = recurring,
-                        onCheckedChange = { recurring = it },
-                        modifier = Modifier.scale(0.82f),
-                        colors = appSwitchColors(),
-                    )
-                }
-                CompactPrimaryButton(
-                    s.edit,
-                    enabled = canSave,
-                    compact = true,
-                    squared = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        attemptedSave = true
-                        if (!canSave) return@CompactPrimaryButton
-                        val category = selectedCategory
-                        onUpdateExpense(
-                            expenseId,
-                            amountCents,
-                            category.id,
-                            description.takeIf(String::isNotBlank),
-                            recurring,
-                        )
-                        dialogs.editingExpenseId = null
-                    },
-                )
-            }
-        }
-    }
-
-    dialogs.editingSubscriptionId?.let { subscriptionId ->
-        val current = state.subscriptions.firstOrNull { it.id == subscriptionId }
-        if (current != null) {
-            var description by remember(current.id) { mutableStateOf(current.name) }
-            var amountCentsDigits by remember(current.id) { mutableStateOf(current.amountCents.toString()) }
-            var day by remember(current.id) { mutableStateOf(current.billingDay.toString()) }
-            var selectedCategoryId by remember(current.id) { mutableStateOf<String?>(current.categoryId) }
-            var attemptedSave by remember(current.id) { mutableStateOf(false) }
-            val selectedCategory = state.categories.firstOrNull { it.id == selectedCategoryId }
-            val amountCents = amountCentsDigits.toLongOrNull() ?: 0L
-            val dayInt = day.toIntOrNull() ?: 0
-            val descriptionInvalid = description.isBlank()
-            val amountInvalid = amountCents <= 0L
-            val dayInvalid = dayInt !in 1..31
-            val categoryInvalid = selectedCategory == null
-            val canSave = !descriptionInvalid && !amountInvalid && !dayInvalid && !categoryInvalid
-            AppDialog(
-                title = s.subscriptions,
-                onClose = { dialogs.editingSubscriptionId = null },
-                closeLabel = s.close,
-                maxWidth = 420.dp,
-                onDismissRequest = { dialogs.editingSubscriptionId = null },
-            ) {
-                CompactInput(description, { description = it }, s.description, isError = attemptedSave && descriptionInvalid)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CompactMoneyInput(
-                        amountCentsDigits,
-                        { amountCentsDigits = it.filter(Char::isDigit) },
-                        s.amount,
-                        modifier = Modifier.weight(1f),
-                        isError = attemptedSave && amountInvalid,
-                    )
-                    CompactInput(
-                        day,
-                        { day = it.filter(Char::isDigit) },
-                        "Dia",
-                        modifier = Modifier.width(78.dp),
-                        isError = attemptedSave && dayInvalid,
-                        keyboardType = KeyboardType.Number,
-                    )
-                }
-                CategoryPicker(
-                    s = s,
-                    categories = state.categories,
-                    selectedCategoryId = selectedCategoryId,
-                    onSelectCategory = { selectedCategoryId = it },
-                    onAddCategory = onAddCategory,
-                    onUpdateCategory = onUpdateCategory,
-                    onDeleteCategory = onDeleteCategory,
-                    isError = attemptedSave && categoryInvalid,
-                )
-                CompactPrimaryButton(
-                    s.edit,
-                    enabled = canSave,
-                    compact = true,
-                    squared = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        attemptedSave = true
-                        if (!canSave) return@CompactPrimaryButton
-                        val category = selectedCategory
-                        onUpdateSubscription(
-                            subscriptionId,
-                            description,
-                            amountCents,
-                            dayInt.coerceIn(1, 31),
-                            category.id,
-                        )
-                        dialogs.editingSubscriptionId = null
-                    },
-                )
-            }
-        }
+        InstallmentFormDialog(
+            s = s,
+            state = state,
+            submitLabel = s.add,
+            initialName = "",
+            initialTotalAmountCents = "",
+            initialTotalInstallments = "12",
+            initialCategoryId = null,
+            onDismiss = { dialogs.showAddInstallmentDialog = false },
+            onAddCategory = onAddCategory,
+            onUpdateCategory = onUpdateCategory,
+            onDeleteCategory = onDeleteCategory,
+            onSubmit = { name, totalAmountCents, totalInstallments, categoryId ->
+                onAddInstallment(name, totalAmountCents, totalInstallments, categoryId)
+                dialogs.showAddInstallmentDialog = false
+            },
+        )
     }
 
     dialogs.editingInstallmentId?.let { installmentId ->
         val current = state.installments.firstOrNull { it.id == installmentId }
         if (current != null) {
-            var description by remember(current.id) { mutableStateOf(current.name) }
-            var amountCentsDigits by remember(current.id) {
-                mutableStateOf(current.totalAmountCents.toString())
-            }
-            var total by remember(current.id) { mutableStateOf(current.totalInstallments.toString()) }
-            var selectedCategoryId by remember(current.id) { mutableStateOf<String?>(current.categoryId) }
-            var attemptedSave by remember(current.id) { mutableStateOf(false) }
-            val selectedCategory = state.categories.firstOrNull { it.id == selectedCategoryId }
-            val totalAmountCents = amountCentsDigits.toLongOrNull() ?: 0L
-            val totalInstallments = total.toIntOrNull() ?: 0
-            val descriptionInvalid = description.isBlank()
-            val amountInvalid = totalAmountCents <= 0L
-            val totalInvalid = totalInstallments !in 1..360
-            val categoryInvalid = selectedCategory == null
-            val canSave = !descriptionInvalid && !amountInvalid && !totalInvalid && !categoryInvalid
-            AppDialog(
-                title = s.installments,
-                onClose = { dialogs.editingInstallmentId = null },
-                closeLabel = s.close,
-                maxWidth = 420.dp,
-                onDismissRequest = { dialogs.editingInstallmentId = null },
-            ) {
-                CompactInput(description, { description = it }, s.description, isError = attemptedSave && descriptionInvalid)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CompactMoneyInput(
-                        amountCentsDigits,
-                        { amountCentsDigits = it.filter(Char::isDigit) },
-                        s.totalAmount,
-                        modifier = Modifier.weight(1f),
-                        isError = attemptedSave && amountInvalid,
-                    )
-                    CompactInput(
-                        total,
-                        { total = it.filter(Char::isDigit) },
-                        s.months,
-                        modifier = Modifier.width(86.dp),
-                        isError = attemptedSave && totalInvalid,
-                        keyboardType = KeyboardType.Number,
-                    )
+            InstallmentFormDialog(
+                s = s,
+                state = state,
+                submitLabel = s.edit,
+                initialName = current.name,
+                initialTotalAmountCents = current.totalAmountCents.toString(),
+                initialTotalInstallments = current.totalInstallments.toString(),
+                initialCategoryId = current.categoryId,
+                onDismiss = { dialogs.editingInstallmentId = null },
+                onAddCategory = onAddCategory,
+                onUpdateCategory = onUpdateCategory,
+                onDeleteCategory = onDeleteCategory,
+                onSubmit = { name, totalAmountCents, totalInstallments, categoryId ->
+                    onUpdateInstallment(installmentId, name, totalAmountCents, totalInstallments, categoryId)
+                    dialogs.editingInstallmentId = null
+                },
+            )
+        }
+    }
+
+    if (dialogs.showAddCreditCardDialog) {
+        AddCreditCardDialog(
+            s = s,
+            onDismiss = {
+                dialogs.showAddCreditCardDialog = false
+                dialogs.pendingCreditCardCallback = null
+            },
+            onSave = { name, closingDay, dueDay ->
+                val callback = dialogs.pendingCreditCardCallback
+                dialogs.showAddCreditCardDialog = false
+                dialogs.pendingCreditCardCallback = null
+                onAddCreditCard(name, closingDay, dueDay, callback)
+            },
+        )
+    }
+}
+
+@Composable
+private fun ExpenseFormDialog(
+    s: AppStrings,
+    state: MainState,
+    title: String,
+    submitLabel: String,
+    initialDescription: String,
+    initialAmountCents: String,
+    initialDate: String,
+    initialPaymentMethod: PaymentMethod,
+    initialCreditCardId: String?,
+    initialCategoryId: String?,
+    initialRecurring: Boolean,
+    onDismiss: () -> Unit,
+    onRequestNewCreditCard: ((String) -> Unit) -> Unit,
+    onAddCategory: (String, ((String) -> Unit)?) -> Unit,
+    onUpdateCategory: (String, String, ((Boolean) -> Unit)?) -> Unit,
+    onDeleteCategory: (String, ((Boolean, Long) -> Unit)?) -> Unit,
+    onSubmit: (Long, String, String?, Boolean, LocalDate?, PaymentMethod, String?) -> Unit,
+) {
+    var description by remember(initialDescription, initialDate) { mutableStateOf(initialDescription) }
+    var amountCentsDigits by remember(initialAmountCents, initialDate) { mutableStateOf(initialAmountCents) }
+    var dateText by remember(initialDate) { mutableStateOf(initialDate) }
+    var paymentMethod by remember(initialPaymentMethod, initialDate) { mutableStateOf(initialPaymentMethod) }
+    var selectedCardId by remember(initialCreditCardId, initialDate) { mutableStateOf(initialCreditCardId) }
+    var recurring by remember(initialRecurring, initialDate) { mutableStateOf(initialRecurring) }
+    var selectedCategoryId by remember(initialCategoryId, initialDate) { mutableStateOf(initialCategoryId) }
+    var attemptedSave by remember { mutableStateOf(false) }
+
+    val selectedCategory = state.categories.firstOrNull { it.id == selectedCategoryId }
+    val amountCents = amountCentsDigits.toLongOrNull() ?: 0L
+    val parsedDate = parseIsoLocalDate(dateText)
+    val amountInvalid = amountCents <= 0L
+    val dateInvalid = parsedDate == null
+    val categoryInvalid = selectedCategory == null
+    val canSave = !amountInvalid && !dateInvalid && !categoryInvalid
+
+    AppDialog(
+        title = title,
+        onClose = onDismiss,
+        closeLabel = s.close,
+        maxWidth = 440.dp,
+        onDismissRequest = onDismiss,
+    ) {
+        CompactInput(description, { description = it }, s.description)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CompactMoneyInput(
+                amountCentsDigits,
+                { amountCentsDigits = it.filter(Char::isDigit) },
+                s.amount,
+                modifier = Modifier.weight(1f),
+                isError = attemptedSave && amountInvalid,
+            )
+            CompactInput(
+                value = dateText,
+                onValueChange = { dateText = it },
+                label = s.ledger.date,
+                modifier = Modifier.width(126.dp),
+                isError = attemptedSave && dateInvalid,
+                keyboardType = KeyboardType.Ascii,
+            )
+        }
+        PaymentMethodSelector(
+            s = s,
+            selectedMethod = paymentMethod,
+            onSelectMethod = { method ->
+                paymentMethod = method
+                if (method != PaymentMethod.CREDIT) {
+                    selectedCardId = null
                 }
-                CategoryPicker(
-                    s = s,
-                    categories = state.categories,
-                    selectedCategoryId = selectedCategoryId,
-                    onSelectCategory = { selectedCategoryId = it },
-                    onAddCategory = onAddCategory,
-                    onUpdateCategory = onUpdateCategory,
-                    onDeleteCategory = onDeleteCategory,
-                    isError = attemptedSave && categoryInvalid,
+            },
+            creditCards = state.creditCards,
+            selectedCardId = selectedCardId,
+            onSelectCard = { selectedCardId = it },
+            onAddCard = { onRequestNewCreditCard { createdId -> selectedCardId = createdId } },
+        )
+        CategoryPicker(
+            s = s,
+            categories = state.categories,
+            selectedCategoryId = selectedCategoryId,
+            onSelectCategory = { selectedCategoryId = it },
+            onAddCategory = onAddCategory,
+            onUpdateCategory = onUpdateCategory,
+            onDeleteCategory = onDeleteCategory,
+            isError = attemptedSave && categoryInvalid,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(s.monthly, style = MaterialTheme.typography.labelMedium)
+            Switch(
+                checked = recurring,
+                onCheckedChange = { recurring = it },
+                modifier = Modifier.scale(0.82f),
+                colors = appSwitchColors(),
+            )
+        }
+        CompactPrimaryButton(
+            submitLabel,
+            enabled = canSave,
+            compact = true,
+            squared = true,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                attemptedSave = true
+                if (!canSave) return@CompactPrimaryButton
+                val category = selectedCategory
+                onSubmit(
+                    amountCents,
+                    category.id,
+                    description.takeIf(String::isNotBlank),
+                    recurring,
+                    parsedDate,
+                    paymentMethod,
+                    selectedCardId.takeIf { paymentMethod == PaymentMethod.CREDIT },
                 )
-                CompactPrimaryButton(
-                    s.edit,
-                    enabled = canSave,
-                    compact = true,
-                    squared = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        attemptedSave = true
-                        if (!canSave) return@CompactPrimaryButton
-                        val category = selectedCategory
-                        onUpdateInstallment(
-                            installmentId,
-                            description,
-                            totalAmountCents,
-                            totalInstallments.coerceIn(1, 360),
-                            category.id,
-                        )
-                        dialogs.editingInstallmentId = null
-                    },
+            },
+        )
+    }
+}
+
+@Composable
+private fun PaymentMethodSelector(
+    s: AppStrings,
+    selectedMethod: PaymentMethod,
+    onSelectMethod: (PaymentMethod) -> Unit,
+    creditCards: List<CreditCard>,
+    selectedCardId: String?,
+    onSelectCard: (String?) -> Unit,
+    onAddCard: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            s.ledger.paymentMethod,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            PaymentMethod.entries.forEach { method ->
+                AppToggleChip(
+                    selected = selectedMethod == method,
+                    onClick = { onSelectMethod(method) },
+                    text = paymentMethodLabel(method, s),
                 )
             }
         }
+        if (selectedMethod == PaymentMethod.CREDIT) {
+            Text(
+                s.ledger.creditCard,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                AppToggleChip(
+                    selected = selectedCardId == null,
+                    onClick = { onSelectCard(null) },
+                    text = s.ledger.noCreditCard,
+                )
+                creditCards.forEach { card ->
+                    AppToggleChip(
+                        selected = selectedCardId == card.id,
+                        onClick = { onSelectCard(card.id) },
+                        text = card.name,
+                    )
+                }
+                AppToggleChip(
+                    selected = false,
+                    onClick = onAddCard,
+                    text = "+ ${s.ledger.newCreditCard}",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun IncomeFormDialog(
+    s: AppStrings,
+    title: String,
+    submitLabel: String,
+    initialDescription: String,
+    initialAmountCents: String,
+    initialDate: String,
+    initialKind: IncomeKind,
+    onDismiss: () -> Unit,
+    onSubmit: (String, Long, LocalDate, IncomeKind) -> Unit,
+) {
+    var description by remember(initialDescription, initialDate) { mutableStateOf(initialDescription) }
+    var amountCentsDigits by remember(initialAmountCents, initialDate) { mutableStateOf(initialAmountCents) }
+    var dateText by remember(initialDate) { mutableStateOf(initialDate) }
+    var kind by remember(initialKind, initialDate) { mutableStateOf(initialKind) }
+    var attemptedSave by remember { mutableStateOf(false) }
+
+    val amountCents = amountCentsDigits.toLongOrNull() ?: 0L
+    val parsedDate = parseIsoLocalDate(dateText)
+    val descriptionInvalid = description.isBlank()
+    val amountInvalid = amountCents <= 0L
+    val dateInvalid = parsedDate == null
+    val canSave = !descriptionInvalid && !amountInvalid && !dateInvalid
+
+    AppDialog(
+        title = title,
+        onClose = onDismiss,
+        closeLabel = s.close,
+        maxWidth = 420.dp,
+        onDismissRequest = onDismiss,
+    ) {
+        CompactInput(
+            description,
+            { description = it },
+            s.description,
+            isError = attemptedSave && descriptionInvalid,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CompactMoneyInput(
+                amountCentsDigits,
+                { amountCentsDigits = it.filter(Char::isDigit) },
+                s.amount,
+                modifier = Modifier.weight(1f),
+                isError = attemptedSave && amountInvalid,
+            )
+            CompactInput(
+                value = dateText,
+                onValueChange = { dateText = it },
+                label = s.ledger.date,
+                modifier = Modifier.width(126.dp),
+                isError = attemptedSave && dateInvalid,
+                keyboardType = KeyboardType.Ascii,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            IncomeKind.entries.forEach { option ->
+                AppToggleChip(
+                    selected = kind == option,
+                    onClick = { kind = option },
+                    text = incomeKindLabel(option, s),
+                )
+            }
+        }
+        CompactPrimaryButton(
+            submitLabel,
+            enabled = canSave,
+            compact = true,
+            squared = true,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                attemptedSave = true
+                if (!canSave) return@CompactPrimaryButton
+                onSubmit(description.trim(), amountCents, checkNotNull(parsedDate), kind)
+            },
+        )
+    }
+}
+
+@Composable
+private fun AddCreditCardDialog(
+    s: AppStrings,
+    onDismiss: () -> Unit,
+    onSave: (String, Int, Int) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var closingDay by remember { mutableStateOf("25") }
+    var dueDay by remember { mutableStateOf("5") }
+    var attemptedSave by remember { mutableStateOf(false) }
+
+    val closingInt = closingDay.toIntOrNull() ?: 0
+    val dueInt = dueDay.toIntOrNull() ?: 0
+    val nameInvalid = name.isBlank()
+    val closingInvalid = closingInt !in 1..31
+    val dueInvalid = dueInt !in 1..31
+    val canSave = !nameInvalid && !closingInvalid && !dueInvalid
+
+    AppDialog(
+        title = s.ledger.newCreditCard,
+        onClose = onDismiss,
+        closeLabel = s.close,
+        maxWidth = 380.dp,
+        onDismissRequest = onDismiss,
+    ) {
+        CompactInput(name, { name = it }, s.ledger.cardName, isError = attemptedSave && nameInvalid)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CompactInput(
+                closingDay,
+                { closingDay = it.filter(Char::isDigit).take(2) },
+                s.ledger.closingDay,
+                modifier = Modifier.weight(1f),
+                isError = attemptedSave && closingInvalid,
+                keyboardType = KeyboardType.Number,
+            )
+            CompactInput(
+                dueDay,
+                { dueDay = it.filter(Char::isDigit).take(2) },
+                s.ledger.dueDay,
+                modifier = Modifier.weight(1f),
+                isError = attemptedSave && dueInvalid,
+                keyboardType = KeyboardType.Number,
+            )
+        }
+        CompactPrimaryButton(
+            s.add,
+            enabled = canSave,
+            compact = true,
+            squared = true,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                attemptedSave = true
+                if (!canSave) return@CompactPrimaryButton
+                onSave(name.trim(), closingInt.coerceIn(1, 31), dueInt.coerceIn(1, 31))
+            },
+        )
+    }
+}
+
+@Composable
+private fun SubscriptionFormDialog(
+    s: AppStrings,
+    state: MainState,
+    submitLabel: String,
+    initialName: String,
+    initialAmountCents: String,
+    initialBillingDay: String,
+    initialCategoryId: String?,
+    onDismiss: () -> Unit,
+    onAddCategory: (String, ((String) -> Unit)?) -> Unit,
+    onUpdateCategory: (String, String, ((Boolean) -> Unit)?) -> Unit,
+    onDeleteCategory: (String, ((Boolean, Long) -> Unit)?) -> Unit,
+    onSubmit: (String, Long, Int, String) -> Unit,
+) {
+    var description by remember(initialName) { mutableStateOf(initialName) }
+    var amountCentsDigits by remember(initialAmountCents) { mutableStateOf(initialAmountCents) }
+    var day by remember(initialBillingDay) { mutableStateOf(initialBillingDay) }
+    var selectedCategoryId by remember(initialCategoryId) { mutableStateOf(initialCategoryId) }
+    var attemptedSave by remember { mutableStateOf(false) }
+
+    val selectedCategory = state.categories.firstOrNull { it.id == selectedCategoryId }
+    val amountCents = amountCentsDigits.toLongOrNull() ?: 0L
+    val dayInt = day.toIntOrNull() ?: 0
+    val descriptionInvalid = description.isBlank()
+    val amountInvalid = amountCents <= 0L
+    val dayInvalid = dayInt !in 1..31
+    val categoryInvalid = selectedCategory == null
+    val canSave = !descriptionInvalid && !amountInvalid && !dayInvalid && !categoryInvalid
+
+    AppDialog(
+        title = s.subscriptions,
+        onClose = onDismiss,
+        closeLabel = s.close,
+        maxWidth = 420.dp,
+        onDismissRequest = onDismiss,
+    ) {
+        CompactInput(description, { description = it }, s.description, isError = attemptedSave && descriptionInvalid)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CompactMoneyInput(
+                amountCentsDigits,
+                { amountCentsDigits = it.filter(Char::isDigit) },
+                s.amount,
+                modifier = Modifier.weight(1f),
+                isError = attemptedSave && amountInvalid,
+            )
+            CompactInput(
+                day,
+                { day = it.filter(Char::isDigit).take(2) },
+                s.ledger.billingDay,
+                modifier = Modifier.width(78.dp),
+                isError = attemptedSave && dayInvalid,
+                keyboardType = KeyboardType.Number,
+            )
+        }
+        CategoryPicker(
+            s = s,
+            categories = state.categories,
+            selectedCategoryId = selectedCategoryId,
+            onSelectCategory = { selectedCategoryId = it },
+            onAddCategory = onAddCategory,
+            onUpdateCategory = onUpdateCategory,
+            onDeleteCategory = onDeleteCategory,
+            isError = attemptedSave && categoryInvalid,
+        )
+        CompactPrimaryButton(
+            submitLabel,
+            enabled = canSave,
+            compact = true,
+            squared = true,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                attemptedSave = true
+                if (!canSave) return@CompactPrimaryButton
+                val category = selectedCategory
+                onSubmit(description, amountCents, dayInt.coerceIn(1, 31), category.id)
+            },
+        )
+    }
+}
+
+@Composable
+private fun InstallmentFormDialog(
+    s: AppStrings,
+    state: MainState,
+    submitLabel: String,
+    initialName: String,
+    initialTotalAmountCents: String,
+    initialTotalInstallments: String,
+    initialCategoryId: String?,
+    onDismiss: () -> Unit,
+    onAddCategory: (String, ((String) -> Unit)?) -> Unit,
+    onUpdateCategory: (String, String, ((Boolean) -> Unit)?) -> Unit,
+    onDeleteCategory: (String, ((Boolean, Long) -> Unit)?) -> Unit,
+    onSubmit: (String, Long, Int, String) -> Unit,
+) {
+    var description by remember(initialName) { mutableStateOf(initialName) }
+    var amountCentsDigits by remember(initialTotalAmountCents) { mutableStateOf(initialTotalAmountCents) }
+    var total by remember(initialTotalInstallments) { mutableStateOf(initialTotalInstallments) }
+    var selectedCategoryId by remember(initialCategoryId) { mutableStateOf(initialCategoryId) }
+    var attemptedSave by remember { mutableStateOf(false) }
+
+    val selectedCategory = state.categories.firstOrNull { it.id == selectedCategoryId }
+    val totalAmountCents = amountCentsDigits.toLongOrNull() ?: 0L
+    val totalInstallments = total.toIntOrNull() ?: 0
+    val descriptionInvalid = description.isBlank()
+    val amountInvalid = totalAmountCents <= 0L
+    val totalInvalid = totalInstallments !in 1..360
+    val categoryInvalid = selectedCategory == null
+    val canSave = !descriptionInvalid && !amountInvalid && !totalInvalid && !categoryInvalid
+
+    AppDialog(
+        title = s.installments,
+        onClose = onDismiss,
+        closeLabel = s.close,
+        maxWidth = 420.dp,
+        onDismissRequest = onDismiss,
+    ) {
+        CompactInput(description, { description = it }, s.description, isError = attemptedSave && descriptionInvalid)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CompactMoneyInput(
+                amountCentsDigits,
+                { amountCentsDigits = it.filter(Char::isDigit) },
+                s.totalAmount,
+                modifier = Modifier.weight(1f),
+                isError = attemptedSave && amountInvalid,
+            )
+            CompactInput(
+                total,
+                { total = it.filter(Char::isDigit).take(3) },
+                s.months,
+                modifier = Modifier.width(86.dp),
+                isError = attemptedSave && totalInvalid,
+                keyboardType = KeyboardType.Number,
+            )
+        }
+        CategoryPicker(
+            s = s,
+            categories = state.categories,
+            selectedCategoryId = selectedCategoryId,
+            onSelectCategory = { selectedCategoryId = it },
+            onAddCategory = onAddCategory,
+            onUpdateCategory = onUpdateCategory,
+            onDeleteCategory = onDeleteCategory,
+            isError = attemptedSave && categoryInvalid,
+        )
+        CompactPrimaryButton(
+            submitLabel,
+            enabled = canSave,
+            compact = true,
+            squared = true,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                attemptedSave = true
+                if (!canSave) return@CompactPrimaryButton
+                val category = selectedCategory
+                onSubmit(description, totalAmountCents, totalInstallments.coerceIn(1, 360), category.id)
+            },
+        )
     }
 }

@@ -127,6 +127,7 @@ class NotificationCandidateFactory(
         val combined = listOfNotNull(declared, supportingText).joinToString(" ").lowercase()
         return when {
             Regex("\\bpix\\b").containsMatchIn(combined) -> PaymentMethod.PIX.name
+            Regex("(?:cr[eé]dito|credit)").containsMatchIn(combined) -> PaymentMethod.CREDIT.name
             Regex("(?:d[eé]bito|debit)").containsMatchIn(combined) -> PaymentMethod.DEBIT.name
             Regex("(?:dinheiro|cash)").containsMatchIn(combined) -> PaymentMethod.CASH.name
             Regex("(?:transfer[eê]ncia|transfer)").containsMatchIn(combined) -> PaymentMethod.TRANSFER.name

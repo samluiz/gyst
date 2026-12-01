@@ -17,6 +17,8 @@ class SqlLocalDataMaintenanceRepository(private val holder: DatabaseHolder) : Lo
                 q.deleteAllMonitoredApplications()
                 q.deleteAllScheduleItems()
                 q.deleteAllExpenses()
+                q.deleteAllIncomeEntries()
+                q.deleteAllCreditCards()
                 q.deleteAllRecurringExpenseSeries()
                 q.deleteAllSubscriptions()
                 q.deleteAllInstallments()

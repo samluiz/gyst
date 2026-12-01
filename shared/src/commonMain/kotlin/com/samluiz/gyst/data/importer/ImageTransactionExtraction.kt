@@ -103,7 +103,7 @@ internal fun imageExtractionInstructions(
         Valid source ids JSON: $sourceIdsJson
         Use an ISO-8601 date when explicit. If the date is absent or incomplete, use $defaultDate.
         suggestedCategory must be the closest exact name from this JSON array: $categoryNamesJson. Use null only when the list is empty.
-        Infer accountOrPaymentMethod as PIX, DEBIT, CASH, or TRANSFER. Use DEBIT when the source does not make it clear.
+        Infer accountOrPaymentMethod as PIX, DEBIT, CREDIT, CASH, or TRANSFER. Use CREDIT for credit-card purchases, or DEBIT when the source does not make it clear.
         The user's locale is $localeTag and the ledger's default currency is $defaultCurrency.
         Include short warnings for ambiguity and keep supportingText to the smallest relevant excerpt.
         Confidence must be between 0 and 1, or null when it cannot be estimated.

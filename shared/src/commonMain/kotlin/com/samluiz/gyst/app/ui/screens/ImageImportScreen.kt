@@ -1745,6 +1745,7 @@ private fun paymentMethodOptions(s: AppStrings): List<Pair<String, String>> =
     listOf(
         PaymentMethod.PIX.name to s.imageImportPaymentPix,
         PaymentMethod.DEBIT.name to s.imageImportPaymentDebit,
+        PaymentMethod.CREDIT.name to s.ledger.paymentCredit,
         PaymentMethod.CASH.name to s.imageImportPaymentCash,
         PaymentMethod.TRANSFER.name to s.imageImportPaymentTransfer,
     )

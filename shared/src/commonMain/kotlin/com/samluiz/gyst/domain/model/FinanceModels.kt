@@ -27,9 +27,50 @@ data class BudgetAllocation(
     val plannedCents: Long,
 )
 
-enum class PaymentMethod { PIX, DEBIT, CASH, TRANSFER }
+enum class PaymentMethod { PIX, DEBIT, CREDIT, CASH, TRANSFER }
 
 enum class RecurrenceType { ONE_TIME, MONTHLY }
+
+enum class IncomeKind { INCOME, REFUND, OTHER }
+
+data class CreditCard(
+    val id: String,
+    val name: String,
+    val closingDay: Int,
+    val dueDay: Int,
+    val active: Boolean = true,
+)
+
+fun creditCardInvoiceMonth(
+    purchaseDate: LocalDate,
+    closingDay: Int,
+): YearMonth {
+    val purchaseMonth = YearMonth.fromDate(purchaseDate)
+    val isLeap =
+        (purchaseMonth.year % 4 == 0 && purchaseMonth.year % 100 != 0) ||
+            purchaseMonth.year % 400 == 0
+    val lastDayOfMonth =
+        when (purchaseMonth.month) {
+            2 -> if (isLeap) 29 else 28
+            4, 6, 9, 11 -> 30
+            else -> 31
+        }
+    val safeClosingDay = closingDay.coerceIn(1, lastDayOfMonth)
+    return if (purchaseDate.day >= safeClosingDay) {
+        purchaseMonth.plusMonths(1)
+    } else {
+        purchaseMonth
+    }
+}
+
+data class IncomeEntry(
+    val id: String,
+    val receivedAt: LocalDate,
+    val amountCents: Long,
+    val description: String,
+    val kind: IncomeKind = IncomeKind.INCOME,
+    val createdAt: Instant,
+)
 
 data class Expense(
     val id: String,
@@ -43,6 +84,7 @@ data class Expense(
     val createdAt: Instant,
     val scheduleItemId: String? = null,
     val recurrenceSeriesId: String? = null,
+    val creditCardId: String? = null,
 )
 
 fun Expense.displayDescription(): String? =
@@ -115,6 +157,8 @@ data class MonthlySummary(
     val remainingTotalCents: Long,
     val commitmentsCents: Long,
     val perCategory: List<CategorySummary>,
+    val loggedIncomeCents: Long = 0L,
+    val plannedIncomeCents: Long = totalIncomeCents,
 )
 
 data class ForecastMonth(

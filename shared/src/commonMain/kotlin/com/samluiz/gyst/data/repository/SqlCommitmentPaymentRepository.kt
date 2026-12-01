@@ -30,6 +30,7 @@ class SqlCommitmentPaymentRepository(private val holder: DatabaseHolder) : Commi
                     created_at = paidAt,
                     schedule_item_id = scheduleItemId,
                     recurrence_series_id = null,
+                    credit_card_id = null,
                     id = expenseId,
                     id_ = expenseId,
                     occurred_at_ = item.due_date,
@@ -42,6 +43,7 @@ class SqlCommitmentPaymentRepository(private val holder: DatabaseHolder) : Commi
                     created_at_ = paidAt,
                     schedule_item_id_ = scheduleItemId,
                     recurrence_series_id_ = null,
+                    credit_card_id_ = null,
                 )
             }
         }

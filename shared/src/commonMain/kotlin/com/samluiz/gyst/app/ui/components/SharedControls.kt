@@ -59,6 +59,7 @@ internal fun PanelCard(
     autoShrinkTitle: Boolean = false,
     accentColor: Color = MaterialTheme.colorScheme.primary,
     borderColor: Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f),
+    modifier: Modifier = Modifier,
     headerCenter: (@Composable () -> Unit)? = null,
     headerTrailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -72,7 +73,7 @@ internal fun PanelCard(
         }
     Card(
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .shadow(
                     elevation = 4.dp,

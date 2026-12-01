@@ -42,6 +42,8 @@ class MainStore(
     private val categoryRepository: CategoryRepository,
     private val budgetRepository: BudgetRepository,
     private val expenseRepository: ExpenseRepository,
+    private val incomeRepository: IncomeRepository,
+    private val creditCardRepository: CreditCardRepository,
     private val recurringExpenseRepository: RecurringExpenseRepository,
     private val subscriptionRepository: SubscriptionRepository,
     private val installmentRepository: InstallmentRepository,
@@ -57,6 +59,7 @@ class MainStore(
     private val deleteExpenseUseCase: DeleteExpenseUseCase,
     private val upsertSubscriptionUseCase: UpsertSubscriptionUseCase,
     private val createInstallmentPlanUseCase: CreateInstallmentPlanUseCase,
+    private val markSchedulePaidUseCase: MarkSchedulePaidUseCase,
     private val computeMonthlySummaryUseCase: ComputeMonthlySummaryUseCase,
     private val computeCashFlowForecastUseCase: ComputeCashFlowForecastUseCase,
     private val handleMonthRolloverUseCase: HandleMonthRolloverUseCase,
@@ -361,6 +364,9 @@ class MainStore(
         categoryId: String,
         note: String?,
         recurringMonthly: Boolean,
+        occurredAt: LocalDate? = null,
+        paymentMethod: PaymentMethod = PaymentMethod.DEBIT,
+        creditCardId: String? = null,
     ) {
         scope.launchSafely {
             expenseActions.addExpense(
@@ -370,10 +376,110 @@ class MainStore(
                         categoryId = categoryId,
                         note = note,
                         recurringMonthly = recurringMonthly,
+                        occurredAt = occurredAt,
+                        paymentMethod = paymentMethod,
+                        creditCardId = creditCardId,
                     ),
                 sanitizeNote = ::sanitizeOptionalNote,
                 requireCategoryId = ::requireCategoryId,
             )
+        }
+    }
+
+    fun addIncomeEntry(
+        description: String,
+        amountCents: Long,
+        receivedAt: LocalDate,
+        kind: IncomeKind = IncomeKind.INCOME,
+    ) {
+        scope.launchSafely {
+            requireNonNegative(amountCents)
+            val safeDescription = requireName(description)
+            incomeRepository.upsert(
+                IncomeEntry(
+                    id = id("inc"),
+                    receivedAt = receivedAt,
+                    amountCents = amountCents,
+                    description = safeDescription,
+                    kind = kind,
+                    createdAt = Clock.System.now(),
+                ),
+            )
+            refreshInternal()
+        }
+    }
+
+    fun updateIncomeEntry(
+        incomeId: String,
+        description: String,
+        amountCents: Long,
+        receivedAt: LocalDate,
+        kind: IncomeKind = IncomeKind.INCOME,
+    ) {
+        scope.launchSafely {
+            requireNonNegative(amountCents)
+            val safeDescription = requireName(description)
+            val existing = incomeRepository.getById(incomeId) ?: return@launchSafely
+            incomeRepository.upsert(
+                existing.copy(
+                    receivedAt = receivedAt,
+                    amountCents = amountCents,
+                    description = safeDescription,
+                    kind = kind,
+                ),
+            )
+            refreshInternal()
+        }
+    }
+
+    fun deleteIncomeEntry(incomeId: String) {
+        scope.launchSafely {
+            incomeRepository.delete(incomeId)
+            refreshInternal()
+        }
+    }
+
+    fun addCreditCard(
+        name: String,
+        closingDay: Int,
+        dueDay: Int,
+        onCreated: ((String) -> Unit)? = null,
+    ) {
+        scope.launchSafely {
+            val safeName = requireName(name)
+            val cardId = id("card")
+            creditCardRepository.upsert(
+                CreditCard(
+                    id = cardId,
+                    name = safeName,
+                    closingDay = closingDay.coerceIn(1, 31),
+                    dueDay = dueDay.coerceIn(1, 31),
+                    active = true,
+                ),
+            )
+            onCreated?.let { callback ->
+                kotlinx.coroutines.withContext(Dispatchers.Main.immediate) { callback(cardId) }
+            }
+            refreshInternal()
+        }
+    }
+
+    fun deleteCreditCard(cardId: String) {
+        scope.launchSafely {
+            creditCardRepository.deactivate(cardId)
+            refreshInternal()
+        }
+    }
+
+    fun markSchedulePaid(scheduleItemId: String) {
+        scope.launchSafely {
+            val item = scheduleRepository.findById(scheduleItemId) ?: return@launchSafely
+            if (item.status != ScheduleStatus.DUE) return@launchSafely
+            markSchedulePaidUseCase(
+                scheduleItemId = item.id,
+                categoryId = item.categoryId,
+            )
+            refreshInternal()
         }
     }
 
@@ -453,9 +559,21 @@ class MainStore(
         categoryId: String,
         description: String?,
         recurringMonthly: Boolean,
+        occurredAt: LocalDate? = null,
+        paymentMethod: PaymentMethod? = null,
+        creditCardId: String? = null,
     ) {
         scope.launchSafely {
-            expenseActions.updateExpense(expenseId, amountCents, categoryId, description, recurringMonthly)
+            expenseActions.updateExpense(
+                expenseId = expenseId,
+                amountCents = amountCents,
+                categoryId = categoryId,
+                description = description,
+                recurringMonthly = recurringMonthly,
+                occurredAt = occurredAt,
+                paymentMethod = paymentMethod,
+                creditCardId = creditCardId,
+            )
         }
     }
 
@@ -581,6 +699,10 @@ class MainStore(
                 val monthBudgetDeferred = async { profiled("find_budget_month") { budgetRepository.findByYearMonth(currentMonth) } }
                 val expensesDeferred =
                     async { profiled("list_expenses_page_1") { expenseRepository.byMonthPaged(currentMonth, EXPENSES_PAGE_SIZE, 0) } }
+                val incomesDeferred =
+                    async { profiled("list_incomes") { incomeRepository.byMonth(currentMonth) } }
+                val creditCardsDeferred =
+                    async { profiled("list_credit_cards") { creditCardRepository.listActive() } }
                 val duesDeferred =
                     async { profiled("list_dues_14d") { scheduleRepository.byDateRange(now, now.plus(DatePeriod(days = 14))) } }
                 val subsDeferred = async { profiled("list_subscriptions") { subscriptionRepository.list() } }
@@ -595,6 +717,8 @@ class MainStore(
                     categories = categoriesDeferred.await(),
                     monthBudget = monthBudgetDeferred.await(),
                     expenses = expensesDeferred.await(),
+                    incomes = incomesDeferred.await(),
+                    creditCards = creditCardsDeferred.await(),
                     dues = duesDeferred.await(),
                     subscriptions = subsDeferred.await(),
                     installments = installmentsDeferred.await(),
@@ -640,6 +764,8 @@ class MainStore(
                 categories = categories,
                 allocations = allocations,
                 expenses = expenses,
+                incomes = data.incomes,
+                creditCards = data.creditCards,
                 upcomingDues = dues,
                 subscriptions = subs,
                 installments = installments,
@@ -722,6 +848,8 @@ private data class RefreshBundle(
     val categories: List<Category>,
     val monthBudget: BudgetMonth?,
     val expenses: List<Expense>,
+    val incomes: List<IncomeEntry>,
+    val creditCards: List<CreditCard>,
     val dues: List<PaymentScheduleItem>,
     val subscriptions: List<Subscription>,
     val installments: List<InstallmentPlan>,

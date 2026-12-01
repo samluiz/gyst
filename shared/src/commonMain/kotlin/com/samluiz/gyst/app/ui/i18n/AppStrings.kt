@@ -6,6 +6,32 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.text.intl.Locale
 
 @Immutable
+data class LedgerStrings(
+    val inflows: String,
+    val newInflow: String,
+    val inflowKindIncome: String,
+    val inflowKindRefund: String,
+    val inflowKindOther: String,
+    val paymentMethod: String,
+    val paymentCredit: String,
+    val creditCard: String,
+    val noCreditCard: String,
+    val newCreditCard: String,
+    val cardName: String,
+    val closingDay: String,
+    val dueDay: String,
+    val billingDay: String,
+    val date: String,
+    val searchExpenses: String,
+    val allCategories: String,
+    val upcomingBills: String,
+    val markPaid: String,
+    val noUpcomingBills: String,
+    val receivedIncomeHint: String,
+    val dailySafeSpend: String,
+)
+
+@Immutable
 data class AutomaticDetectionStrings(
     val entryTitle: String,
     val entryHint: String,
@@ -550,6 +576,7 @@ data class AppStrings(
     val advisorCancelResponse: String,
     private val imageImportStrings: ImageImportStrings,
     val automaticDetection: AutomaticDetectionStrings,
+    val ledger: LedgerStrings,
 ) : ImageImportStringValues by imageImportStrings
 
 private val ptBr =
@@ -987,6 +1014,31 @@ private val ptBr =
                 lowConfidenceFields = "Campos incertos: {fields}",
                 backToPending = "Voltar às pendentes",
             ),
+        ledger =
+            LedgerStrings(
+                inflows = "Receitas",
+                newInflow = "Nova receita",
+                inflowKindIncome = "Receita / Salário",
+                inflowKindRefund = "Reembolso",
+                inflowKindOther = "Outro",
+                paymentMethod = "Pagamento",
+                paymentCredit = "Crédito",
+                creditCard = "Cartão de crédito",
+                noCreditCard = "Sem cartão",
+                newCreditCard = "Novo cartão",
+                cardName = "Nome do cartão",
+                closingDay = "Fecha dia",
+                dueDay = "Vence dia",
+                billingDay = "Dia",
+                date = "Data (AAAA-MM-DD)",
+                searchExpenses = "Buscar despesas",
+                allCategories = "Todas",
+                upcomingBills = "Próximas cobranças",
+                markPaid = "Pago",
+                noUpcomingBills = "Nenhuma cobrança pendente nos próximos 14 dias.",
+                receivedIncomeHint = "Recebido no mês",
+                dailySafeSpend = "Livre por dia",
+            ),
     )
 
 private val enUs =
@@ -1421,6 +1473,31 @@ private val enUs =
                 validationTitle = "Fix before approving",
                 lowConfidenceFields = "Uncertain fields: {fields}",
                 backToPending = "Back to pending",
+            ),
+        ledger =
+            LedgerStrings(
+                inflows = "Income",
+                newInflow = "New income",
+                inflowKindIncome = "Income / Salary",
+                inflowKindRefund = "Refund",
+                inflowKindOther = "Other",
+                paymentMethod = "Payment",
+                paymentCredit = "Credit",
+                creditCard = "Credit card",
+                noCreditCard = "No card",
+                newCreditCard = "New card",
+                cardName = "Card name",
+                closingDay = "Closing day",
+                dueDay = "Due day",
+                billingDay = "Day",
+                date = "Date (YYYY-MM-DD)",
+                searchExpenses = "Search expenses",
+                allCategories = "All",
+                upcomingBills = "Upcoming bills",
+                markPaid = "Paid",
+                noUpcomingBills = "No upcoming bills in the next 14 days.",
+                receivedIncomeHint = "Logged inflows this month",
+                dailySafeSpend = "Safe per day",
             ),
     )
 

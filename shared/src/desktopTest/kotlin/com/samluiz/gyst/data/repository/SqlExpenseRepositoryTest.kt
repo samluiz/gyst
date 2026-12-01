@@ -5,7 +5,10 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.samluiz.gyst.db.GystDatabase
 import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.CategoryType
+import com.samluiz.gyst.domain.model.CreditCard
 import com.samluiz.gyst.domain.model.Expense
+import com.samluiz.gyst.domain.model.IncomeEntry
+import com.samluiz.gyst.domain.model.IncomeKind
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.RecurrenceType
 import com.samluiz.gyst.domain.model.RecurringExpenseSeries
@@ -94,6 +97,60 @@ class SqlExpenseRepositoryTest {
             assertNull(expenses.getById("july"))
             assertNull(expenses.getById("august"))
             assertNull(recurring.findById("series-1"))
+        }
+
+    @Test
+    fun creditCardAndCreditExpenseRoundTripWorks() =
+        runTest {
+            val cards = SqlCreditCardRepository(holder)
+            val card = CreditCard(id = "card-1", name = "Nubank", closingDay = 25, dueDay = 5, active = true)
+            cards.upsert(card)
+            assertEquals(listOf(card), cards.listActive())
+
+            val creditExpense =
+                expense("exp-credit", LocalDate(2026, 7, 15), 250_00).copy(
+                    paymentMethod = PaymentMethod.CREDIT,
+                    creditCardId = card.id,
+                )
+            expenses.upsert(creditExpense)
+            val loaded = expenses.getById("exp-credit")
+            assertEquals(PaymentMethod.CREDIT, loaded?.paymentMethod)
+            assertEquals(card.id, loaded?.creditCardId)
+
+            cards.deactivate(card.id)
+            assertEquals(emptyList(), cards.listActive())
+        }
+
+    @Test
+    fun incomeRepositoryTracksMonthlyInflows() =
+        runTest {
+            val incomes = SqlIncomeRepository(holder)
+            val salary =
+                IncomeEntry(
+                    id = "inc-1",
+                    receivedAt = LocalDate(2026, 7, 5),
+                    amountCents = 500_000,
+                    description = "Salario",
+                    kind = IncomeKind.INCOME,
+                    createdAt = Instant.parse("2026-07-05T08:00:00Z"),
+                )
+            val refund =
+                IncomeEntry(
+                    id = "inc-2",
+                    receivedAt = LocalDate(2026, 7, 18),
+                    amountCents = 15_000,
+                    description = "Estorno",
+                    kind = IncomeKind.REFUND,
+                    createdAt = Instant.parse("2026-07-18T12:00:00Z"),
+                )
+            incomes.upsert(salary)
+            incomes.upsert(refund)
+
+            assertEquals(2, incomes.byMonth(YearMonth(2026, 7)).size)
+            assertEquals(515_000L, incomes.monthlyTotal(YearMonth(2026, 7)))
+
+            incomes.delete(refund.id)
+            assertEquals(500_000L, incomes.monthlyTotal(YearMonth(2026, 7)))
         }
 
     private fun expense(

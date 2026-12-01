@@ -261,6 +261,8 @@ private fun hasCurrentSchema(dbPath: Path): Boolean {
             "category",
             "budget_month",
             "budget_allocation",
+            "credit_card",
+            "income_entry",
             "expense",
             "recurring_expense_series",
             "subscription",

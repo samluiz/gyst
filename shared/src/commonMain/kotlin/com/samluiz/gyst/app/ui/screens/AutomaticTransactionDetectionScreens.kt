@@ -1522,17 +1522,6 @@ private fun confidenceColor(band: DetectionConfidenceBand): Color =
         DetectionConfidenceBand.LOW -> MaterialTheme.colorScheme.error
     }
 
-private fun paymentMethodLabel(
-    method: PaymentMethod,
-    s: AppStrings,
-): String =
-    when (method) {
-        PaymentMethod.PIX -> s.imageImportPaymentPix
-        PaymentMethod.DEBIT -> s.imageImportPaymentDebit
-        PaymentMethod.CASH -> s.imageImportPaymentCash
-        PaymentMethod.TRANSFER -> s.imageImportPaymentTransfer
-    }
-
 private fun candidateIssueLabel(
     issue: CandidateIssueCode,
     s: AppStrings,

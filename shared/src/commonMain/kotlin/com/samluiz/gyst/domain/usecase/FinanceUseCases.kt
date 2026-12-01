@@ -43,9 +43,13 @@ class ComputeMonthlySummaryUseCase(
     private val budgetRepository: BudgetRepository,
     private val expenseRepository: ExpenseRepository,
     private val scheduleRepository: ScheduleRepository,
+    private val incomeRepository: IncomeRepository? = null,
 ) {
     suspend operator fun invoke(yearMonth: YearMonth): MonthlySummary {
         val budget = budgetRepository.findByYearMonth(yearMonth)
+        val plannedIncomeCents = budget?.totalIncomeCents ?: 0L
+        val loggedIncomeCents = incomeRepository?.monthlyTotal(yearMonth) ?: 0L
+        val effectiveIncomeCents = if (loggedIncomeCents > 0L) loggedIncomeCents else plannedIncomeCents
         val allocations = budget?.let { budgetRepository.allocationsByBudgetMonth(it.id) }.orEmpty()
         val spentMap = expenseRepository.monthlySpentByCategory(yearMonth)
         val monthRange = monthBounds(yearMonth)
@@ -81,12 +85,14 @@ class ComputeMonthlySummaryUseCase(
 
         return MonthlySummary(
             yearMonth = yearMonth,
-            totalIncomeCents = budget?.totalIncomeCents ?: 0L,
+            totalIncomeCents = effectiveIncomeCents,
             plannedTotalCents = plannedTotal,
             spentTotalCents = spentTotal,
-            remainingTotalCents = (budget?.totalIncomeCents ?: 0L) - spentTotal - commitments,
+            remainingTotalCents = effectiveIncomeCents - spentTotal - commitments,
             commitmentsCents = commitments,
             perCategory = categories,
+            loggedIncomeCents = loggedIncomeCents,
+            plannedIncomeCents = plannedIncomeCents,
         )
     }
 }

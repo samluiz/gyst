@@ -24,6 +24,23 @@ CREATE TABLE budget_allocation (
     FOREIGN KEY (category_id) REFERENCES category(id) ON DELETE RESTRICT
 );
 
+CREATE TABLE credit_card (
+    id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    closing_day INTEGER NOT NULL CHECK(closing_day >= 1 AND closing_day <= 31),
+    due_day INTEGER NOT NULL CHECK(due_day >= 1 AND due_day <= 31),
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1))
+);
+
+CREATE TABLE income_entry (
+    id TEXT NOT NULL PRIMARY KEY,
+    received_at TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL CHECK(amount_cents >= 0),
+    description TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'INCOME' CHECK(kind IN ('INCOME', 'REFUND', 'OTHER')),
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE expense (
     id TEXT NOT NULL PRIMARY KEY,
     occurred_at TEXT NOT NULL,
@@ -36,10 +53,12 @@ CREATE TABLE expense (
     created_at TEXT NOT NULL,
     schedule_item_id TEXT,
     recurrence_series_id TEXT,
-    CHECK(payment_method IN ('PIX', 'DEBIT', 'CASH', 'TRANSFER')),
+    credit_card_id TEXT,
+    CHECK(payment_method IN ('PIX', 'DEBIT', 'CREDIT', 'CASH', 'TRANSFER')),
     CHECK(recurrence_type IN ('ONE_TIME', 'MONTHLY')),
     FOREIGN KEY (category_id) REFERENCES category(id) ON DELETE RESTRICT,
-    FOREIGN KEY (recurrence_series_id) REFERENCES recurring_expense_series(id) ON DELETE SET NULL
+    FOREIGN KEY (recurrence_series_id) REFERENCES recurring_expense_series(id) ON DELETE SET NULL,
+    FOREIGN KEY (credit_card_id) REFERENCES credit_card(id) ON DELETE SET NULL
 );
 
 CREATE TABLE recurring_expense_series (
@@ -53,7 +72,7 @@ CREATE TABLE recurring_expense_series (
     merchant TEXT,
     payment_method TEXT NOT NULL,
     active INTEGER NOT NULL CHECK(active IN (0, 1)),
-    CHECK(payment_method IN ('PIX', 'DEBIT', 'CASH', 'TRANSFER')),
+    CHECK(payment_method IN ('PIX', 'DEBIT', 'CREDIT', 'CASH', 'TRANSFER')),
     CHECK(end_year_month IS NULL OR end_year_month >= start_year_month),
     FOREIGN KEY (category_id) REFERENCES category(id) ON DELETE RESTRICT
 );
@@ -334,6 +353,16 @@ CREATE INDEX IF NOT EXISTS idx_expense_recurrence_month
 ON expense(recurrence_series_id, substr(occurred_at, 1, 7))
 WHERE recurrence_series_id IS NOT NULL;
 
+CREATE INDEX IF NOT EXISTS idx_expense_credit_card
+ON expense(credit_card_id, occurred_at)
+WHERE credit_card_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_credit_card_active
+ON credit_card(active, name);
+
+CREATE INDEX IF NOT EXISTS idx_income_entry_received_at
+ON income_entry(received_at);
+
 CREATE INDEX IF NOT EXISTS idx_recurring_expense_active_range
 ON recurring_expense_series(active, start_year_month, end_year_month);
 
@@ -476,14 +505,15 @@ SET occurred_at = ?,
     recurrence_type = ?,
     created_at = ?,
     schedule_item_id = ?,
-    recurrence_series_id = ?
+    recurrence_series_id = ?,
+    credit_card_id = ?
 WHERE id = ?;
 
 INSERT OR IGNORE INTO expense(
     id, occurred_at, amount_cents, category_id, note, merchant, payment_method, recurrence_type, created_at,
-    schedule_item_id, recurrence_series_id
+    schedule_item_id, recurrence_series_id, credit_card_id
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 }
 
 deleteExpense:
@@ -1182,6 +1212,62 @@ DELETE FROM payment_schedule_item;
 
 deleteAllExpenses:
 DELETE FROM expense;
+
+deleteAllIncomeEntries:
+DELETE FROM income_entry;
+
+deleteAllCreditCards:
+DELETE FROM credit_card;
+
+upsertIncomeEntry {
+UPDATE income_entry
+SET received_at = ?,
+    amount_cents = ?,
+    description = ?,
+    kind = ?,
+    created_at = ?
+WHERE id = ?;
+
+INSERT OR IGNORE INTO income_entry(id, received_at, amount_cents, description, kind, created_at)
+VALUES (?, ?, ?, ?, ?, ?);
+}
+
+deleteIncomeEntry:
+DELETE FROM income_entry WHERE id = ?;
+
+selectIncomeEntryById:
+SELECT * FROM income_entry WHERE id = ? LIMIT 1;
+
+selectIncomeEntriesByMonth:
+SELECT * FROM income_entry
+WHERE received_at >= :fromDate AND received_at <= :toDate
+ORDER BY received_at DESC, created_at DESC;
+
+sumIncomeEntriesByMonth:
+SELECT COALESCE(SUM(amount_cents), 0)
+FROM income_entry
+WHERE received_at >= :fromDate AND received_at <= :toDate;
+
+upsertCreditCard {
+UPDATE credit_card
+SET name = ?,
+    closing_day = ?,
+    due_day = ?,
+    active = ?
+WHERE id = ?;
+
+INSERT OR IGNORE INTO credit_card(id, name, closing_day, due_day, active)
+VALUES (?, ?, ?, ?, ?);
+}
+
+deactivateCreditCard:
+UPDATE credit_card SET active = 0 WHERE id = ?;
+
+selectCreditCards:
+SELECT * FROM credit_card ORDER BY active DESC, name;
+
+selectActiveCreditCards:
+SELECT * FROM credit_card WHERE active = 1 ORDER BY name;
 
 deleteAllRecurringExpenseSeries:
 DELETE FROM recurring_expense_series;
