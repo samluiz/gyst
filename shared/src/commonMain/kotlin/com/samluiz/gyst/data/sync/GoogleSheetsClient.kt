@@ -2,8 +2,6 @@ package com.samluiz.gyst.data.sync
 
 import com.samluiz.gyst.domain.export.GoogleSheetsWorkbookSnapshot
 import com.samluiz.gyst.domain.export.ManagedSheetTab
-import com.samluiz.gyst.domain.export.SheetCell
-import com.samluiz.gyst.domain.export.centsToExactDecimalLiteral
 import com.samluiz.gyst.domain.service.GoogleSheetsErrorCode
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
@@ -18,12 +16,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
-import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.JsonUnquotedLiteral
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -42,16 +37,17 @@ class GoogleSheetsApiException(
 
 /**
  * Shared Ktor client for Google Sheets API v4 using the non-sensitive `drive.file` scope.
- * Only clears and updates Gyst's managed tabs; any user-created tabs in the same spreadsheet
- * remain completely untouched.
+ * Uses `updateCells` with canonical `formulaValue` (locale-independent) and applies full
+ * formatting, conditional rules, filters, and native charts ONLY to Gyst's managed tabs.
+ * Any user-created custom tabs in the same spreadsheet remain completely untouched.
  */
 class GoogleSheetsClient(
     private val httpClient: HttpClient =
         HttpClient {
             install(HttpTimeout) {
                 connectTimeoutMillis = 15_000
-                requestTimeoutMillis = 45_000
-                socketTimeoutMillis = 30_000
+                requestTimeoutMillis = 60_000
+                socketTimeoutMillis = 45_000
             }
         },
 ) {
@@ -68,19 +64,54 @@ class GoogleSheetsClient(
                 ?.let { fetchSpreadsheetOrNull(accessToken, it) }
                 ?: createSpreadsheet(accessToken, workbook)
 
-        val existingTabsByTitle = spreadsheet.sheets.associate { it.properties.title to it.properties.sheetId }
-        val missingTabs = workbook.tabs.filter { it.title !in existingTabsByTitle }
-        val sheetIdsByTitle =
+        val existingByTitle = spreadsheet.sheets.associateBy { it.properties.title }
+        val missingTabs = workbook.tabs.filter { it.title !in existingByTitle }
+        val addedByTitle =
             if (missingTabs.isNotEmpty()) {
-                val added = addMissingTabs(accessToken, spreadsheet.spreadsheetId, missingTabs)
-                existingTabsByTitle + added
+                addMissingTabs(accessToken, spreadsheet.spreadsheetId, missingTabs)
             } else {
-                existingTabsByTitle
+                emptyMap()
             }
 
-        clearManagedTabs(accessToken, spreadsheet.spreadsheetId, workbook.tabs)
-        writeManagedTabs(accessToken, spreadsheet.spreadsheetId, workbook.tabs)
-        formatManagedTabs(accessToken, spreadsheet.spreadsheetId, workbook.tabs, sheetIdsByTitle)
+        val pt = workbook.languageCode.lowercase().startsWith("pt")
+        val requests =
+            buildJsonArray {
+                workbook.tabs.forEach { tab ->
+                    val existing = existingByTitle[tab.title]
+                    val sheetId = existing?.properties?.sheetId ?: addedByTitle[tab.title] ?: return@forEach
+                    val colCount = tab.rows.firstOrNull()?.size ?: 1
+                    val minRowCount = maxOf(tab.rows.size + 40, existing?.properties?.gridProperties?.rowCount ?: 100)
+
+                    GoogleSheetsFormatting.appendTabCleanupRequests(
+                        requests = this,
+                        sheetId = sheetId,
+                        existingChartIds = existing?.charts?.map { it.chartId }.orEmpty(),
+                        existingConditionalFormatCount = existing?.conditionalFormats?.size ?: 0,
+                        hasBasicFilter = existing?.basicFilter != null,
+                        minRowCount = minRowCount,
+                        colCount = colCount,
+                    )
+                    GoogleSheetsFormatting.appendTabDataAndStyleRequests(
+                        requests = this,
+                        sheetId = sheetId,
+                        tab = tab,
+                        pt = pt,
+                    )
+                }
+            }
+
+        if (requests.isNotEmpty()) {
+            val payload = buildJsonObject { put("requests", requests) }
+            val response =
+                httpClient.post("$SHEETS_BASE_URL/${spreadsheet.spreadsheetId}:batchUpdate") {
+                    header(HttpHeaders.Authorization, "Bearer $accessToken")
+                    header(HttpHeaders.Accept, "application/json")
+                    contentType(ContentType.Application.Json)
+                    setBody(payload.toString())
+                }
+            val body = response.bodyAsText()
+            if (!response.status.isSuccess()) throw classifyHttpError(response.status, body)
+        }
 
         return SyncedSpreadsheetInfo(
             spreadsheetId = spreadsheet.spreadsheetId,
@@ -98,7 +129,12 @@ class GoogleSheetsClient(
             httpClient.get("$SHEETS_BASE_URL/$spreadsheetId") {
                 header(HttpHeaders.Authorization, "Bearer $accessToken")
                 header(HttpHeaders.Accept, "application/json")
-                parameter("fields", "spreadsheetId,spreadsheetUrl,sheets.properties(sheetId,title)")
+                parameter(
+                    "fields",
+                    "spreadsheetId,spreadsheetUrl," +
+                        "sheets(properties(sheetId,title,gridProperties(rowCount,columnCount))," +
+                        "charts(chartId),conditionalFormats,basicFilter)",
+                )
             }
         if (response.status == HttpStatusCode.NotFound) return null
         val body = response.bodyAsText()
@@ -110,11 +146,12 @@ class GoogleSheetsClient(
         accessToken: String,
         workbook: GoogleSheetsWorkbookSnapshot,
     ): SpreadsheetResponse {
+        val locale = if (workbook.languageCode.lowercase().startsWith("pt")) "pt_BR" else "en_US"
         val payload =
             buildJsonObject {
                 putJsonObject("properties") {
                     put("title", workbook.title)
-                    put("locale", "pt_BR")
+                    put("locale", locale)
                 }
                 putJsonArray("sheets") {
                     workbook.tabs.forEach { tab ->
@@ -123,7 +160,10 @@ class GoogleSheetsClient(
                                 putJsonObject("properties") {
                                     put("title", tab.title)
                                     putJsonObject("gridProperties") {
-                                        put("frozenRowCount", 1)
+                                        put("rowCount", maxOf(tab.rows.size + 40, 100))
+                                        put("columnCount", maxOf((tab.rows.firstOrNull()?.size ?: 6) + 8, 16))
+                                        put("frozenRowCount", tab.headerRowIndex + 1)
+                                        put("hideGridlines", true)
                                     }
                                 }
                             },
@@ -158,7 +198,10 @@ class GoogleSheetsClient(
                                     putJsonObject("properties") {
                                         put("title", tab.title)
                                         putJsonObject("gridProperties") {
-                                            put("frozenRowCount", 1)
+                                            put("rowCount", maxOf(tab.rows.size + 40, 100))
+                                            put("columnCount", maxOf((tab.rows.firstOrNull()?.size ?: 6) + 8, 16))
+                                            put("frozenRowCount", tab.headerRowIndex + 1)
+                                            put("hideGridlines", true)
                                         }
                                     }
                                 }
@@ -182,207 +225,6 @@ class GoogleSheetsClient(
             props.title to props.sheetId
         }.toMap()
     }
-
-    private suspend fun clearManagedTabs(
-        accessToken: String,
-        spreadsheetId: String,
-        tabs: List<ManagedSheetTab>,
-    ) {
-        val payload =
-            buildJsonObject {
-                putJsonArray("ranges") {
-                    tabs.forEach { tab -> add(JsonPrimitive("'${escapeSheetTitle(tab.title)}'!A:Z")) }
-                }
-            }
-        val response =
-            httpClient.post("$SHEETS_BASE_URL/$spreadsheetId/values:batchClear") {
-                header(HttpHeaders.Authorization, "Bearer $accessToken")
-                header(HttpHeaders.Accept, "application/json")
-                contentType(ContentType.Application.Json)
-                setBody(payload.toString())
-            }
-        val body = response.bodyAsText()
-        if (!response.status.isSuccess()) throw classifyHttpError(response.status, body)
-    }
-
-    private suspend fun writeManagedTabs(
-        accessToken: String,
-        spreadsheetId: String,
-        tabs: List<ManagedSheetTab>,
-    ) {
-        val payload =
-            buildJsonObject {
-                put("valueInputOption", "USER_ENTERED")
-                putJsonArray("data") {
-                    tabs.forEach { tab ->
-                        add(
-                            buildJsonObject {
-                                put("range", "'${escapeSheetTitle(tab.title)}'!A1")
-                                put("majorDimension", "ROWS")
-                                put(
-                                    "values",
-                                    buildJsonArray {
-                                        tab.rows.forEach { row ->
-                                            add(
-                                                buildJsonArray {
-                                                    row.forEach { cell -> add(cell.toJsonElement()) }
-                                                },
-                                            )
-                                        }
-                                    },
-                                )
-                            },
-                        )
-                    }
-                }
-            }
-        val response =
-            httpClient.post("$SHEETS_BASE_URL/$spreadsheetId/values:batchUpdate") {
-                header(HttpHeaders.Authorization, "Bearer $accessToken")
-                header(HttpHeaders.Accept, "application/json")
-                contentType(ContentType.Application.Json)
-                setBody(payload.toString())
-            }
-        val body = response.bodyAsText()
-        if (!response.status.isSuccess()) throw classifyHttpError(response.status, body)
-    }
-
-    private suspend fun formatManagedTabs(
-        accessToken: String,
-        spreadsheetId: String,
-        tabs: List<ManagedSheetTab>,
-        sheetIdsByTitle: Map<String, Int>,
-    ) {
-        val requests =
-            buildJsonArray {
-                tabs.forEach { tab ->
-                    val sheetId = sheetIdsByTitle[tab.title] ?: return@forEach
-                    val colCount = tab.rows.firstOrNull()?.size ?: 1
-                    val rowCount = tab.rows.size.coerceAtLeast(1)
-
-                    add(freezeHeaderRequest(sheetId))
-                    add(headerStyleRequest(sheetId, colCount))
-                    tab.currencyColumnIndices.forEach { col ->
-                        add(numberFormatRequest(sheetId, col, rowCount, "CURRENCY", "R$ #,##0.00"))
-                    }
-                    tab.percentColumnIndices.forEach { col ->
-                        add(numberFormatRequest(sheetId, col, rowCount, "PERCENT", "0.0%"))
-                    }
-                    add(autoResizeColumnsRequest(sheetId, colCount))
-                }
-            }
-        if (requests.isEmpty()) return
-        val payload = buildJsonObject { put("requests", requests) }
-        val response =
-            httpClient.post("$SHEETS_BASE_URL/$spreadsheetId:batchUpdate") {
-                header(HttpHeaders.Authorization, "Bearer $accessToken")
-                header(HttpHeaders.Accept, "application/json")
-                contentType(ContentType.Application.Json)
-                setBody(payload.toString())
-            }
-        if (!response.status.isSuccess()) {
-            // Formatting is non-critical; data is already written cleanly.
-            return
-        }
-    }
-
-    private fun freezeHeaderRequest(sheetId: Int): JsonElement =
-        buildJsonObject {
-            putJsonObject("updateSheetProperties") {
-                putJsonObject("properties") {
-                    put("sheetId", sheetId)
-                    putJsonObject("gridProperties") { put("frozenRowCount", 1) }
-                }
-                put("fields", "gridProperties.frozenRowCount")
-            }
-        }
-
-    private fun headerStyleRequest(
-        sheetId: Int,
-        columnCount: Int,
-    ): JsonElement =
-        buildJsonObject {
-            putJsonObject("repeatCell") {
-                putJsonObject("range") {
-                    put("sheetId", sheetId)
-                    put("startRowIndex", 0)
-                    put("endRowIndex", 1)
-                    put("startColumnIndex", 0)
-                    put("endColumnIndex", columnCount)
-                }
-                putJsonObject("cell") {
-                    putJsonObject("userEnteredFormat") {
-                        putJsonObject("backgroundColor") {
-                            put("red", 0.11)
-                            put("green", 0.11)
-                            put("blue", 0.13)
-                        }
-                        putJsonObject("textFormat") {
-                            put("bold", true)
-                            putJsonObject("foregroundColor") {
-                                put("red", 0.96)
-                                put("green", 0.96)
-                                put("blue", 0.97)
-                            }
-                        }
-                    }
-                }
-                put("fields", "userEnteredFormat(backgroundColor,textFormat)")
-            }
-        }
-
-    private fun numberFormatRequest(
-        sheetId: Int,
-        columnIndex: Int,
-        rowCount: Int,
-        type: String,
-        pattern: String,
-    ): JsonElement =
-        buildJsonObject {
-            putJsonObject("repeatCell") {
-                putJsonObject("range") {
-                    put("sheetId", sheetId)
-                    put("startRowIndex", 1)
-                    put("endRowIndex", rowCount.coerceAtLeast(2))
-                    put("startColumnIndex", columnIndex)
-                    put("endColumnIndex", columnIndex + 1)
-                }
-                putJsonObject("cell") {
-                    putJsonObject("userEnteredFormat") {
-                        putJsonObject("numberFormat") {
-                            put("type", type)
-                            put("pattern", pattern)
-                        }
-                    }
-                }
-                put("fields", "userEnteredFormat.numberFormat")
-            }
-        }
-
-    private fun autoResizeColumnsRequest(
-        sheetId: Int,
-        columnCount: Int,
-    ): JsonElement =
-        buildJsonObject {
-            putJsonObject("autoResizeDimensions") {
-                putJsonObject("dimensions") {
-                    put("sheetId", sheetId)
-                    put("dimension", "COLUMNS")
-                    put("startIndex", 0)
-                    put("endIndex", columnCount)
-                }
-            }
-        }
-
-    @OptIn(ExperimentalSerializationApi::class)
-    private fun SheetCell.toJsonElement(): JsonElement =
-        when (this) {
-            is SheetCell.Text -> JsonPrimitive(value)
-            is SheetCell.Formula -> JsonPrimitive(expression)
-            is SheetCell.CurrencyCents -> JsonUnquotedLiteral(centsToExactDecimalLiteral(cents))
-        }
-
-    private fun escapeSheetTitle(title: String): String = title.replace("'", "''")
 
     private fun classifyHttpError(
         status: HttpStatusCode,
@@ -421,12 +263,27 @@ private data class SpreadsheetResponse(
 @Serializable
 private data class SheetEntry(
     val properties: SheetPropertiesResponse,
+    val charts: List<EmbeddedChartSummary> = emptyList(),
+    val conditionalFormats: List<JsonElement> = emptyList(),
+    val basicFilter: JsonElement? = null,
 )
 
 @Serializable
 private data class SheetPropertiesResponse(
     val sheetId: Int,
     val title: String,
+    val gridProperties: GridPropertiesResponse? = null,
+)
+
+@Serializable
+private data class GridPropertiesResponse(
+    val rowCount: Int? = null,
+    val columnCount: Int? = null,
+)
+
+@Serializable
+private data class EmbeddedChartSummary(
+    val chartId: Int,
 )
 
 @Serializable

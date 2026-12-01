@@ -1146,7 +1146,7 @@ private val ptBr =
                 title = "Google Sheets (Espelho Vivo)",
                 subtitle =
                     "Mantém uma planilha no seu Drive com histórico completo (Resumo, Lançamentos, " +
-                        "Compromissos e Projeção 12M). Suas abas próprias ficam intocadas.",
+                        "Categorias, Compromissos e Projeção 12M). Suas abas próprias ficam intocadas.",
                 signInHint = "Conecte sua conta Google acima para gerar e atualizar sua planilha.",
                 syncNow = "Atualizar planilha",
                 syncing = "Atualizando planilha…",
@@ -1665,7 +1665,7 @@ private val enUs =
                 title = "Google Sheets (Live Mirror)",
                 subtitle =
                     "Maintains a spreadsheet in your Drive with full history (Summary, Transactions, " +
-                        "Commitments, and 12M Forecast). Your custom tabs stay untouched.",
+                        "Categories, Commitments, and 12M Forecast). Your custom tabs stay untouched.",
                 signInHint = "Sign in with Google above to create and update your spreadsheet.",
                 syncNow = "Sync spreadsheet",
                 syncing = "Updating spreadsheet…",

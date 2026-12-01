@@ -12,31 +12,65 @@ import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
+import kotlinx.datetime.LocalDate
 import kotlin.math.abs
 
 sealed interface SheetCell {
     data class Text(val value: String) : SheetCell
 
+    data class Integer(val value: Long) : SheetCell
+
     data class CurrencyCents(val cents: Long) : SheetCell
 
+    data class FullDate(val date: LocalDate) : SheetCell
+
+    data class MonthDate(val yearMonth: YearMonth) : SheetCell
+
+    /** Canonical English/US-syntax formula written via updateCells formulaValue (locale-safe). */
     data class Formula(val expression: String) : SheetCell
 }
 
+data class SheetRgbColor(
+    val red: Double,
+    val green: Double,
+    val blue: Double,
+)
+
+enum class SheetTabRole {
+    SUMMARY,
+    TRANSACTIONS,
+    CATEGORIES,
+    COMMITMENTS,
+    FORECAST,
+}
+
 data class ManagedSheetTab(
+    val role: SheetTabRole,
     val title: String,
+    val tabColor: SheetRgbColor,
+    val headerRowIndex: Int,
     val rows: List<List<SheetCell>>,
+    val totalRowIndex: Int? = null,
     val currencyColumnIndices: Set<Int> = emptySet(),
     val percentColumnIndices: Set<Int> = emptySet(),
+    val fullDateColumnIndices: Set<Int> = emptySet(),
+    val monthDateColumnIndices: Set<Int> = emptySet(),
+    val integerColumnIndices: Set<Int> = emptySet(),
+    val signedBalanceColumnIndex: Int? = null,
+    val statusColumnIndex: Int? = null,
+    val enableBasicFilter: Boolean = false,
 )
 
 data class GoogleSheetsWorkbookSnapshot(
     val title: String,
+    val languageCode: String,
+    val generatedAtLabel: String,
     val tabs: List<ManagedSheetTab>,
 )
 
 /**
  * Pure domain builder that converts Gyst's full historical ledger + 12-month forecast into a
- * 4-tab Google Sheets workbook snapshot. All monetary math remains strictly in [Long] cents.
+ * 5-tab designed Google Sheets workbook snapshot. All monetary math remains strictly in [Long] cents.
  */
 object GoogleSheetsSnapshotBuilder {
     fun build(
@@ -48,27 +82,98 @@ object GoogleSheetsSnapshotBuilder {
         installments: List<InstallmentPlan>,
         monthlySummaries: List<MonthlySummary>,
         forecast: List<ForecastMonth>,
+        currentMonth: YearMonth,
+        generatedAtLabel: String,
         languageCode: String,
     ): GoogleSheetsWorkbookSnapshot {
         val pt = languageCode.lowercase().startsWith("pt")
         val categoryById = categories.associateBy { it.id }
         val cardById = creditCards.associateBy { it.id }
 
-        val summaryTab = buildSummaryTab(monthlySummaries, pt)
+        val summaryTab = buildSummaryTab(monthlySummaries, currentMonth, generatedAtLabel, pt)
         val transactionsTab = buildTransactionsTab(expenses, incomes, categoryById, cardById, pt)
-        val commitmentsTab = buildCommitmentsTab(subscriptions, installments, categoryById, pt)
+        val categoriesTab = buildCategoriesTab(expenses, categories, currentMonth, pt)
+        val commitmentsTab = buildCommitmentsTab(subscriptions, installments, categoryById, currentMonth, pt)
         val forecastTab = buildForecastTab(forecast, pt)
 
         return GoogleSheetsWorkbookSnapshot(
             title = if (pt) "Gyst — Finanças" else "Gyst — Finances",
-            tabs = listOf(summaryTab, transactionsTab, commitmentsTab, forecastTab),
+            languageCode = if (pt) "pt" else "en",
+            generatedAtLabel = generatedAtLabel,
+            tabs = listOf(summaryTab, transactionsTab, categoriesTab, commitmentsTab, forecastTab),
         )
     }
 
     private fun buildSummaryTab(
         summaries: List<MonthlySummary>,
+        currentMonth: YearMonth,
+        generatedAtLabel: String,
         pt: Boolean,
     ): ManagedSheetTab {
+        val nonEmpty =
+            summaries
+                .filter {
+                    it.yearMonth == currentMonth ||
+                        it.totalIncomeCents != 0L ||
+                        it.spentTotalCents != 0L ||
+                        it.commitmentsCents != 0L
+                }
+                .sortedByDescending { it.yearMonth.year * 100 + it.yearMonth.month }
+
+        val headerRowIdx = 6
+        val firstDataRowNum = headerRowIdx + 2 // 1-based row 8
+        val currentIdx = nonEmpty.indexOfFirst { it.yearMonth == currentMonth }.coerceAtLeast(0)
+        val currentRowNum = firstDataRowNum + currentIdx
+
+        val bannerTitle = if (pt) "GYST — RESUMO FINANCEIRO" else "GYST — FINANCIAL SUMMARY"
+        val bannerSubtitle =
+            if (pt) {
+                "Atualizado em $generatedAtLabel • Fonte única de verdade: Gyst"
+            } else {
+                "Updated $generatedAtLabel • Single source of truth: Gyst"
+            }
+
+        val kpiLabels =
+            if (pt) {
+                listOf(
+                    SheetCell.Text("RECEITA ($currentMonth)"),
+                    SheetCell.Text(""),
+                    SheetCell.Text("GASTOS + COMPROMISSOS ($currentMonth)"),
+                    SheetCell.Text(""),
+                    SheetCell.Text("SALDO LIVRE ($currentMonth)"),
+                    SheetCell.Text(""),
+                )
+            } else {
+                listOf(
+                    SheetCell.Text("INCOME ($currentMonth)"),
+                    SheetCell.Text(""),
+                    SheetCell.Text("SPEND + COMMITMENTS ($currentMonth)"),
+                    SheetCell.Text(""),
+                    SheetCell.Text("FREE BALANCE ($currentMonth)"),
+                    SheetCell.Text(""),
+                )
+            }
+        val kpiValues =
+            if (nonEmpty.isNotEmpty()) {
+                listOf(
+                    SheetCell.Formula("=B$currentRowNum"),
+                    SheetCell.Text(""),
+                    SheetCell.Formula("=C$currentRowNum+D$currentRowNum"),
+                    SheetCell.Text(""),
+                    SheetCell.Formula("=E$currentRowNum"),
+                    SheetCell.Text(""),
+                )
+            } else {
+                listOf(
+                    SheetCell.CurrencyCents(0L),
+                    SheetCell.Text(""),
+                    SheetCell.CurrencyCents(0L),
+                    SheetCell.Text(""),
+                    SheetCell.CurrencyCents(0L),
+                    SheetCell.Text(""),
+                )
+            }
+
         val header =
             if (pt) {
                 listOf("Mês", "Receitas", "Despesas", "Compromissos", "Saldo Livre", "Poupança (%)")
@@ -76,12 +181,11 @@ object GoogleSheetsSnapshotBuilder {
                 listOf("Month", "Income", "Expenses", "Commitments", "Free Balance", "Savings (%)")
             }.map(SheetCell::Text)
 
-        val ordered = summaries.sortedByDescending { it.yearMonth.year * 100 + it.yearMonth.month }
         val dataRows =
-            ordered.mapIndexed { index, summary ->
-                val rowNum = index + 2
+            nonEmpty.mapIndexed { index, summary ->
+                val rowNum = firstDataRowNum + index
                 listOf(
-                    SheetCell.Text(summary.yearMonth.toString()),
+                    SheetCell.MonthDate(summary.yearMonth),
                     SheetCell.CurrencyCents(summary.totalIncomeCents),
                     SheetCell.CurrencyCents(summary.spentTotalCents),
                     SheetCell.CurrencyCents(summary.commitmentsCents),
@@ -89,11 +193,48 @@ object GoogleSheetsSnapshotBuilder {
                     SheetCell.Formula("=IF(B$rowNum>0,E$rowNum/B$rowNum,0)"),
                 )
             }
+
+        val emptyRow = List(6) { SheetCell.Text("") }
+        val topRows =
+            listOf(
+                listOf(SheetCell.Text(bannerTitle)) + List(5) { SheetCell.Text("") },
+                listOf(SheetCell.Text(bannerSubtitle)) + List(5) { SheetCell.Text("") },
+                emptyRow,
+                kpiLabels,
+                kpiValues,
+                emptyRow,
+                header,
+            )
+
+        val allRows =
+            if (dataRows.isNotEmpty()) {
+                val lastDataRowNum = firstDataRowNum + dataRows.lastIndex
+                val totalRowNum = lastDataRowNum + 1
+                val totalRow =
+                    listOf(
+                        SheetCell.Text(if (pt) "Total" else "Total"),
+                        SheetCell.Formula("=SUM(B$firstDataRowNum:B$lastDataRowNum)"),
+                        SheetCell.Formula("=SUM(C$firstDataRowNum:C$lastDataRowNum)"),
+                        SheetCell.Formula("=SUM(D$firstDataRowNum:D$lastDataRowNum)"),
+                        SheetCell.Formula("=SUM(E$firstDataRowNum:E$lastDataRowNum)"),
+                        SheetCell.Formula("=IF(B$totalRowNum>0,E$totalRowNum/B$totalRowNum,0)"),
+                    )
+                topRows + dataRows + listOf(totalRow)
+            } else {
+                topRows
+            }
+
         return ManagedSheetTab(
+            role = SheetTabRole.SUMMARY,
             title = if (pt) "Resumo" else "Summary",
-            rows = listOf(header) + dataRows,
+            tabColor = SheetRgbColor(0.09, 0.09, 0.11),
+            headerRowIndex = headerRowIdx,
+            rows = allRows,
+            totalRowIndex = if (dataRows.isNotEmpty()) allRows.lastIndex else null,
             currencyColumnIndices = setOf(1, 2, 3, 4),
             percentColumnIndices = setOf(5),
+            monthDateColumnIndices = setOf(0),
+            signedBalanceColumnIndex = 4,
         )
     }
 
@@ -117,8 +258,8 @@ object GoogleSheetsSnapshotBuilder {
                     add(
                         TransactionSheetRow(
                             sortKey = "${expense.occurredAt}|${expense.createdAt}",
-                            date = expense.occurredAt.toString(),
-                            yearMonth = YearMonth.fromDate(expense.occurredAt).toString(),
+                            date = expense.occurredAt,
+                            yearMonth = YearMonth.fromDate(expense.occurredAt),
                             type = if (pt) "Despesa" else "Expense",
                             description = expense.displayDescription().orEmpty(),
                             category = categoryById[expense.categoryId]?.name.orEmpty(),
@@ -132,8 +273,8 @@ object GoogleSheetsSnapshotBuilder {
                     add(
                         TransactionSheetRow(
                             sortKey = "${income.receivedAt}|${income.createdAt}",
-                            date = income.receivedAt.toString(),
-                            yearMonth = YearMonth.fromDate(income.receivedAt).toString(),
+                            date = income.receivedAt,
+                            yearMonth = YearMonth.fromDate(income.receivedAt),
                             type = incomeKindLabel(income.kind, pt),
                             description = income.description,
                             category = "",
@@ -148,8 +289,8 @@ object GoogleSheetsSnapshotBuilder {
         val dataRows =
             entries.map { row ->
                 listOf(
-                    SheetCell.Text(row.date),
-                    SheetCell.Text(row.yearMonth),
+                    SheetCell.FullDate(row.date),
+                    SheetCell.MonthDate(row.yearMonth),
                     SheetCell.Text(row.type),
                     SheetCell.Text(row.description),
                     SheetCell.Text(row.category),
@@ -159,9 +300,86 @@ object GoogleSheetsSnapshotBuilder {
                 )
             }
         return ManagedSheetTab(
+            role = SheetTabRole.TRANSACTIONS,
             title = if (pt) "Lançamentos" else "Transactions",
+            tabColor = SheetRgbColor(0.20, 0.25, 0.33),
+            headerRowIndex = 0,
             rows = listOf(header) + dataRows,
             currencyColumnIndices = setOf(7),
+            fullDateColumnIndices = setOf(0),
+            monthDateColumnIndices = setOf(1),
+            signedBalanceColumnIndex = 7,
+            enableBasicFilter = dataRows.isNotEmpty(),
+        )
+    }
+
+    private fun buildCategoriesTab(
+        expenses: List<Expense>,
+        categories: List<Category>,
+        currentMonth: YearMonth,
+        pt: Boolean,
+    ): ManagedSheetTab {
+        val header =
+            if (pt) {
+                listOf("Categoria", "Mês Atual", "Total Histórico", "% Histórico", "Lançamentos")
+            } else {
+                listOf("Category", "Current Month", "All-Time Total", "% Share", "Count")
+            }.map(SheetCell::Text)
+
+        val categoryNameById = categories.associate { it.id to it.name }
+        val grouped =
+            expenses
+                .groupBy { it.categoryId }
+                .map { (categoryId, items) ->
+                    val name = categoryNameById[categoryId] ?: if (pt) "Sem categoria" else "Uncategorized"
+                    val currentCents =
+                        items
+                            .filter { YearMonth.fromDate(it.occurredAt) == currentMonth }
+                            .sumOf { it.amountCents }
+                    val totalCents = items.sumOf { it.amountCents }
+                    CategoryAggregate(name, currentCents, totalCents, items.size.toLong())
+                }
+                .filter { it.totalCents > 0L }
+                .sortedByDescending { it.totalCents }
+
+        val totalRowNum = grouped.size + 2
+        val dataRows =
+            grouped.mapIndexed { index, item ->
+                val rowNum = index + 2
+                listOf(
+                    SheetCell.Text(item.name),
+                    SheetCell.CurrencyCents(item.currentMonthCents),
+                    SheetCell.CurrencyCents(item.totalCents),
+                    SheetCell.Formula("=IF(C\$$totalRowNum>0,C$rowNum/C\$$totalRowNum,0)"),
+                    SheetCell.Integer(item.count),
+                )
+            }
+        val rows =
+            if (dataRows.isNotEmpty()) {
+                val lastDataRowNum = grouped.size + 1
+                val totalRow =
+                    listOf(
+                        SheetCell.Text("Total"),
+                        SheetCell.Formula("=SUM(B2:B$lastDataRowNum)"),
+                        SheetCell.Formula("=SUM(C2:C$lastDataRowNum)"),
+                        SheetCell.Formula("=IF(C$totalRowNum>0,1,0)"),
+                        SheetCell.Formula("=SUM(E2:E$lastDataRowNum)"),
+                    )
+                listOf(header) + dataRows + listOf(totalRow)
+            } else {
+                listOf(header)
+            }
+
+        return ManagedSheetTab(
+            role = SheetTabRole.CATEGORIES,
+            title = if (pt) "Categorias" else "Categories",
+            tabColor = SheetRgbColor(0.31, 0.27, 0.90),
+            headerRowIndex = 0,
+            rows = rows,
+            totalRowIndex = if (dataRows.isNotEmpty()) rows.lastIndex else null,
+            currencyColumnIndices = setOf(1, 2),
+            percentColumnIndices = setOf(3),
+            integerColumnIndices = setOf(4),
         )
     }
 
@@ -169,6 +387,7 @@ object GoogleSheetsSnapshotBuilder {
         subscriptions: List<Subscription>,
         installments: List<InstallmentPlan>,
         categoryById: Map<String, Category>,
+        currentMonth: YearMonth,
         pt: Boolean,
     ): ManagedSheetTab {
         val header =
@@ -178,45 +397,90 @@ object GoogleSheetsSnapshotBuilder {
                 listOf("Type", "Name", "Category", "Monthly Amount", "Details", "Start", "End", "Status")
             }.map(SheetCell::Text)
 
-        val rows =
+        val entries =
             buildList {
-                subscriptions.sortedByDescending { it.active }.forEach { sub ->
-                    val status = statusLabel(sub.active, pt)
-                    val detail = if (pt) "Dia ${sub.billingDay}" else "Day ${sub.billingDay}"
+                subscriptions.forEach { sub ->
+                    val status =
+                        if (sub.active) {
+                            CommitmentStatus.ACTIVE
+                        } else {
+                            CommitmentStatus.CANCELLED
+                        }
                     add(
-                        listOf(
-                            SheetCell.Text(if (pt) "Assinatura" else "Subscription"),
-                            SheetCell.Text(sub.name),
-                            SheetCell.Text(categoryById[sub.categoryId]?.name.orEmpty()),
-                            SheetCell.CurrencyCents(sub.amountCents),
-                            SheetCell.Text(detail),
-                            SheetCell.Text(sub.startYearMonth.toString()),
-                            SheetCell.Text(""),
-                            SheetCell.Text(status),
+                        CommitmentSheetRow(
+                            status = status,
+                            cells =
+                                listOf(
+                                    SheetCell.Text(if (pt) "Assinatura" else "Subscription"),
+                                    SheetCell.Text(sub.name),
+                                    SheetCell.Text(categoryById[sub.categoryId]?.name.orEmpty()),
+                                    SheetCell.CurrencyCents(sub.amountCents),
+                                    SheetCell.Text(if (pt) "Dia ${sub.billingDay}" else "Day ${sub.billingDay}"),
+                                    SheetCell.MonthDate(sub.startYearMonth),
+                                    SheetCell.Text(""),
+                                    SheetCell.Text(commitmentStatusLabel(status, pt)),
+                                ),
                         ),
                     )
                 }
-                installments.sortedByDescending { it.active }.forEach { inst ->
-                    val status = statusLabel(inst.active, pt)
-                    val detail = "${inst.totalInstallments}x"
+                installments.forEach { inst ->
+                    val status =
+                        when {
+                            !inst.active -> CommitmentStatus.CANCELLED
+                            inst.endYearMonth < currentMonth -> CommitmentStatus.COMPLETED
+                            inst.startYearMonth > currentMonth -> CommitmentStatus.UPCOMING
+                            else -> CommitmentStatus.ACTIVE
+                        }
                     add(
-                        listOf(
-                            SheetCell.Text(if (pt) "Parcelamento" else "Installment"),
-                            SheetCell.Text(inst.name),
-                            SheetCell.Text(categoryById[inst.categoryId]?.name.orEmpty()),
-                            SheetCell.CurrencyCents(inst.monthlyAmountCents),
-                            SheetCell.Text(detail),
-                            SheetCell.Text(inst.startYearMonth.toString()),
-                            SheetCell.Text(inst.endYearMonth.toString()),
-                            SheetCell.Text(status),
+                        CommitmentSheetRow(
+                            status = status,
+                            cells =
+                                listOf(
+                                    SheetCell.Text(if (pt) "Parcelamento" else "Installment"),
+                                    SheetCell.Text(inst.name),
+                                    SheetCell.Text(categoryById[inst.categoryId]?.name.orEmpty()),
+                                    SheetCell.CurrencyCents(inst.monthlyAmountCents),
+                                    SheetCell.Text("${inst.totalInstallments}x"),
+                                    SheetCell.MonthDate(inst.startYearMonth),
+                                    SheetCell.MonthDate(inst.endYearMonth),
+                                    SheetCell.Text(commitmentStatusLabel(status, pt)),
+                                ),
                         ),
                     )
                 }
+            }.sortedBy { it.status.sortRank }
+
+        val dataRows = entries.map { it.cells }
+        val activeWord = commitmentStatusLabel(CommitmentStatus.ACTIVE, pt)
+        val rows =
+            if (dataRows.isNotEmpty()) {
+                val lastDataRowNum = dataRows.size + 1
+                val totalRow =
+                    listOf(
+                        SheetCell.Text(if (pt) "Total Ativos" else "Active Total"),
+                        SheetCell.Text(""),
+                        SheetCell.Text(""),
+                        SheetCell.Formula("=SUMIF(H2:H$lastDataRowNum,\"$activeWord\",D2:D$lastDataRowNum)"),
+                        SheetCell.Text(""),
+                        SheetCell.Text(""),
+                        SheetCell.Text(""),
+                        SheetCell.Text(""),
+                    )
+                listOf(header) + dataRows + listOf(totalRow)
+            } else {
+                listOf(header)
             }
+
         return ManagedSheetTab(
+            role = SheetTabRole.COMMITMENTS,
             title = if (pt) "Compromissos" else "Commitments",
-            rows = listOf(header) + rows,
+            tabColor = SheetRgbColor(0.85, 0.47, 0.02),
+            headerRowIndex = 0,
+            rows = rows,
+            totalRowIndex = if (dataRows.isNotEmpty()) rows.lastIndex else null,
             currencyColumnIndices = setOf(3),
+            monthDateColumnIndices = setOf(5, 6),
+            statusColumnIndex = 7,
         )
     }
 
@@ -234,7 +498,7 @@ object GoogleSheetsSnapshotBuilder {
         val dataRows =
             forecast.map { month ->
                 listOf(
-                    SheetCell.Text(month.yearMonth.toString()),
+                    SheetCell.MonthDate(month.yearMonth),
                     SheetCell.CurrencyCents(month.incomeCents),
                     SheetCell.CurrencyCents(month.commitmentsCents),
                     SheetCell.CurrencyCents(month.recurringCents),
@@ -242,10 +506,33 @@ object GoogleSheetsSnapshotBuilder {
                     SheetCell.CurrencyCents(month.expectedFreeBalanceCents),
                 )
             }
+        val rows =
+            if (dataRows.isNotEmpty()) {
+                val lastDataRowNum = dataRows.size + 1
+                val totalRow =
+                    listOf(
+                        SheetCell.Text(if (pt) "Total 12M" else "12M Total"),
+                        SheetCell.Formula("=SUM(B2:B$lastDataRowNum)"),
+                        SheetCell.Formula("=SUM(C2:C$lastDataRowNum)"),
+                        SheetCell.Formula("=SUM(D2:D$lastDataRowNum)"),
+                        SheetCell.Formula("=SUM(E2:E$lastDataRowNum)"),
+                        SheetCell.Formula("=SUM(F2:F$lastDataRowNum)"),
+                    )
+                listOf(header) + dataRows + listOf(totalRow)
+            } else {
+                listOf(header)
+            }
+
         return ManagedSheetTab(
+            role = SheetTabRole.FORECAST,
             title = if (pt) "Projeção 12M" else "Forecast 12M",
-            rows = listOf(header) + dataRows,
+            tabColor = SheetRgbColor(0.02, 0.59, 0.41),
+            headerRowIndex = 0,
+            rows = rows,
+            totalRowIndex = if (dataRows.isNotEmpty()) rows.lastIndex else null,
             currencyColumnIndices = setOf(1, 2, 3, 4, 5),
+            monthDateColumnIndices = setOf(0),
+            signedBalanceColumnIndex = 5,
         )
     }
 
@@ -271,21 +558,40 @@ object GoogleSheetsSnapshotBuilder {
             IncomeKind.OTHER -> if (pt) "Outra entrada" else "Other inflow"
         }
 
-    private fun statusLabel(
-        active: Boolean,
+    private fun commitmentStatusLabel(
+        status: CommitmentStatus,
         pt: Boolean,
     ): String =
-        when {
-            active && pt -> "Ativo"
-            active -> "Active"
-            pt -> "Inativo"
-            else -> "Inactive"
+        when (status) {
+            CommitmentStatus.ACTIVE -> if (pt) "Ativo" else "Active"
+            CommitmentStatus.UPCOMING -> if (pt) "Futuro" else "Upcoming"
+            CommitmentStatus.COMPLETED -> if (pt) "Concluído" else "Completed"
+            CommitmentStatus.CANCELLED -> if (pt) "Cancelado" else "Cancelled"
         }
+
+    private enum class CommitmentStatus(val sortRank: Int) {
+        ACTIVE(0),
+        UPCOMING(1),
+        COMPLETED(2),
+        CANCELLED(3),
+    }
+
+    private data class CategoryAggregate(
+        val name: String,
+        val currentMonthCents: Long,
+        val totalCents: Long,
+        val count: Long,
+    )
+
+    private data class CommitmentSheetRow(
+        val status: CommitmentStatus,
+        val cells: List<SheetCell>,
+    )
 
     private data class TransactionSheetRow(
         val sortKey: String,
-        val date: String,
-        val yearMonth: String,
+        val date: LocalDate,
+        val yearMonth: YearMonth,
         val type: String,
         val description: String,
         val category: String,
@@ -302,3 +608,8 @@ internal fun centsToExactDecimalLiteral(cents: Long): String {
     val frac = (absolute % 100L).toString().padStart(2, '0')
     return "$sign$whole.$frac"
 }
+
+/** Days since 1899-12-30 (Google Sheets / Lotus serial date epoch). */
+internal fun localDateToSheetsSerial(date: LocalDate): Long = date.toEpochDays() - SHEETS_EPOCH_DAYS
+
+private val SHEETS_EPOCH_DAYS: Long = LocalDate(1899, 12, 30).toEpochDays()

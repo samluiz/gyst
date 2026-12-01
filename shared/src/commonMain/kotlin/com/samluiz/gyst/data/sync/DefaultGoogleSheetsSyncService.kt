@@ -95,8 +95,12 @@ class DefaultGoogleSheetsSyncService(
                 val cards = creditCardRepository.list()
                 val subscriptions = subscriptionRepository.list()
                 val installments = installmentRepository.list()
-                val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+                val nowLocal = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+                val today = nowLocal.date
                 val currentMonth = YearMonth.fromDate(today)
+                val generatedAtLabel =
+                    "$today ${nowLocal.hour.toString().padStart(2, '0')}:" +
+                        nowLocal.minute.toString().padStart(2, '0')
 
                 val allMonths =
                     buildSet {
@@ -122,6 +126,8 @@ class DefaultGoogleSheetsSyncService(
                         installments = installments,
                         monthlySummaries = summaries,
                         forecast = forecast,
+                        currentMonth = currentMonth,
+                        generatedAtLabel = generatedAtLabel,
                         languageCode = languageCode,
                     )
 

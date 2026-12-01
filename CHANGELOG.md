@@ -2,6 +2,17 @@
 
 All notable changes are documented here. Versions follow Semantic Versioning.
 
+## [2.1.1] - 2026-12-01
+
+### Fixed
+
+- Fixed `#ERROR!` in the Google Sheets `Poupança (%)` column on `pt_BR` spreadsheets by writing cells through `updateCells` with locale-independent canonical `formulaValue` and native Sheets serial dates (`dd/mm/yyyy` and `mmm/yyyy`).
+- Fixed completed installments (`endYearMonth < currentMonth`) showing as `Ativo` in `Compromissos` (now classified as `Concluído`, `Futuro`, `Ativo`, or `Cancelado`) and omitted empty zero-only months from `Resumo`.
+
+### Changed
+
+- Upgraded the Google Sheets live mirror to a designed 5-tab layout (`Resumo`, `Lançamentos`, `Categorias`, `Compromissos`, `Projeção 12M`) featuring an executive KPI header, zebra striping, hidden gridlines, color-coded tabs, auto-filter on `Lançamentos`, conditional formatting badges/balances, total rows, and 3 embedded native charts (while preserving user-created custom tabs).
+
 ## [2.1.0] - 2026-12-01
 
 ### Added
