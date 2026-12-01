@@ -161,8 +161,6 @@ interface AdvisorService {
         force: Boolean = false,
     )
 
-    suspend fun clearConversation()
-
     suspend fun createConversation(title: String? = null): String
 
     suspend fun selectConversation(conversationId: String)

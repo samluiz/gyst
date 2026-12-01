@@ -66,6 +66,7 @@ internal fun DespesasTab(
     onDuplicateExpense: (String) -> Unit,
     onDuplicateSubscription: (String) -> Unit,
     onDuplicateInstallment: (String) -> Unit,
+    canImportFromImages: Boolean = true,
     onOpenImageImport: () -> Unit,
 ) {
     val dialogs = remember { ExpenseDialogState() }
@@ -452,7 +453,12 @@ internal fun DespesasTab(
                             subtle = true,
                             onClick = {
                                 when (section) {
-                                    ExpensesSection.DESPESAS -> addExpenseMenuExpanded = true
+                                    ExpensesSection.DESPESAS ->
+                                        if (canImportFromImages) {
+                                            addExpenseMenuExpanded = true
+                                        } else {
+                                            dialogs.showAddExpenseDialog = true
+                                        }
                                     ExpensesSection.ASSINATURAS -> dialogs.showAddSubscriptionDialog = true
                                     ExpensesSection.PARCELAMENTOS -> dialogs.showAddInstallmentDialog = true
                                 }

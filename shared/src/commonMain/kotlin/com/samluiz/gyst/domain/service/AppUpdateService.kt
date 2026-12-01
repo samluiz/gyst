@@ -50,19 +50,33 @@ fun compareSemVer(
     a: String,
     b: String,
 ): Int {
-    fun parse(raw: String): Triple<Int, Int, Int> {
-        val cleaned = raw.trim().removePrefix("v").substringBefore('-')
-        val parts = cleaned.split(".")
+    data class ParsedSemVer(
+        val major: Int,
+        val minor: Int,
+        val patch: Int,
+        val preRelease: String?,
+    )
+
+    fun parse(raw: String): ParsedSemVer {
+        val trimmed = raw.trim().removePrefix("v").substringBefore('+')
+        val core = trimmed.substringBefore('-')
+        val preRelease = trimmed.substringAfter('-', "").takeIf(String::isNotBlank)
+        val parts = core.split(".")
         val major = parts.getOrNull(0)?.toIntOrNull() ?: 0
         val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
         val patch = parts.getOrNull(2)?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 0
-        return Triple(major, minor, patch)
+        return ParsedSemVer(major, minor, patch, preRelease)
     }
+
     val pa = parse(a)
     val pb = parse(b)
     return when {
-        pa.first != pb.first -> pa.first.compareTo(pb.first)
-        pa.second != pb.second -> pa.second.compareTo(pb.second)
-        else -> pa.third.compareTo(pb.third)
+        pa.major != pb.major -> pa.major.compareTo(pb.major)
+        pa.minor != pb.minor -> pa.minor.compareTo(pb.minor)
+        pa.patch != pb.patch -> pa.patch.compareTo(pb.patch)
+        pa.preRelease == pb.preRelease -> 0
+        pa.preRelease == null -> 1
+        pb.preRelease == null -> -1
+        else -> pa.preRelease.compareTo(pb.preRelease)
     }
 }

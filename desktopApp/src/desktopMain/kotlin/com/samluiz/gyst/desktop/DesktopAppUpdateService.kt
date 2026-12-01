@@ -1,6 +1,8 @@
 package com.samluiz.gyst.desktop
 
 import com.samluiz.gyst.app.BuildInfo
+import com.samluiz.gyst.data.update.GitHubReleaseAsset
+import com.samluiz.gyst.data.update.GitHubReleaseUpdateClient
 import com.samluiz.gyst.domain.service.AppUpdateService
 import com.samluiz.gyst.domain.service.AppUpdateState
 import com.samluiz.gyst.domain.service.compareSemVer
@@ -10,20 +12,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import java.awt.Desktop
-import java.net.HttpURLConnection
 import java.net.URI
-import java.net.URL
 import kotlin.time.Clock
 
 private const val DEFAULT_UPDATE_API_URL = "https://api.github.com/repos/samluiz/gyst/releases/latest"
 
-class DesktopAppUpdateService : AppUpdateService {
-    private val json = Json { ignoreUnknownKeys = true }
+class DesktopAppUpdateService(
+    private val releaseClient: GitHubReleaseUpdateClient = GitHubReleaseUpdateClient(userAgent = "gyst-desktop-updater"),
+) : AppUpdateService {
     private val internal =
         MutableStateFlow(
             AppUpdateState(
@@ -38,12 +35,12 @@ class DesktopAppUpdateService : AppUpdateService {
         internal.update { it.copy(isChecking = true, lastError = null) }
         withContext(Dispatchers.IO) {
             runCatching {
-                val root = json.parseToJsonElement(requestText(resolveUpdateApiUrl())).jsonObject
-                val latestVersion = root["tag_name"]?.jsonPrimitive?.content.orEmpty().removePrefix("v")
-                val releasePageUrl = root["html_url"]?.jsonPrimitive?.content
-                val publishedAt = root["published_at"]?.jsonPrimitive?.content
-                val notes = root["body"]?.jsonPrimitive?.content
-                val asset = pickDesktopAsset(root)
+                val release = releaseClient.fetchLatestRelease(resolveUpdateApiUrl())
+                val latestVersion = release.tagName.removePrefix("v")
+                val releasePageUrl = release.htmlUrl?.takeIf(String::isNotBlank)
+                val publishedAt = release.publishedAt?.takeIf(String::isNotBlank)
+                val notes = release.body?.takeIf(String::isNotBlank)
+                val asset = pickDesktopAsset(release.assets)
                 val isUpdateAvailable =
                     latestVersion.isNotBlank() &&
                         compareSemVer(latestVersion, BuildInfo.VERSION_NAME) > 0
@@ -76,21 +73,26 @@ class DesktopAppUpdateService : AppUpdateService {
     override suspend fun startUpdate() {
         val url = state.value.downloadUrl ?: state.value.releasePageUrl ?: return
         withContext(Dispatchers.IO) {
-            if (!Desktop.isDesktopSupported()) return@withContext
-            Desktop.getDesktop().browse(URI(url))
+            runCatching {
+                if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+                    Desktop.getDesktop().browse(URI(url))
+                } else {
+                    error("Opening browser is not supported on this desktop environment")
+                }
+            }.onFailure { error ->
+                internal.update { it.copy(lastError = error.message ?: "Failed to open update link") }
+            }
         }
     }
 
     private fun resolveUpdateApiUrl(): String = BuildInfo.UPDATE_API_URL.ifBlank { DEFAULT_UPDATE_API_URL }
 
-    private fun pickDesktopAsset(root: kotlinx.serialization.json.JsonObject): Pair<String, String>? {
+    private fun pickDesktopAsset(assets: List<GitHubReleaseAsset>): Pair<String, String>? {
         val os = System.getProperty("os.name").lowercase()
-        val assets = root["assets"]?.jsonArray.orEmpty()
         val scored =
-            assets.mapNotNull { item ->
-                val obj = item.jsonObject
-                val name = obj["name"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                val url = obj["browser_download_url"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            assets.mapNotNull { asset ->
+                val name = asset.name.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val url = asset.downloadUrl.takeIf(String::isNotBlank) ?: return@mapNotNull null
                 val score =
                     when {
                         os.contains("win") && name.endsWith(".msi", true) -> 100
@@ -107,27 +109,5 @@ class DesktopAppUpdateService : AppUpdateService {
             }
         val best = scored.maxByOrNull { it.third } ?: return null
         return best.first to best.second
-    }
-
-    private fun requestText(url: String): String {
-        val connection =
-            (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 15_000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "gyst-desktop-updater")
-            }
-        return try {
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) {
-                throw IllegalStateException("Update API error ($code)")
-            }
-            body
-        } finally {
-            connection.disconnect()
-        }
     }
 }

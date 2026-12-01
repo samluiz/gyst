@@ -48,6 +48,38 @@ class NotificationCandidateFactoryTest {
         assertNotEquals(first.idempotencyKey, laterPurchase.idempotencyKey)
     }
 
+    @Test
+    fun `rule extraction infers category when no suggested category is provided`() {
+        val candidate =
+            factory.create(
+                input =
+                    NotificationCandidateInput(
+                        sourcePackage = "com.nu.production",
+                        notificationFingerprint = "fp-uber",
+                        postedAt = postedAt,
+                        extraction =
+                            RawTransactionExtraction(
+                                description = "Uber *Trip",
+                                amount = "R$ 24,50",
+                                transactionType = "expense",
+                                suggestedCategory = null,
+                                supportingText = "Compra aprovada no PIX em Uber *Trip",
+                                confidence = 0.85,
+                            ),
+                    ),
+                categories =
+                    categories +
+                        Category(
+                            id = "category-transport",
+                            name = "Transporte",
+                            type = CategoryType.VARIABLE,
+                        ),
+                now = Instant.parse("2026-07-14T16:00:00Z"),
+            )
+
+        assertEquals("category-transport", candidate.suggestedCategoryId)
+    }
+
     private fun createCandidate(posted: Instant) =
         factory.create(
             input =

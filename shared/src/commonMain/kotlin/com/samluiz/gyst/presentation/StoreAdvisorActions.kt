@@ -42,8 +42,6 @@ internal class StoreAdvisorActions(
         )
     }
 
-    suspend fun clearConversation() = advisorService.clearConversation()
-
     suspend fun createConversation(title: String?) = advisorService.createConversation(title)
 
     suspend fun selectConversation(conversationId: String) = advisorService.selectConversation(conversationId)

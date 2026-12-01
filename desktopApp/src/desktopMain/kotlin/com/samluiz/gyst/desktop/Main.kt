@@ -42,10 +42,6 @@ fun main() {
                         override fun createDriver(): SqlDriver = openDesktopDriver(dbPath, backupPath)
                     }
                 }
-                single<SqlDriver> {
-                    Files.createDirectories(homeDir)
-                    get<SqlDriverFactory>().createDriver()
-                }
                 single<GoogleAuthSyncService> {
                     DesktopGoogleAuthSyncService(
                         dbPath = dbPath,

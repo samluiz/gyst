@@ -56,7 +56,7 @@ class DetectedTransactionNotifier(
     }
 
     override fun notify(request: DetectedTransactionNotification): DetectionNotificationDelivery {
-        if (!NotificationAnalysisWorkContract.isValidSuggestionId(request.suggestionId)) {
+        if (!TransactionSuggestionDeepLink.isValidSuggestionId(request.suggestionId)) {
             return DetectionNotificationDelivery.INVALID_SUGGESTION_ID
         }
         if (!hasPostNotificationsPermission()) {
@@ -117,7 +117,7 @@ class DetectedTransactionNotifier(
     }
 
     override fun cancel(suggestionId: String) {
-        if (!NotificationAnalysisWorkContract.isValidSuggestionId(suggestionId)) return
+        if (!TransactionSuggestionDeepLink.isValidSuggestionId(suggestionId)) return
         notificationManager.cancel(stableNotificationId(suggestionId))
     }
 

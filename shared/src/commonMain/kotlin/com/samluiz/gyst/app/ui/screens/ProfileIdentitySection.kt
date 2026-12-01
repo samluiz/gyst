@@ -253,15 +253,6 @@ internal fun ProfileIdentitySection(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (google.requiresAppRestart) {
-                    Text(
-                        s.restartAppToApply,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
                 val localizedError = googleErrorLabel(google, s)
                 if (localizedError != null) {
                     Text(

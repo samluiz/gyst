@@ -7,6 +7,7 @@ import com.google.api.client.googleapis.javanet.GoogleNetHttpTransport
 import com.google.api.client.json.gson.GsonFactory
 import com.google.api.client.util.store.FileDataStoreFactory
 import com.samluiz.gyst.data.repository.DatabaseRuntimeController
+import com.samluiz.gyst.data.sync.GoogleDriveBackupClient
 import com.samluiz.gyst.db.GystDatabase
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
 import com.samluiz.gyst.domain.service.GoogleSyncErrorCode
@@ -22,14 +23,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
 import java.net.ServerSocket
-import java.net.URL
-import java.net.URLEncoder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -43,13 +39,13 @@ private const val DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.a
 private const val OPENID_SCOPE = "openid"
 private const val EMAIL_SCOPE = "email"
 private const val PROFILE_SCOPE = "profile"
-private const val BACKUP_FILE_NAME = "gyst-backup.db"
 private const val OAUTH_USER_ID = "gyst-desktop-user"
 
 class DesktopGoogleAuthSyncService(
     private val dbPath: Path,
     private val backupPath: Path,
     private val databaseRuntimeController: DatabaseRuntimeController,
+    private val driveClient: GoogleDriveBackupClient = GoogleDriveBackupClient(),
 ) : GoogleAuthSyncService {
     private companion object {
         const val TAG = "DesktopGoogleSync"
@@ -105,7 +101,6 @@ class DesktopGoogleAuthSyncService(
                         isSignedIn = false,
                         isAuthInProgress = false,
                         isSyncing = false,
-                        requiresAppRestart = false,
                         accountName = null,
                         accountEmail = null,
                         accountPhotoUrl = null,
@@ -134,8 +129,8 @@ class DesktopGoogleAuthSyncService(
                     }
                     return@withContext
                 }
-            val profile = runCatching { fetchProfile(token) }.getOrNull()
-            val remoteBackup = runCatching { findBackupFile(token) }.getOrNull()
+            val profile = runCatching { driveClient.fetchUserProfile(token) }.getOrNull()
+            val remoteBackup = runCatching { driveClient.findBackupFile(token) }.getOrNull()
             AppLogger.i(TAG, "Initialize completed. signedIn=${profile != null}")
             internal.update {
                 it.copy(
@@ -147,7 +142,6 @@ class DesktopGoogleAuthSyncService(
                     lastCloudBackupAtIso = remoteBackup?.modifiedAt?.toString(),
                     isAuthInProgress = false,
                     isSyncing = false,
-                    requiresAppRestart = false,
                     lastError = null,
                     lastErrorCode = null,
                 )
@@ -213,8 +207,8 @@ class DesktopGoogleAuthSyncService(
                     return@withContext
                 }
 
-            val profile = runCatching { fetchProfile(token) }.getOrNull()
-            val remoteBackup = runCatching { findBackupFile(token) }.getOrNull()
+            val profile = runCatching { driveClient.fetchUserProfile(token) }.getOrNull()
+            val remoteBackup = runCatching { driveClient.findBackupFile(token) }.getOrNull()
             AppLogger.i(TAG, "Sign-in completed")
             internal.update {
                 it.copy(
@@ -225,7 +219,6 @@ class DesktopGoogleAuthSyncService(
                     accountPhotoUrl = profile?.photoUrl,
                     lastCloudBackupAtIso = remoteBackup?.modifiedAt?.toString(),
                     isAuthInProgress = false,
-                    requiresAppRestart = false,
                     lastError = null,
                     lastErrorCode = null,
                 )
@@ -242,7 +235,7 @@ class DesktopGoogleAuthSyncService(
                     val credential = authFlow.loadCredential(OAUTH_USER_ID)
                     val token = credential?.accessToken
                     if (!token.isNullOrBlank()) {
-                        revokeToken(token)
+                        driveClient.revokeToken(token)
                     }
                     authFlow.credentialDataStore.delete(OAUTH_USER_ID)
                 }
@@ -257,7 +250,6 @@ class DesktopGoogleAuthSyncService(
                     isAuthInProgress = false,
                     isSyncing = false,
                     statusMessage = null,
-                    requiresAppRestart = false,
                     lastError = null,
                     lastErrorCode = null,
                 )
@@ -273,7 +265,6 @@ class DesktopGoogleAuthSyncService(
                 lastError = null,
                 lastErrorCode = null,
                 statusMessage = null,
-                requiresAppRestart = false,
             )
         }
         withContext(Dispatchers.IO) {
@@ -304,7 +295,7 @@ class DesktopGoogleAuthSyncService(
             runCatching {
                 Files.createDirectories(backupPath.parent)
                 val localExists = dbPath.exists()
-                val remote = findBackupFile(token)
+                val remote = driveClient.findBackupFile(token)
 
                 if (!localExists && remote == null) error("No local data available to sync.")
 
@@ -316,11 +307,12 @@ class DesktopGoogleAuthSyncService(
                         AppLogger.i(TAG, "Sync path: LOCAL_TO_CLOUD create")
                         val localBytes = readDatabaseBytes()
                         try {
-                            createBackupFile(token, localBytes)
+                            driveClient.createBackupFile(token, localBytes)
                         } finally {
                             localBytes.fill(0)
                         }
-                        val syncedCloudIso = findBackupFile(token)?.modifiedAt?.toString() ?: Clock.System.now().toString()
+                        val syncedCloudIso =
+                            driveClient.findBackupFile(token)?.modifiedAt?.toString() ?: Clock.System.now().toString()
                         Files.copy(dbPath, backupPath, StandardCopyOption.REPLACE_EXISTING)
                         internal.update {
                             it.copy(
@@ -338,7 +330,7 @@ class DesktopGoogleAuthSyncService(
                     }
                     localUpdatedAt == null && remote != null -> {
                         AppLogger.i(TAG, "Sync path: CLOUD_TO_LOCAL local missing")
-                        val remoteBytes = downloadBackupFile(token, remote.id)
+                        val remoteBytes = driveClient.downloadBackupFile(token, remote.id)
                         try {
                             writeDatabaseBytes(remoteBytes)
                         } finally {
@@ -355,7 +347,6 @@ class DesktopGoogleAuthSyncService(
                                 lastSyncPolicy = SyncPolicy.NEWEST_WINS,
                                 hadSyncConflict = false,
                                 statusMessage = "Recovered local data from Google Drive.",
-                                requiresAppRestart = false,
                                 lastError = null,
                                 lastErrorCode = null,
                             )
@@ -363,7 +354,7 @@ class DesktopGoogleAuthSyncService(
                     }
                     remoteUpdatedAt != null && localUpdatedAt != null && remoteUpdatedAt > localUpdatedAt -> {
                         AppLogger.w(TAG, "Sync conflict resolved by cloud newer timestamp")
-                        val remoteBytes = downloadBackupFile(token, remote.id)
+                        val remoteBytes = driveClient.downloadBackupFile(token, remote.id)
                         try {
                             writeDatabaseBytes(remoteBytes)
                         } finally {
@@ -380,7 +371,6 @@ class DesktopGoogleAuthSyncService(
                                 lastSyncPolicy = SyncPolicy.NEWEST_WINS,
                                 hadSyncConflict = true,
                                 statusMessage = "Conflict resolved by timestamp: cloud data applied.",
-                                requiresAppRestart = false,
                                 lastError = null,
                                 lastErrorCode = null,
                             )
@@ -390,11 +380,12 @@ class DesktopGoogleAuthSyncService(
                         AppLogger.i(TAG, "Sync path: LOCAL_TO_CLOUD update")
                         val localBytes = readDatabaseBytes()
                         try {
-                            updateBackupFile(token, remote!!.id, localBytes)
+                            driveClient.updateBackupFile(token, remote!!.id, localBytes)
                         } finally {
                             localBytes.fill(0)
                         }
-                        val syncedCloudIso = findBackupFile(token)?.modifiedAt?.toString() ?: Clock.System.now().toString()
+                        val syncedCloudIso =
+                            driveClient.findBackupFile(token)?.modifiedAt?.toString() ?: Clock.System.now().toString()
                         Files.copy(dbPath, backupPath, StandardCopyOption.REPLACE_EXISTING)
                         internal.update {
                             it.copy(
@@ -458,8 +449,8 @@ class DesktopGoogleAuthSyncService(
                     return@withContext
                 }
             runCatching {
-                val remote = findBackupFile(token) ?: error("No backup found on Google Drive.")
-                val remoteBytes = downloadBackupFile(token, remote.id)
+                val remote = driveClient.findBackupFile(token) ?: error("No backup found on Google Drive.")
+                val remoteBytes = driveClient.downloadBackupFile(token, remote.id)
                 try {
                     writeDatabaseBytes(remoteBytes)
                 } finally {
@@ -476,7 +467,6 @@ class DesktopGoogleAuthSyncService(
                         lastSyncPolicy = SyncPolicy.OVERWRITE_LOCAL,
                         hadSyncConflict = false,
                         statusMessage = "Backup restored from cloud.",
-                        requiresAppRestart = false,
                         lastError = null,
                         lastErrorCode = null,
                     )
@@ -525,21 +515,20 @@ class DesktopGoogleAuthSyncService(
         return created
     }
 
-    private fun requireAccessToken(flow: GoogleAuthorizationCodeFlow): String {
-        val credential =
-            flow.loadCredential(OAUTH_USER_ID)
-                ?: error("You are not signed in with Google.")
-        if (credential.accessToken.isNullOrBlank() || (credential.expiresInSeconds ?: 0) <= 60L) {
+    private fun requireAccessToken(authFlow: GoogleAuthorizationCodeFlow): String {
+        val credential = authFlow.loadCredential(OAUTH_USER_ID) ?: error("Not signed in with Google.")
+        val expiresIn = credential.expiresInSeconds
+        if (credential.accessToken.isNullOrBlank() || (expiresIn != null && expiresIn <= 60L)) {
             val refreshed = credential.refreshToken()
             if (!refreshed && credential.accessToken.isNullOrBlank()) {
-                error("Failed to refresh Google access token.")
+                error("Google session expired. Please sign in again.")
             }
         }
-        return credential.accessToken ?: error("Google access token is missing.")
+        return credential.accessToken ?: error("Google access token is unavailable.")
     }
 
-    private fun parseDesktopOAuthConfig(raw: String): DesktopOAuthConfig? {
-        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+    private fun parseDesktopOAuthConfig(rawJson: String): DesktopOAuthConfig? {
+        val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
         val section = root["installed"]?.jsonObject ?: root["web"]?.jsonObject ?: return null
         val clientId = section["client_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
         val clientSecret = section["client_secret"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
@@ -547,14 +536,11 @@ class DesktopGoogleAuthSyncService(
     }
 
     private fun loadDesktopOAuthJson(): String? {
-        val envPath = System.getenv("GYST_GOOGLE_DESKTOP_OAUTH_PATH")?.trim().orEmpty()
-        if (envPath.isNotEmpty()) {
-            val file = Path.of(envPath)
-            if (Files.exists(file)) return Files.readString(file)
+        val envPath = System.getenv("GYST_GOOGLE_DESKTOP_OAUTH_PATH")?.takeIf { it.isNotBlank() }
+        if (envPath != null) {
+            val candidate = Path.of(envPath)
+            if (Files.exists(candidate)) return Files.readString(candidate)
         }
-
-        val envInline = System.getenv("GYST_GOOGLE_DESKTOP_OAUTH_JSON")?.trim().orEmpty()
-        if (envInline.isNotEmpty()) return envInline
 
         val localFile = googleDir.resolve("desktop_oauth_client.json")
         if (Files.exists(localFile)) return Files.readString(localFile)
@@ -562,198 +548,6 @@ class DesktopGoogleAuthSyncService(
         val resource = javaClass.classLoader.getResourceAsStream("desktop_oauth_client.json")
         return resource?.use { it.readBytes().toString(Charsets.UTF_8) }
     }
-
-    private fun fetchProfile(token: String): GoogleProfile {
-        val response =
-            requestText(
-                url = "https://www.googleapis.com/oauth2/v2/userinfo",
-                method = "GET",
-                token = token,
-            )
-        val root = json.parseToJsonElement(response).jsonObject
-        return GoogleProfile(
-            name = root["name"]?.jsonPrimitive?.contentOrNull,
-            email = root["email"]?.jsonPrimitive?.contentOrNull,
-            photoUrl = root["picture"]?.jsonPrimitive?.contentOrNull,
-        )
-    }
-
-    private fun findBackupFile(token: String): RemoteBackupFile? {
-        val query = "name='$BACKUP_FILE_NAME' and 'appDataFolder' in parents and trashed=false"
-        val url =
-            buildGoogleApiUrl(
-                base = "https://www.googleapis.com/drive/v3/files",
-                params =
-                    listOf(
-                        "q" to query,
-                        "spaces" to "appDataFolder",
-                        "orderBy" to "modifiedTime desc",
-                        "fields" to "files(id,name,modifiedTime)",
-                    ),
-            )
-        val response = requestText(url = url, method = "GET", token = token)
-        val files = json.parseToJsonElement(response).jsonObject["files"] ?: return null
-        val candidates =
-            files.jsonArray.mapNotNull { item ->
-                val obj = item.jsonObject
-                val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val modified =
-                    obj["modifiedTime"]?.jsonPrimitive?.contentOrNull
-                        ?.let { runCatching { Instant.parse(it) }.getOrNull() }
-                RemoteBackupFile(id = id, modifiedAt = modified)
-            }
-        if (candidates.isEmpty()) return null
-        return candidates.maxWithOrNull(
-            compareBy<RemoteBackupFile> { it.modifiedAt ?: Instant.DISTANT_PAST }
-                .thenBy { it.id },
-        )
-    }
-
-    private fun createBackupFile(
-        token: String,
-        data: ByteArray,
-    ) {
-        val metadata = """{"name":"$BACKUP_FILE_NAME","parents":["appDataFolder"]}"""
-        multipartUpload(
-            url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
-            method = "POST",
-            token = token,
-            metadataJson = metadata,
-            media = data,
-        )
-    }
-
-    private fun updateBackupFile(
-        token: String,
-        fileId: String,
-        data: ByteArray,
-    ) {
-        val metadata = """{"name":"$BACKUP_FILE_NAME"}"""
-        multipartUpload(
-            url = "https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=multipart",
-            method = "POST",
-            token = token,
-            metadataJson = metadata,
-            media = data,
-            extraHeaders = mapOf("X-HTTP-Method-Override" to "PATCH"),
-        )
-    }
-
-    private fun downloadBackupFile(
-        token: String,
-        fileId: String,
-    ): ByteArray {
-        val url = "https://www.googleapis.com/drive/v3/files/$fileId?alt=media"
-        return requestBytes(url = url, method = "GET", token = token, contentType = null, body = null)
-    }
-
-    private fun multipartUpload(
-        url: String,
-        method: String,
-        token: String,
-        metadataJson: String,
-        media: ByteArray,
-        extraHeaders: Map<String, String> = emptyMap(),
-    ) {
-        val boundary = "gyst-${System.currentTimeMillis()}"
-        val newline = "\r\n"
-        val body =
-            ByteArrayOutputStream().apply {
-                write("--$boundary$newline".toByteArray())
-                write("Content-Type: application/json; charset=UTF-8$newline$newline".toByteArray())
-                write(metadataJson.toByteArray())
-                write(newline.toByteArray())
-                write("--$boundary$newline".toByteArray())
-                write("Content-Type: application/octet-stream$newline$newline".toByteArray())
-                write(media)
-                write(newline.toByteArray())
-                write("--$boundary--$newline".toByteArray())
-            }.toByteArray()
-
-        try {
-            requestBytes(
-                url = url,
-                method = method,
-                token = token,
-                contentType = "multipart/related; boundary=$boundary",
-                body = body,
-                extraHeaders = extraHeaders,
-            )
-        } finally {
-            body.fill(0)
-        }
-    }
-
-    private fun requestText(
-        url: String,
-        method: String,
-        token: String,
-    ): String {
-        val bytes = requestBytes(url, method, token, contentType = null, body = null)
-        return bytes.toString(Charsets.UTF_8)
-    }
-
-    private fun requestBytes(
-        url: String,
-        method: String,
-        token: String?,
-        contentType: String?,
-        body: ByteArray?,
-        extraHeaders: Map<String, String> = emptyMap(),
-    ): ByteArray {
-        val connection =
-            (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = method
-                connectTimeout = 15_000
-                readTimeout = 25_000
-                token?.let { setRequestProperty("Authorization", "Bearer $it") }
-                setRequestProperty("Accept", "application/json")
-                contentType?.let { setRequestProperty("Content-Type", it) }
-                extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
-                doInput = true
-            }
-
-        if (body != null) {
-            connection.doOutput = true
-            connection.outputStream.use { it.write(body) }
-        }
-
-        val code = connection.responseCode
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val response = stream?.use { it.readAllBytes() } ?: ByteArray(0)
-        if (code !in 200..299) {
-            AppLogger.e(
-                TAG,
-                "HTTP $code from ${url.substringBefore('?')}: ${response.toString(Charsets.UTF_8).take(1200)}",
-            )
-            error("Google API error ($code): ${response.toString(Charsets.UTF_8)}")
-        }
-        return response
-    }
-
-    private fun revokeToken(token: String) {
-        val formBody = "token=${encodeUrlParam(token)}".toByteArray(Charsets.UTF_8)
-        runCatching {
-            requestBytes(
-                url = "https://oauth2.googleapis.com/revoke",
-                method = "POST",
-                token = null,
-                contentType = "application/x-www-form-urlencoded",
-                body = formBody,
-            )
-        }
-    }
-
-    private fun buildGoogleApiUrl(
-        base: String,
-        params: List<Pair<String, String>>,
-    ): String {
-        if (params.isEmpty()) return base
-        val query = params.joinToString("&") { (key, value) -> "$key=${encodeUrlParam(value)}" }
-        return "$base?$query"
-    }
-
-    private fun encodeUrlParam(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
 
     private fun readDatabaseBytes(): ByteArray {
         if (!dbPath.exists()) error("Local database was not found")
@@ -800,31 +594,33 @@ class DesktopGoogleAuthSyncService(
                         Files.move(previous, dbPath, StandardCopyOption.REPLACE_EXISTING)
                     }
                 },
-                commit = { Files.deleteIfExists(previous) },
+                commit = {
+                    Files.deleteIfExists(previous)
+                },
             )
         } finally {
             Files.deleteIfExists(tmp)
         }
     }
 
-    private fun verifyRestorableDatabase(path: Path) {
-        DriverManager.getConnection("jdbc:sqlite:${path.toAbsolutePath()}").use { connection ->
+    private fun verifyRestorableDatabase(file: Path) {
+        DriverManager.getConnection("jdbc:sqlite:${file.toAbsolutePath()}").use { connection ->
             val healthy =
                 connection.createStatement().use { statement ->
                     statement.executeQuery("PRAGMA quick_check(1)").use { result ->
                         result.next() && result.getString(1).equals("ok", ignoreCase = true)
                     }
                 }
-            check(healthy) { "Invalid backup database integrity" }
+            if (!healthy) error("Invalid backup database integrity")
             val schemaVersion =
                 connection.createStatement().use { statement ->
                     statement.executeQuery("PRAGMA user_version").use { result ->
                         if (result.next()) result.getLong(1) else 0L
                     }
                 }
-            check(schemaVersion > 0L) { "Invalid backup schema version" }
-            check(schemaVersion <= GystDatabase.Schema.version) {
-                "Backup schema version $schemaVersion is newer than this app supports"
+            if (schemaVersion <= 0L) error("Invalid backup schema version")
+            if (schemaVersion > GystDatabase.Schema.version) {
+                error("Backup schema version $schemaVersion is newer than this app supports")
             }
         }
     }
@@ -857,20 +653,9 @@ class DesktopGoogleAuthSyncService(
     private fun findAvailablePort(): Int = ServerSocket(0).use { it.localPort }
 }
 
-private data class RemoteBackupFile(
-    val id: String,
-    val modifiedAt: Instant?,
-)
-
 private data class DesktopOAuthConfig(
     val clientId: String,
     val clientSecret: String,
-)
-
-private data class GoogleProfile(
-    val name: String?,
-    val email: String?,
-    val photoUrl: String?,
 )
 
 private fun classifyDesktopError(
@@ -881,15 +666,16 @@ private fun classifyDesktopError(
     return when {
         "oauth" in msg && ("not found" in msg || "invalid" in msg || "desktop app" in msg) -> GoogleSyncErrorCode.OAUTH_NOT_CONFIGURED
         "signed in" in msg || "not authenticated" in msg -> GoogleSyncErrorCode.ACCOUNT_NOT_AUTHENTICATED
-        "refresh google access token" in msg || "access token" in msg && "missing" in msg -> GoogleSyncErrorCode.ACCESS_TOKEN_FAILED
-        "session expired" in msg || "token" in msg && "expired" in msg -> GoogleSyncErrorCode.SESSION_EXPIRED
+        "expired" in msg -> GoogleSyncErrorCode.SESSION_EXPIRED
+        "access token" in msg -> GoogleSyncErrorCode.ACCESS_TOKEN_FAILED
+        "cancel" in msg || "access_denied" in msg -> GoogleSyncErrorCode.SIGN_IN_CANCELED
         "no backup found" in msg -> GoogleSyncErrorCode.BACKUP_NOT_FOUND
-        "local database was not found" in msg || "no local data available to sync" in msg -> GoogleSyncErrorCode.LOCAL_DATA_MISSING
-        "invalid backup" in msg || "backup schema version" in msg || "not a valid sqlite" in msg -> {
-            GoogleSyncErrorCode.INVALID_BACKUP
-        }
-        "api error" in msg || "google api error" in msg || "http 4" in msg || "http 5" in msg -> GoogleSyncErrorCode.API
-        "timeout" in msg || "network" in msg || "connection" in msg -> GoogleSyncErrorCode.NETWORK
+        "no local data" in msg -> GoogleSyncErrorCode.LOCAL_DATA_MISSING
+        "invalid backup" in msg ||
+            "backup schema version" in msg ||
+            "not a valid sqlite" in msg -> GoogleSyncErrorCode.INVALID_BACKUP
+        "timeout" in msg || "unknownhost" in msg || "connect" in msg || "network" in msg -> GoogleSyncErrorCode.NETWORK
+        "google api error" in msg -> GoogleSyncErrorCode.API
         else -> if (isRestore) GoogleSyncErrorCode.RESTORE_FAILED else GoogleSyncErrorCode.SYNC_FAILED
     }
 }

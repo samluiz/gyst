@@ -1,6 +1,5 @@
 package com.samluiz.gyst.di
 
-import app.cash.sqldelight.db.SqlDriver
 import com.samluiz.gyst.data.advisor.OpenAiCompatibleAdvisorService
 import com.samluiz.gyst.data.advisor.OpenAiCompatibleProviderClient
 import com.samluiz.gyst.data.importer.DefaultImageImportService
@@ -13,13 +12,14 @@ import com.samluiz.gyst.domain.usecase.*
 import com.samluiz.gyst.presentation.AppNavigator
 import com.samluiz.gyst.presentation.MainStore
 import com.samluiz.gyst.presentation.PersistentRuntimeCoordinator
+import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 import org.koin.core.module.Module
 import org.koin.dsl.module
 
 private val sharedModule =
     module {
-        single { DatabaseHolder(get<SqlDriver>(), get()) }
+        single { DatabaseHolder(get()) }
         single { DatabaseRuntimeController(get()) }
         single { AppNavigator() }
 
@@ -99,7 +99,6 @@ private val sharedModule =
                 googleAuthSyncService = get(),
                 appUpdateService = get(),
                 advisorService = get(),
-                databaseRuntimeController = get(),
                 persistentRuntimeCoordinator = get(),
                 createBudgetMonthUseCase = get(),
                 setBudgetAllocationsUseCase = get(),
@@ -114,12 +113,9 @@ private val sharedModule =
         }
     }
 
-private var koinStarted = false
-
 fun initKoin(platformModule: Module) {
-    if (koinStarted) return
+    if (GlobalContext.getOrNull() != null) return
     startKoin {
         modules(sharedModule, platformModule)
     }
-    koinStarted = true
 }

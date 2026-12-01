@@ -48,7 +48,6 @@ data class GoogleSyncState(
     val lastSyncPolicy: SyncPolicy = SyncPolicy.NEWEST_WINS,
     val hadSyncConflict: Boolean = false,
     val statusMessage: String? = null,
-    val requiresAppRestart: Boolean = false,
     val lastErrorCode: GoogleSyncErrorCode? = null,
     val lastError: String? = null,
 )

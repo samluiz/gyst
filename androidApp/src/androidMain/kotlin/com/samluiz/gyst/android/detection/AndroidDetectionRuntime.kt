@@ -25,24 +25,6 @@ interface NotificationListenerLifecycleObserver {
     fun onListenerDisconnected()
 }
 
-sealed interface NotificationAnalysisOutcome {
-    data object Completed : NotificationAnalysisOutcome
-
-    data object RetryableFailure : NotificationAnalysisOutcome
-
-    data object PermanentFailure : NotificationAnalysisOutcome
-
-    data object Cancelled : NotificationAnalysisOutcome
-}
-
-fun interface NotificationAnalysisRunner {
-    /** Receives only a stable local identifier. Raw notification content never enters WorkManager Data. */
-    suspend fun analyze(
-        suggestionId: String,
-        runAttemptCount: Int,
-    ): NotificationAnalysisOutcome
-}
-
 /** Optional process-start hook supplied by the Android platform DI module. */
 fun interface AndroidDetectionRuntimeInitializer {
     fun initialize(context: Context)
@@ -51,12 +33,11 @@ fun interface AndroidDetectionRuntimeInitializer {
 data class AndroidDetectionBindings(
     val ingress: NotificationIngress = DisabledNotificationIngress,
     val lifecycleObserver: NotificationListenerLifecycleObserver = NoOpLifecycleObserver,
-    val analysisRunner: NotificationAnalysisRunner = UnavailableAnalysisRunner,
 )
 
 /**
  * Framework services can be created before any Activity. Keeping bindings here lets the
- * Application install the real shared adapters once and makes workers safe after process recreation.
+ * Application install the real shared adapters once.
  */
 object AndroidDetectionRuntime {
     @Volatile
@@ -85,11 +66,4 @@ private object NoOpLifecycleObserver : NotificationListenerLifecycleObserver {
     override fun onListenerConnected() = Unit
 
     override fun onListenerDisconnected() = Unit
-}
-
-private object UnavailableAnalysisRunner : NotificationAnalysisRunner {
-    override suspend fun analyze(
-        suggestionId: String,
-        runAttemptCount: Int,
-    ): NotificationAnalysisOutcome = NotificationAnalysisOutcome.PermanentFailure
 }

@@ -80,17 +80,6 @@ class DetectionNotificationInstrumentationTest {
     }
 
     @Test
-    fun transientNotificationContentIsEncryptedAtRest() {
-        val protector = AndroidKeystoreNotificationContentProtector()
-        val source = "Compra de R$ 42,90 aprovada"
-
-        val protected = protector.protect(source)
-
-        assertTrue(!protected.contains(source))
-        assertEquals(source, protector.reveal(protected))
-    }
-
-    @Test
     fun launchableApplicationCatalogExcludesGystWithoutQueryAllPackages() {
         val applications = AndroidInstalledApplicationCatalog(context).listLaunchableApplications()
 

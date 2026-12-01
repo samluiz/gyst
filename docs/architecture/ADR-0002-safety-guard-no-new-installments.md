@@ -1,7 +1,9 @@
 # ADR-0002: Safety Guard `no_new_installments` as Domain Rule
 
 ## Status
-Accepted
+Superseded (dropped in schema migration `5.sqm`).
+
+Gyst shifted from a restrictive guardrail model to representing full financial reality (past, present, and future), including credit cards and installments.
 
 ## Context
 

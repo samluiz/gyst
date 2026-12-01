@@ -26,11 +26,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.awt.GraphicsEnvironment
+import java.awt.RenderingHints
+import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
+import javax.imageio.IIOImage
+import javax.imageio.ImageIO
+import javax.imageio.ImageWriteParam
 import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
 import javax.swing.filechooser.FileNameExtensionFilter
@@ -154,19 +160,30 @@ class DesktopImageSourceService(
                 var batchBytes = 0L
                 files.forEach { source ->
                     ensureActive()
-                    if (!source.isFile || !isTemporaryImageSizeAllowed(source.length())) {
+                    val fileSize = source.length()
+                    if (!source.isFile || fileSize <= 0L || fileSize > MAX_RAW_DESKTOP_IMAGE_BYTES) {
                         throw ImageCustodyException(
-                            if (source.isFile) ImageSourceFailure.FILE_TOO_LARGE else ImageSourceFailure.IO_FAILURE,
+                            if (source.isFile && fileSize > MAX_RAW_DESKTOP_IMAGE_BYTES) {
+                                ImageSourceFailure.FILE_TOO_LARGE
+                            } else {
+                                ImageSourceFailure.IO_FAILURE
+                            },
                         )
                     }
-                    val bytes = readBounded(source)
+                    val rawBytes = readBounded(source, MAX_RAW_DESKTOP_IMAGE_BYTES)
+                    val prepared =
+                        try {
+                            prepareDesktopImage(source, rawBytes)
+                        } finally {
+                            rawBytes.fill(0)
+                        }
+                    val bytes = prepared.first
+                    val mimeType = prepared.second
                     try {
                         batchBytes += bytes.size
                         if (batchBytes > MAX_TEMPORARY_IMAGE_BATCH_BYTES) {
                             throw ImageCustodyException(ImageSourceFailure.FILE_TOO_LARGE)
                         }
-                        val declaredMimeType = runCatching { Files.probeContentType(source.toPath()) }.getOrNull()
-                        val mimeType = validatedMimeType(declaredMimeType, bytes)
                         val id = UUID.randomUUID().toString()
                         val target = ensureCacheDirectory().resolve("$id.${imageFileExtension(mimeType)}")
                         val handle =
@@ -197,7 +214,10 @@ class DesktopImageSourceService(
             }
         }
 
-    private suspend fun readBounded(source: File): ByteArray {
+    private suspend fun readBounded(
+        source: File,
+        maxBytes: Long = MAX_TEMPORARY_IMAGE_BYTES,
+    ): ByteArray {
         val output = ByteArrayOutputStream()
         source.inputStream().use { stream ->
             val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -207,14 +227,85 @@ class DesktopImageSourceService(
                 val count = stream.read(buffer)
                 if (count < 0) break
                 total += count
-                if (total > MAX_TEMPORARY_IMAGE_BYTES) {
+                if (total > maxBytes) {
                     throw ImageCustodyException(ImageSourceFailure.FILE_TOO_LARGE)
                 }
                 output.write(buffer, 0, count)
             }
-            if (!isTemporaryImageSizeAllowed(total)) {
+            if (total <= 0L) {
                 throw ImageCustodyException(ImageSourceFailure.IO_FAILURE)
             }
+        }
+        return output.toByteArray()
+    }
+
+    private fun prepareDesktopImage(
+        source: File,
+        rawBytes: ByteArray,
+    ): Pair<ByteArray, String> {
+        val declaredMimeType = runCatching { Files.probeContentType(source.toPath()) }.getOrNull()
+        val mimeType = validatedMimeType(declaredMimeType, rawBytes)
+        if (isTemporaryImageSizeAllowed(rawBytes.size.toLong())) {
+            return rawBytes.copyOf() to mimeType
+        }
+        val decoded =
+            ImageIO.read(ByteArrayInputStream(rawBytes))
+                ?: throw ImageCustodyException(ImageSourceFailure.UNSUPPORTED_FORMAT)
+        val scaled = downscaleToMaxDimension(decoded, MAX_IMAGE_DIMENSION_PX)
+        val qualities = listOf(0.86f, 0.72f, 0.58f)
+        for (quality in qualities) {
+            val encoded = encodeJpeg(scaled, quality)
+            if (isTemporaryImageSizeAllowed(encoded.size.toLong())) {
+                return encoded to "image/jpeg"
+            }
+        }
+        throw ImageCustodyException(ImageSourceFailure.FILE_TOO_LARGE)
+    }
+
+    private fun downscaleToMaxDimension(
+        source: BufferedImage,
+        maxDimension: Int,
+    ): BufferedImage {
+        val width = source.width
+        val height = source.height
+        val longest = maxOf(width, height)
+        val scale = if (longest > maxDimension) maxDimension.toDouble() / longest.toDouble() else 1.0
+        val targetWidth = (width * scale).toInt().coerceAtLeast(1)
+        val targetHeight = (height * scale).toInt().coerceAtLeast(1)
+        val rgb = BufferedImage(targetWidth, targetHeight, BufferedImage.TYPE_INT_RGB)
+        val graphics = rgb.createGraphics()
+        try {
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+            graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+            graphics.drawImage(source, 0, 0, targetWidth, targetHeight, null)
+        } finally {
+            graphics.dispose()
+        }
+        return rgb
+    }
+
+    private fun encodeJpeg(
+        image: BufferedImage,
+        quality: Float,
+    ): ByteArray {
+        val writer =
+            ImageIO.getImageWritersByFormatName("jpeg").asSequence().firstOrNull()
+                ?: throw ImageCustodyException(ImageSourceFailure.IO_FAILURE)
+        val output = ByteArrayOutputStream()
+        try {
+            ImageIO.createImageOutputStream(output).use { ios ->
+                writer.output = ios
+                val params =
+                    writer.defaultWriteParam.apply {
+                        if (canWriteCompressed()) {
+                            compressionMode = ImageWriteParam.MODE_EXPLICIT
+                            compressionQuality = quality
+                        }
+                    }
+                writer.write(null, IIOImage(image, null, null), params)
+            }
+        } finally {
+            writer.dispose()
         }
         return output.toByteArray()
     }
@@ -258,5 +349,7 @@ class DesktopImageSourceService(
 
     private companion object {
         const val MAX_SELECTION = 10
+        const val MAX_RAW_DESKTOP_IMAGE_BYTES = 40L * 1024L * 1024L
+        const val MAX_IMAGE_DIMENSION_PX = 2048
     }
 }

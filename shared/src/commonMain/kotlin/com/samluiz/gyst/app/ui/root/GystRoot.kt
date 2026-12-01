@@ -98,6 +98,7 @@ fun GystRoot() {
     val automaticDetectionService: AutomaticTransactionDetectionService = koinInject()
     val state by store.state.collectAsState()
     val navigation by navigator.state.collectAsState()
+    val imageImportState by imageImportService.state.collectAsState()
     val automaticDetectionState by automaticDetectionService.state.collectAsState()
     val s = rememberStrings(state.language)
     val screen = navigation.selectedTab
@@ -224,7 +225,6 @@ fun GystRoot() {
                                         onOpenPending = {
                                             navigator.navigate(AppDestination.PendingSuggestions)
                                         },
-                                        onConfigureProvider = navigator::openAdvisor,
                                     )
                                 AppDestination.PendingSuggestions ->
                                     PendingTransactionSuggestionsRoute(
@@ -295,6 +295,7 @@ fun GystRoot() {
                                                 onDuplicateExpense = store::duplicateExpense,
                                                 onDuplicateSubscription = store::duplicateSubscription,
                                                 onDuplicateInstallment = store::duplicateInstallment,
+                                                canImportFromImages = imageImportState.canSelectImages,
                                                 onOpenImageImport = {
                                                     navigator.navigate(AppDestination.ImageImport())
                                                 },

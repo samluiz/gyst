@@ -95,7 +95,6 @@ internal fun AutomaticDetectionSettingsRoute(
     service: AutomaticTransactionDetectionService,
     onBack: () -> Unit,
     onOpenPending: () -> Unit,
-    onConfigureProvider: () -> Unit,
 ) {
     val state by service.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -183,11 +182,7 @@ internal fun AutomaticDetectionSettingsRoute(
                 )
             }
         },
-        onAiEnabledChange = { enabled -> perform { service.setAiAnalysisEnabled(enabled) } },
-        onProviderSelected = { profileId -> perform { service.selectProviderProfile(profileId) } },
-        onConfigureProvider = onConfigureProvider,
         onOpenPending = onOpenPending,
-        onRetryFailed = { perform { service.retryFailedAnalyses() } },
         onDeleteData = { showDeleteConfirmation = true },
         onRefresh = { perform { service.refresh() } },
     )
@@ -239,11 +234,7 @@ private fun AutomaticDetectionSettingsScreen(
     onOpenNotificationSettings: () -> Unit,
     onUserNotificationsChange: (Boolean) -> Unit,
     onApplicationEnabledChange: (DetectionApplication, Boolean) -> Unit,
-    onAiEnabledChange: (Boolean) -> Unit,
-    onProviderSelected: (String) -> Unit,
-    onConfigureProvider: () -> Unit,
     onOpenPending: () -> Unit,
-    onRetryFailed: () -> Unit,
     onDeleteData: () -> Unit,
     onRefresh: () -> Unit,
 ) {
@@ -403,43 +394,6 @@ private fun AutomaticDetectionSettingsScreen(
                         onCheckedChange = onUserNotificationsChange,
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
-                    DetectionSwitchRow(
-                        title = strings.aiTitle,
-                        body = strings.aiPrivacy,
-                        checked = state.aiAnalysisEnabled,
-                        enabled =
-                            !busy &&
-                                (state.compatibleProviderProfiles.isNotEmpty() || state.aiAnalysisEnabled),
-                        onCheckedChange = onAiEnabledChange,
-                    )
-                    if (state.compatibleProviderProfiles.isEmpty()) {
-                        Text(
-                            strings.aiNoProvider,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        CompactPrimaryButton(
-                            text = strings.configureProvider,
-                            compact = true,
-                            onClick = onConfigureProvider,
-                        )
-                    } else {
-                        Text(
-                            strings.aiProvider,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            state.compatibleProviderProfiles.forEach { profile ->
-                                AppToggleChip(
-                                    selected = state.providerProfileId == profile.id,
-                                    onClick = { if (!busy) onProviderSelected(profile.id) },
-                                    text = "${profile.displayName} · ${profile.model}",
-                                )
-                            }
-                        }
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(strings.deleteDataTitle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                         Text(
@@ -473,22 +427,6 @@ private fun AutomaticDetectionSettingsScreen(
                         icon = Icons.Default.Notifications,
                         onClick = onOpenPending,
                     )
-                    if (state.failedAnalysisCount > 0) {
-                        DetectionInlineNotice(
-                            icon = Icons.Default.WarningAmber,
-                            text =
-                                tokenizedDetection(
-                                    strings.failedCount,
-                                    "count" to state.failedAnalysisCount,
-                                ),
-                        )
-                        CompactPrimaryButton(
-                            text = strings.retryFailed,
-                            compact = true,
-                            enabled = !busy,
-                            onClick = onRetryFailed,
-                        )
-                    }
                 }
             }
             item { Spacer(modifier = Modifier.height(6.dp)) }
@@ -1629,10 +1567,6 @@ private fun detectionServiceErrorLabel(
         DetectionServiceError.NOTIFICATION_ACCESS_DENIED -> s.automaticDetection.listenerMissing
         DetectionServiceError.APPLICATION_NOTIFICATION_PERMISSION_DENIED ->
             s.automaticDetection.appNotificationsDenied
-        DetectionServiceError.MISSING_PROVIDER_CONFIGURATION,
-        DetectionServiceError.UNSUPPORTED_PROVIDER_CAPABILITY,
-        -> s.automaticDetection.aiNoProvider
-        DetectionServiceError.MISSING_PROVIDER_CREDENTIAL -> s.advisorKeyRequired
         DetectionServiceError.DATABASE -> s.automaticDetection.actionFailed
         DetectionServiceError.PLATFORM -> s.automaticDetection.unsupportedBody
     }

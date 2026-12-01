@@ -1,6 +1,5 @@
 package com.samluiz.gyst.presentation
 
-import com.samluiz.gyst.data.repository.DatabaseRuntimeController
 import com.samluiz.gyst.domain.model.*
 import com.samluiz.gyst.domain.repository.*
 import com.samluiz.gyst.domain.service.AdvisorConfig
@@ -34,9 +33,7 @@ private const val SLOW_QUERY_MS = 120L
 private const val RETRO_BUDGET_FILL_MONTHS = 24
 private const val EXPLICIT_BUDGET_KEY_PREFIX = "budget.explicit."
 private const val BLOCKING_RESTORE_TOKEN = "sync.restore.applying"
-private const val BLOCKING_RELOAD_TOKEN = "sync.reload.applying"
 private const val MAX_TEXT_FIELD_LENGTH = 120
-private const val MAX_INSTALLMENTS = 360
 private const val ERROR_REQUIRED_CATEGORY = "Categoria obrigatoria"
 private const val ERROR_REQUIRED_DESCRIPTION = "Descricao obrigatoria"
 
@@ -53,7 +50,6 @@ class MainStore(
     private val googleAuthSyncService: GoogleAuthSyncService,
     private val appUpdateService: AppUpdateService,
     private val advisorService: AdvisorService,
-    private val databaseRuntimeController: DatabaseRuntimeController,
     private val persistentRuntimeCoordinator: PersistentRuntimeCoordinator,
     private val createBudgetMonthUseCase: CreateBudgetMonthUseCase,
     private val setBudgetAllocationsUseCase: SetBudgetAllocationsUseCase,
@@ -78,11 +74,9 @@ class MainStore(
         StoreSyncActions(
             googleAuthSyncService = googleAuthSyncService,
             appUpdateService = appUpdateService,
-            databaseRuntimeController = databaseRuntimeController,
             seedDataInitializer = seedDataInitializer,
             persistentRuntimeCoordinator = persistentRuntimeCoordinator,
-            setState = { _state.value = it },
-            getState = { _state.value },
+            updateState = { transform -> _state.update(transform) },
             refresh = { showSkeleton -> refreshInternal(showSkeleton) },
         )
     private val expenseActions =
@@ -249,10 +243,6 @@ class MainStore(
         scope.launchSafely(serialized = false) { advisorActions.ensureOverview(force, languageCode) }
     }
 
-    fun clearAdvisorConversation() {
-        scope.launchSafely(serialized = false) { advisorActions.clearConversation() }
-    }
-
     fun createAdvisorConversation(title: String? = null) {
         scope.launchSafely(serialized = false) { advisorActions.createConversation(title) }
     }
@@ -313,7 +303,7 @@ class MainStore(
 
     fun syncGoogleDrive() {
         scope.launchSafely(allowDuringBlocking = true) {
-            syncActions.syncGoogleDrive(::applyHotReloadIfNeeded)
+            syncActions.syncGoogleDrive()
         }
     }
 
@@ -322,7 +312,6 @@ class MainStore(
             syncActions.restoreFromGoogleDrive(
                 overwriteLocal = overwriteLocal,
                 blockingRestoreToken = BLOCKING_RESTORE_TOKEN,
-                applyHotReloadIfNeeded = ::applyHotReloadIfNeeded,
             )
         }
     }
@@ -561,22 +550,6 @@ class MainStore(
         }
     }
 
-    private suspend fun applyHotReloadIfNeeded(
-        reason: String,
-        force: Boolean = false,
-    ): Boolean {
-        if (!force && !googleAuthSyncService.state.value.requiresAppRestart) return false
-        AppLogger.i(TAG, "Applying hot DB reload after $reason")
-        _state.update { it.copy(isLoading = true, blockingMessage = BLOCKING_RELOAD_TOKEN) }
-        try {
-            databaseRuntimeController.reloadDatabase()
-            googleAuthSyncService.initialize()
-            return true
-        } finally {
-            _state.update { it.copy(blockingMessage = null) }
-        }
-    }
-
     private suspend fun refreshInternal(showSkeleton: Boolean = false) {
         if (showSkeleton) {
             _state.update { it.copy(isLoading = true) }
@@ -672,13 +645,11 @@ class MainStore(
                 installments = installments,
                 monthHistory = history,
                 comparison = comparison,
-                canGoNextMonth = true,
                 expensesPage = 0,
                 hasMoreExpenses = expenses.size.toLong() == EXPENSES_PAGE_SIZE,
                 isLoadingMoreExpenses = false,
                 language = language,
                 themeMode = themeMode,
-                slowQueries = slowQueries,
                 googleSync = googleAuthSyncService.state.value,
                 appUpdate = appUpdateService.state.value,
                 advisor = advisorService.state.value,

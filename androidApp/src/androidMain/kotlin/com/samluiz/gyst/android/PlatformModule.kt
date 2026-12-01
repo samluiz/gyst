@@ -11,15 +11,11 @@ import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import com.samluiz.gyst.android.detection.AndroidDetectionPermissionGateway
 import com.samluiz.gyst.android.detection.AndroidDetectionRuntimeInitializer
 import com.samluiz.gyst.android.detection.AndroidInstalledApplicationCatalog
-import com.samluiz.gyst.android.detection.AndroidKeystoreNotificationContentProtector
 import com.samluiz.gyst.android.detection.AndroidNotificationDetectionCoordinator
 import com.samluiz.gyst.android.detection.DetectedTransactionNotificationSink
 import com.samluiz.gyst.android.detection.DetectedTransactionNotifier
 import com.samluiz.gyst.android.detection.DetectionPermissionController
 import com.samluiz.gyst.android.detection.InstalledApplicationSource
-import com.samluiz.gyst.android.detection.NotificationAnalysisScheduler
-import com.samluiz.gyst.android.detection.NotificationAnalysisScheduling
-import com.samluiz.gyst.android.detection.NotificationContentProtector
 import com.samluiz.gyst.data.repository.DatabaseRuntimeController
 import com.samluiz.gyst.data.repository.SqlDriverFactory
 import com.samluiz.gyst.db.GystDatabase
@@ -41,9 +37,6 @@ fun androidPlatformModule(context: Context): org.koin.core.module.Module {
                 override fun createDriver(): SqlDriver = createAndroidDriver(context)
             }
         }
-        single<SqlDriver> {
-            get<SqlDriverFactory>().createDriver()
-        }
         single<GoogleAuthSyncService> {
             AndroidGoogleAuthSyncService(
                 appContext = context.applicationContext,
@@ -60,11 +53,8 @@ fun androidPlatformModule(context: Context): org.koin.core.module.Module {
         single<DetectionPermissionController> { get<AndroidDetectionPermissionGateway>() }
         single { AndroidInstalledApplicationCatalog(context.applicationContext) }
         single<InstalledApplicationSource> { get<AndroidInstalledApplicationCatalog>() }
-        single { NotificationAnalysisScheduler(context.applicationContext) }
-        single<NotificationAnalysisScheduling> { get<NotificationAnalysisScheduler>() }
         single { DetectedTransactionNotifier(context.applicationContext) }
         single<DetectedTransactionNotificationSink> { get<DetectedTransactionNotifier>() }
-        single<NotificationContentProtector> { AndroidKeystoreNotificationContentProtector() }
         single {
             AndroidNotificationDetectionCoordinator(
                 settingsRepository = get(),
@@ -73,14 +63,9 @@ fun androidPlatformModule(context: Context): org.koin.core.module.Module {
                 candidateRepository = get(),
                 candidateApprovalRepository = get(),
                 categoryRepository = get(),
-                providerProfileRepository = get(),
-                secretStore = get(),
-                providerClient = get(),
                 permissionGateway = get(),
                 applicationCatalog = get(),
-                scheduler = get(),
                 notifier = get(),
-                contentProtector = get(),
             )
         }
         single<AutomaticTransactionDetectionService> { get<AndroidNotificationDetectionCoordinator>() }

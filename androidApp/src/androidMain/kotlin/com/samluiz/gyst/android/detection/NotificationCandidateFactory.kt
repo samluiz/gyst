@@ -7,6 +7,7 @@ import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.RawTransactionExtraction
 import com.samluiz.gyst.domain.model.TransactionCandidate
+import com.samluiz.gyst.domain.model.inferExpenseCategory
 import com.samluiz.gyst.domain.model.normalizeExtraction
 import com.samluiz.gyst.domain.model.normalizeTransactionText
 import com.samluiz.gyst.domain.model.sha256
@@ -61,12 +62,20 @@ class NotificationCandidateFactory(
                 ?: input.notificationFingerprint
         val idempotencyKey = "android-notification:$idempotencyMaterial"
         val candidateId = "notification-${sha256(idempotencyKey.encodeToByteArray()).take(ID_HASH_LENGTH)}"
-        val categoryId =
+        val exactCategoryId =
             draft.suggestedCategoryName?.let { suggested ->
                 categories.firstOrNull { category ->
                     normalizeTransactionText(category.name) == normalizeTransactionText(suggested)
                 }?.id
             }
+        val categoryId =
+            exactCategoryId
+                ?: inferExpenseCategory(
+                    categories = categories,
+                    suggestedName = draft.suggestedCategoryName,
+                    description = draft.description,
+                    supportingText = input.extraction.supportingText,
+                )?.id
         val issueWarnings = result.issues.map { issue -> issue.code.name.lowercase() }
         return TransactionCandidate(
             id = candidateId,

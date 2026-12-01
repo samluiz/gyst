@@ -22,7 +22,6 @@ google-play-services-auth = "21.6.0"
 google-api-client-jvm = "2.8.1"
 google-oauth-client = "1.39.0"
 androidx-core-splashscreen = "1.0.1"
-androidx-work = "2.11.2"
 androidx-sqlite = "2.5.0"
 androidx-exifinterface = "1.3.7"
 junit4 = "4.13.2"
@@ -72,7 +71,6 @@ google-api-client-jvm = { module = "com.google.api-client:google-api-client", ve
 google-oauth-client-java6 = { module = "com.google.oauth-client:google-oauth-client-java6", version.ref = "google-oauth-client" }
 google-oauth-client-jetty = { module = "com.google.oauth-client:google-oauth-client-jetty", version.ref = "google-oauth-client" }
 androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "androidx-core-splashscreen" }
-androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "androidx-work" }
 androidx-sqlite-framework = { module = "androidx.sqlite:sqlite-framework", version.ref = "androidx-sqlite" }
 androidx-exifinterface = { module = "androidx.exifinterface:exifinterface", version.ref = "androidx-exifinterface" }
 

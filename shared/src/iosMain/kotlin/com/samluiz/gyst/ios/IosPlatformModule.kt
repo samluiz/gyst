@@ -11,13 +11,13 @@ import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
 import com.samluiz.gyst.domain.service.ImageSourceService
 import com.samluiz.gyst.domain.service.NoOpAppUpdateService
+import com.samluiz.gyst.domain.service.NoOpGoogleAuthSyncService
 import com.samluiz.gyst.domain.service.UnsupportedAutomaticTransactionDetectionService
 import com.samluiz.gyst.domain.service.UnsupportedImageSourceService
 import kotlinx.cinterop.ExperimentalForeignApi
 import org.koin.core.module.Module
 import org.koin.dsl.module
 import platform.Foundation.NSDocumentDirectory
-import platform.Foundation.NSFileManager
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSUserDomainMask
 
@@ -36,15 +36,7 @@ fun iosPlatformModule(): Module =
                     )
             }
         }
-        single<SqlDriver> {
-            get<SqlDriverFactory>().createDriver()
-        }
-        single<GoogleAuthSyncService> {
-            IosLocalSyncService(
-                dbPath = iosDbPath(),
-                backupPath = iosBackupPath(),
-            )
-        }
+        single<GoogleAuthSyncService> { NoOpGoogleAuthSyncService() }
         single<AppUpdateService> { NoOpAppUpdateService() }
         single<AdvisorSecretStore> { IosAdvisorSecretStore() }
         single<ImageSourceService> { UnsupportedImageSourceService() }
@@ -57,8 +49,6 @@ private fun iosDocumentsDir(): String {
     return (dirs.firstOrNull() as? String) ?: "."
 }
 
-private fun iosDbPath(): String = "${iosDocumentsDir()}/$IOS_DATABASE_NAME"
-
 internal fun DatabaseConfiguration.withGystIosIntegrity(basePath: String): DatabaseConfiguration =
     copy(
         extendedConfig =
@@ -67,12 +57,5 @@ internal fun DatabaseConfiguration.withGystIosIntegrity(basePath: String): Datab
                 basePath = basePath,
             ),
     )
-
-@OptIn(ExperimentalForeignApi::class)
-private fun iosBackupPath(): String {
-    val backupDir = "${iosDocumentsDir()}/backup"
-    NSFileManager.defaultManager.createDirectoryAtPath(backupDir, true, null, null)
-    return "$backupDir/gyst-backup.db"
-}
 
 private const val IOS_DATABASE_NAME = "gyst.db"

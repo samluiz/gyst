@@ -80,8 +80,6 @@ private class RecordingAdvisorService : AdvisorService {
         overviewRequests += 1
     }
 
-    override suspend fun clearConversation() = Unit
-
     override suspend fun createConversation(title: String?): String {
         createdTitles += title
         return "created"

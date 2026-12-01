@@ -355,10 +355,6 @@ class OpenAiCompatibleAdvisorService(
         }
     }
 
-    override suspend fun clearConversation() {
-        createConversation()
-    }
-
     override suspend fun createConversation(title: String?): String {
         val repository = conversationRepository ?: return ""
         return runConversationOperation(default = "") {

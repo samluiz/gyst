@@ -24,13 +24,11 @@ data class MainState(
     val installments: List<InstallmentPlan> = emptyList(),
     val monthHistory: List<YearMonth> = emptyList(),
     val comparison: MonthComparison? = null,
-    val canGoNextMonth: Boolean = true,
     val expensesPage: Long = 0,
     val hasMoreExpenses: Boolean = false,
     val isLoadingMoreExpenses: Boolean = false,
     val language: String = "system",
     val themeMode: String = "dark",
-    val slowQueries: List<String> = emptyList(),
     val googleSync: GoogleSyncState =
         GoogleSyncState(
             isAvailable = false,

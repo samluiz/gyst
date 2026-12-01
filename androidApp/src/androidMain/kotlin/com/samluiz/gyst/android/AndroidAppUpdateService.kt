@@ -9,6 +9,8 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import com.samluiz.gyst.app.BuildInfo
+import com.samluiz.gyst.data.update.GitHubReleaseAsset
+import com.samluiz.gyst.data.update.GitHubReleaseUpdateClient
 import com.samluiz.gyst.domain.service.AppUpdateService
 import com.samluiz.gyst.domain.service.AppUpdateState
 import com.samluiz.gyst.domain.service.compareSemVer
@@ -18,7 +20,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -29,6 +30,7 @@ private const val DEFAULT_UPDATE_API_URL = "https://api.github.com/repos/samluiz
 
 class AndroidAppUpdateService(
     private val context: Context,
+    private val releaseClient: GitHubReleaseUpdateClient = GitHubReleaseUpdateClient(userAgent = "gyst-android-updater"),
 ) : AppUpdateService {
     private var downloadedApk: File? = null
     private val internal =
@@ -45,12 +47,12 @@ class AndroidAppUpdateService(
         internal.update { it.copy(isChecking = true, lastError = null) }
         withContext(Dispatchers.IO) {
             runCatching {
-                val root = JSONObject(requestText(resolveUpdateApiUrl()))
-                val latestVersion = root.optString("tag_name").removePrefix("v")
-                val releasePageUrl = root.optString("html_url").takeIf { it.isNotBlank() }
-                val publishedAt = root.optString("published_at").takeIf { it.isNotBlank() }
-                val notes = root.optString("body").takeIf { it.isNotBlank() }
-                val asset = pickAndroidAsset(root)
+                val release = releaseClient.fetchLatestRelease(resolveUpdateApiUrl())
+                val latestVersion = release.tagName.removePrefix("v")
+                val releasePageUrl = release.htmlUrl?.takeIf(String::isNotBlank)
+                val publishedAt = release.publishedAt?.takeIf(String::isNotBlank)
+                val notes = release.body?.takeIf(String::isNotBlank)
+                val asset = pickAndroidAsset(release.assets)
                 val isUpdateAvailable =
                     latestVersion.isNotBlank() &&
                         compareSemVer(latestVersion, BuildInfo.VERSION_NAME) > 0
@@ -293,39 +295,12 @@ class AndroidAppUpdateService(
 
     private fun resolveUpdateApiUrl(): String = BuildInfo.UPDATE_API_URL.ifBlank { DEFAULT_UPDATE_API_URL }
 
-    private fun pickAndroidAsset(root: JSONObject): Pair<String, String>? {
-        val assets = root.optJSONArray("assets") ?: return null
-        for (i in 0 until assets.length()) {
-            val item = assets.optJSONObject(i) ?: continue
-            val name = item.optString("name")
-            val url = item.optString("browser_download_url")
-            if (name.endsWith(".apk", ignoreCase = true) && url.startsWith("https://")) {
-                return url to name
-            }
-        }
-        return null
-    }
-
-    private fun requestText(url: String): String {
-        val connection =
-            (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 15_000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "gyst-android-updater")
-            }
-        return try {
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { reader -> reader.readText() }.orEmpty()
-            if (code !in 200..299) {
-                throw IllegalStateException("Update API error ($code)")
-            }
-            body
-        } finally {
-            connection.disconnect()
-        }
+    private fun pickAndroidAsset(assets: List<GitHubReleaseAsset>): Pair<String, String>? {
+        val asset =
+            assets.firstOrNull { item ->
+                item.name.endsWith(".apk", ignoreCase = true) && item.downloadUrl.startsWith("https://")
+            } ?: return null
+        return asset.downloadUrl to asset.name
     }
 }
 

@@ -36,6 +36,8 @@ class DatabaseHolder(
     initialDriver: SqlDriver,
     private val driverFactory: SqlDriverFactory,
 ) {
+    constructor(driverFactory: SqlDriverFactory) : this(driverFactory.createDriver(), driverFactory)
+
     /**
      * Serializes every use of the active database with driver replacement.
      *

@@ -18,6 +18,7 @@ import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Task
 import com.samluiz.gyst.data.repository.DatabaseRuntimeController
+import com.samluiz.gyst.data.sync.GoogleDriveBackupClient
 import com.samluiz.gyst.db.GystDatabase
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
 import com.samluiz.gyst.domain.service.GoogleSyncErrorCode
@@ -32,16 +33,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -50,13 +44,11 @@ private const val OPENID_SCOPE = "openid"
 private const val USERINFO_EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email"
 private const val USERINFO_PROFILE_SCOPE = "https://www.googleapis.com/auth/userinfo.profile"
 private const val GOOGLE_ACCOUNT_TYPE = "com.google"
-private const val GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo"
-private const val BACKUP_FILE_NAME = "gyst-backup.db"
-private const val BACKUP_META_FILE_NAME = "gyst-backup-meta.json"
 
 class AndroidGoogleAuthSyncService(
     private val appContext: Context,
     private val databaseRuntimeController: DatabaseRuntimeController,
+    private val driveClient: GoogleDriveBackupClient = GoogleDriveBackupClient(),
 ) : GoogleAuthSyncService {
     private companion object {
         const val TAG = "AndroidGoogleSync"
@@ -124,30 +116,27 @@ class AndroidGoogleAuthSyncService(
         runCatching {
             val result = requestAuthorization(interactive = false)
             activateAuthorization(result)
-        }
-            .onFailure {
-                if (it is GoogleAuthorizationRequiredException) {
-                    updateSignedOutState()
-                } else {
-                    AppLogger.e(TAG, "Initialize failed", it)
-                    internal.update { state ->
-                        state.copy(
-                            isAvailable = authorizationClient != null,
-                            isSignedIn = false,
-                            isAuthInProgress = false,
-                            isSyncing = false,
-                            lastError = it.message,
-                            lastErrorCode = GoogleSyncErrorCode.OAUTH_NOT_CONFIGURED,
-                        )
-                    }
+        }.onFailure {
+            if (it is GoogleAuthorizationRequiredException) {
+                updateSignedOutState()
+            } else {
+                AppLogger.e(TAG, "Initialize failed", it)
+                internal.update { state ->
+                    state.copy(
+                        isAvailable = authorizationClient != null,
+                        isSignedIn = false,
+                        isAuthInProgress = false,
+                        isSyncing = false,
+                        lastError = it.message,
+                        lastErrorCode = GoogleSyncErrorCode.OAUTH_NOT_CONFIGURED,
+                    )
                 }
             }
+        }
         if (internal.value.isSignedIn) {
             runCatching {
-                withContext(Dispatchers.IO) {
-                    val token = requireAccessToken()
-                    findBackupFile(token)?.modifiedAt?.toString()
-                }
+                val token = requireAccessToken()
+                driveClient.findBackupFile(token)?.modifiedAt?.toString()
             }.onSuccess { remoteTs ->
                 internal.update { it.copy(lastCloudBackupAtIso = remoteTs) }
             }
@@ -172,10 +161,8 @@ class AndroidGoogleAuthSyncService(
             val authorization = requestAuthorization(interactive = true)
             activateAuthorization(authorization)
             runCatching {
-                withContext(Dispatchers.IO) {
-                    val token = requireAccessToken()
-                    findBackupFile(token)?.modifiedAt?.toString()
-                }
+                val token = requireAccessToken()
+                driveClient.findBackupFile(token)?.modifiedAt?.toString()
             }.onSuccess { remoteTs ->
                 internal.update { it.copy(lastCloudBackupAtIso = remoteTs) }
             }
@@ -216,13 +203,12 @@ class AndroidGoogleAuthSyncService(
                 val localUpdatedAt = localDbLastModified(dbFile)
                 val localBytes = readDatabaseBytes(dbFile)
                 try {
-                    val remote = findBackupFile(token)
+                    val remote = driveClient.findBackupFile(token)
 
                     if (remote == null) {
-                        createBackupFile(token, localBytes)
-                        upsertBackupMeta(token, localUpdatedAt)
+                        driveClient.createBackupFile(token, localBytes)
                         val syncedCloudIso =
-                            findBackupFile(token)?.modifiedAt?.toString() ?: Clock.System.now().toString()
+                            driveClient.findBackupFile(token)?.modifiedAt?.toString() ?: Clock.System.now().toString()
                         internal.update {
                             it.copy(
                                 isSyncing = false,
@@ -232,7 +218,6 @@ class AndroidGoogleAuthSyncService(
                                 lastSyncPolicy = SyncPolicy.NEWEST_WINS,
                                 hadSyncConflict = false,
                                 statusMessage = "Uploaded local data to Google Drive.",
-                                requiresAppRestart = false,
                                 lastError = null,
                                 lastErrorCode = null,
                             )
@@ -242,7 +227,7 @@ class AndroidGoogleAuthSyncService(
 
                     val remoteUpdatedAt = remote.modifiedAt
                     if (remoteUpdatedAt != null && remoteUpdatedAt > localUpdatedAt) {
-                        val remoteBytes = downloadBackupFile(token, remote.id)
+                        val remoteBytes = driveClient.downloadBackupFile(token, remote.id)
                         try {
                             writeDatabaseBytes(remoteBytes, dbFile)
                         } finally {
@@ -258,16 +243,14 @@ class AndroidGoogleAuthSyncService(
                                 lastSyncPolicy = SyncPolicy.NEWEST_WINS,
                                 hadSyncConflict = true,
                                 statusMessage = "Conflict resolved by timestamp: cloud data applied.",
-                                requiresAppRestart = false,
                                 lastError = null,
                                 lastErrorCode = null,
                             )
                         }
                     } else {
-                        updateBackupFile(token, remote.id, localBytes)
-                        upsertBackupMeta(token, localUpdatedAt)
+                        driveClient.updateBackupFile(token, remote.id, localBytes)
                         val syncedCloudIso =
-                            findBackupFile(token)?.modifiedAt?.toString() ?: Clock.System.now().toString()
+                            driveClient.findBackupFile(token)?.modifiedAt?.toString() ?: Clock.System.now().toString()
                         internal.update {
                             it.copy(
                                 isSyncing = false,
@@ -277,7 +260,6 @@ class AndroidGoogleAuthSyncService(
                                 lastSyncPolicy = SyncPolicy.NEWEST_WINS,
                                 hadSyncConflict = false,
                                 statusMessage = "Synced local data to Google Drive.",
-                                requiresAppRestart = false,
                                 lastError = null,
                                 lastErrorCode = null,
                             )
@@ -316,8 +298,8 @@ class AndroidGoogleAuthSyncService(
             val token = requireAccessToken()
             var restoredBackupAtIso: String? = null
             withContext(Dispatchers.IO) {
-                val file = findBackupFile(token) ?: throw IllegalStateException("No backup found on Google Drive")
-                val remoteBytes = downloadBackupFile(token, file.id)
+                val file = driveClient.findBackupFile(token) ?: throw IllegalStateException("No backup found on Google Drive")
+                val remoteBytes = driveClient.downloadBackupFile(token, file.id)
                 try {
                     writeDatabaseBytes(remoteBytes, localDbFile())
                 } finally {
@@ -335,7 +317,6 @@ class AndroidGoogleAuthSyncService(
                     lastSyncPolicy = SyncPolicy.OVERWRITE_LOCAL,
                     hadSyncConflict = false,
                     statusMessage = "Backup restored from cloud.",
-                    requiresAppRestart = false,
                     lastError = null,
                     lastErrorCode = null,
                 )
@@ -377,16 +358,18 @@ class AndroidGoogleAuthSyncService(
         val token =
             result.accessToken?.takeIf(String::isNotBlank)
                 ?: throw IllegalStateException("Google authorization did not return an access token")
-        val profile = withContext(Dispatchers.IO) { fetchGoogleProfile(token) }
+        val profile = driveClient.fetchUserProfile(token)
+        val email =
+            profile.email?.takeIf(String::isNotBlank)
+                ?: throw IllegalStateException("Google account email is unavailable")
         internal.update {
             it.copy(
                 isAvailable = true,
                 isSignedIn = true,
                 accountName = profile.name,
-                accountEmail = profile.email,
-                accountPhotoUrl = profile.picture,
+                accountEmail = email,
+                accountPhotoUrl = profile.photoUrl,
                 isAuthInProgress = false,
-                requiresAppRestart = false,
                 hadSyncConflict = false,
                 lastError = null,
                 lastErrorCode = null,
@@ -403,18 +386,6 @@ class AndroidGoogleAuthSyncService(
         return token
     }
 
-    private fun fetchGoogleProfile(token: String): GoogleProfile {
-        val json = JSONObject(requestText(GOOGLE_USERINFO_URL, "GET", token))
-        val email =
-            json.optString("email").takeIf(String::isNotBlank)
-                ?: throw IllegalStateException("Google account email is unavailable")
-        return GoogleProfile(
-            name = json.optString("name").takeIf(String::isNotBlank),
-            email = email,
-            picture = json.optString("picture").takeIf(String::isNotBlank),
-        )
-    }
-
     private fun updateSignedOutState() {
         internal.update {
             it.copy(
@@ -427,7 +398,6 @@ class AndroidGoogleAuthSyncService(
                 isAuthInProgress = false,
                 isSyncing = false,
                 statusMessage = null,
-                requiresAppRestart = false,
                 lastError = null,
                 lastErrorCode = null,
             )
@@ -547,231 +517,7 @@ class AndroidGoogleAuthSyncService(
                 }
             }
     }
-
-    private fun findBackupFile(token: String): RemoteBackupFile? {
-        val query = "name='$BACKUP_FILE_NAME' and 'appDataFolder' in parents and trashed=false"
-        val encodedQuery = URLEncoder.encode(query, "UTF-8")
-        val url =
-            "https://www.googleapis.com/drive/v3/files?q=$encodedQuery" +
-                "&spaces=appDataFolder&orderBy=modifiedTime desc" +
-                "&fields=files(id,name,modifiedTime)"
-        val response = requestText(url, "GET", token)
-        val root = JSONObject(response)
-        val files = root.optJSONArray("files") ?: return null
-        if (files.length() == 0) return null
-        val candidates =
-            buildList {
-                for (i in 0 until files.length()) {
-                    val file = files.optJSONObject(i) ?: continue
-                    val id = file.optString("id").takeIf { it.isNotBlank() } ?: continue
-                    val modifiedAt =
-                        file.optString("modifiedTime")
-                            .takeIf { it.isNotBlank() }
-                            ?.let { runCatching { Instant.parse(it) }.getOrNull() }
-                    add(RemoteBackupFile(id = id, modifiedAt = modifiedAt))
-                }
-            }
-        if (candidates.isEmpty()) return null
-        return candidates.maxWithOrNull(
-            compareBy<RemoteBackupFile> { it.modifiedAt ?: Instant.DISTANT_PAST }
-                .thenBy { it.id },
-        )
-    }
-
-    private fun createBackupFile(
-        token: String,
-        data: ByteArray,
-    ) {
-        val metadata = """{"name":"$BACKUP_FILE_NAME","parents":["appDataFolder"]}"""
-        multipartUpload(
-            url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
-            method = "POST",
-            token = token,
-            metadataJson = metadata,
-            media = data,
-        )
-    }
-
-    private fun updateBackupFile(
-        token: String,
-        fileId: String,
-        data: ByteArray,
-    ) {
-        val metadata = """{"name":"$BACKUP_FILE_NAME"}"""
-        multipartUpload(
-            url = "https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=multipart",
-            method = "POST",
-            token = token,
-            metadataJson = metadata,
-            media = data,
-            extraHeaders = mapOf("X-HTTP-Method-Override" to "PATCH"),
-        )
-    }
-
-    private fun upsertBackupMeta(
-        token: String,
-        localUpdatedAt: Instant,
-    ) {
-        val metadata =
-            JSONObject().apply {
-                put("lastLocalUpdatedAtIso", localUpdatedAt.toString())
-                put("savedAtIso", Clock.System.now().toString())
-                put("policy", SyncPolicy.NEWEST_WINS.name)
-                put("source", SyncSource.LOCAL_TO_CLOUD.name)
-            }.toString()
-
-        val existing = findMetaFileId(token)
-        if (existing == null) {
-            createMetaFile(token, metadata.encodeToByteArray())
-        } else {
-            updateMetaFile(token, existing, metadata.encodeToByteArray())
-        }
-    }
-
-    private fun findMetaFileId(token: String): String? {
-        val query = "name='$BACKUP_META_FILE_NAME' and 'appDataFolder' in parents and trashed=false"
-        val encodedQuery = URLEncoder.encode(query, "UTF-8")
-        val url = "https://www.googleapis.com/drive/v3/files?q=$encodedQuery&spaces=appDataFolder&fields=files(id,name)"
-        val response = requestText(url, "GET", token)
-        val root = JSONObject(response)
-        val files = root.optJSONArray("files") ?: return null
-        if (files.length() == 0) return null
-        return files.optJSONObject(0)?.optString("id")?.takeIf { it.isNotBlank() }
-    }
-
-    private fun createMetaFile(
-        token: String,
-        data: ByteArray,
-    ) {
-        val metadata = """{"name":"$BACKUP_META_FILE_NAME","parents":["appDataFolder"]}"""
-        multipartUpload(
-            url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
-            method = "POST",
-            token = token,
-            metadataJson = metadata,
-            media = data,
-        )
-    }
-
-    private fun updateMetaFile(
-        token: String,
-        fileId: String,
-        data: ByteArray,
-    ) {
-        val metadata = """{"name":"$BACKUP_META_FILE_NAME"}"""
-        multipartUpload(
-            url = "https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=multipart",
-            method = "POST",
-            token = token,
-            metadataJson = metadata,
-            media = data,
-            extraHeaders = mapOf("X-HTTP-Method-Override" to "PATCH"),
-        )
-    }
-
-    private fun downloadBackupFile(
-        token: String,
-        fileId: String,
-    ): ByteArray {
-        val url = "https://www.googleapis.com/drive/v3/files/$fileId?alt=media"
-        return requestBytes(url = url, method = "GET", token = token, contentType = null, body = null)
-    }
-
-    private fun multipartUpload(
-        url: String,
-        method: String,
-        token: String,
-        metadataJson: String,
-        media: ByteArray,
-        extraHeaders: Map<String, String> = emptyMap(),
-    ) {
-        val boundary = "gyst-${Random.nextInt(100_000, 999_999)}"
-        val newline = "\r\n"
-        val body =
-            ByteArrayOutputStream().apply {
-                write("--$boundary$newline".toByteArray())
-                write("Content-Type: application/json; charset=UTF-8$newline$newline".toByteArray())
-                write(metadataJson.toByteArray())
-                write(newline.toByteArray())
-                write("--$boundary$newline".toByteArray())
-                write("Content-Type: application/octet-stream$newline$newline".toByteArray())
-                write(media)
-                write(newline.toByteArray())
-                write("--$boundary--$newline".toByteArray())
-            }.toByteArray()
-
-        try {
-            requestBytes(
-                url = url,
-                method = method,
-                token = token,
-                contentType = "multipart/related; boundary=$boundary",
-                body = body,
-                extraHeaders = extraHeaders,
-            )
-        } finally {
-            body.fill(0)
-        }
-    }
-
-    private fun requestText(
-        url: String,
-        method: String,
-        token: String,
-    ): String {
-        val bytes = requestBytes(url, method, token, contentType = null, body = null)
-        return bytes.toString(Charsets.UTF_8)
-    }
-
-    private fun requestBytes(
-        url: String,
-        method: String,
-        token: String,
-        contentType: String?,
-        body: ByteArray?,
-        extraHeaders: Map<String, String> = emptyMap(),
-    ): ByteArray {
-        val connection =
-            (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = method
-                connectTimeout = 15_000
-                readTimeout = 20_000
-                setRequestProperty("Authorization", "Bearer $token")
-                setRequestProperty("Accept", "application/json")
-                contentType?.let { setRequestProperty("Content-Type", it) }
-                extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
-                doInput = true
-            }
-
-        if (body != null) {
-            connection.doOutput = true
-            connection.outputStream.use { it.write(body) }
-        }
-
-        val code = connection.responseCode
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val response = stream?.readAllBytesCompat() ?: ByteArray(0)
-        if (code !in 200..299) {
-            AppLogger.e(
-                TAG,
-                "HTTP $code from ${url.substringBefore('?')}: ${response.toString(Charsets.UTF_8).take(1200)}",
-            )
-            throw IllegalStateException("Drive API error ($code): ${response.toString(Charsets.UTF_8)}")
-        }
-        return response
-    }
 }
-
-private data class RemoteBackupFile(
-    val id: String,
-    val modifiedAt: Instant?,
-)
-
-private data class GoogleProfile(
-    val name: String?,
-    val email: String,
-    val picture: String?,
-)
 
 private class GoogleAuthorizationRequiredException : IllegalStateException("Google Drive authorization is required")
 
@@ -789,17 +535,6 @@ private suspend fun <T> Task<T>.awaitResult(): T =
             if (continuation.isActive) continuation.resumeWithException(GoogleAuthorizationCancelledException())
         }
     }
-
-private fun InputStream.readAllBytesCompat(): ByteArray {
-    val buffer = ByteArrayOutputStream()
-    val chunk = ByteArray(8 * 1024)
-    while (true) {
-        val count = read(chunk)
-        if (count <= 0) break
-        buffer.write(chunk, 0, count)
-    }
-    return buffer.toByteArray()
-}
 
 private fun classifyGoogleError(
     t: Throwable,
