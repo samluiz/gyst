@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -108,17 +109,17 @@ class MainStore(
     init {
         scope.launch {
             googleAuthSyncService.state.collectLatest { google ->
-                _state.value = _state.value.copy(googleSync = google)
+                _state.update { it.copy(googleSync = google) }
             }
         }
         scope.launch {
             appUpdateService.state.collectLatest { update ->
-                _state.value = _state.value.copy(appUpdate = update)
+                _state.update { it.copy(appUpdate = update) }
             }
         }
         scope.launch {
             advisorService.state.collectLatest { advisor ->
-                _state.value = _state.value.copy(advisor = advisor)
+                _state.update { it.copy(advisor = advisor) }
             }
         }
     }
@@ -128,17 +129,26 @@ class MainStore(
             AppLogger.i(TAG, "Bootstrap started")
             val theme = normalizeThemeMode(settingsRepository.getString("app.theme") ?: _state.value.themeMode)
             val language = settingsRepository.getString("app.language") ?: _state.value.language
-            _state.value = _state.value.copy(themeMode = theme, language = language, isLoading = true)
+            _state.update { it.copy(themeMode = theme, language = language, isLoading = true) }
             seedDataInitializer.ensureSeedData()
-            googleAuthSyncService.initialize()
-            persistentRuntimeCoordinator.initializeAll()
-            appUpdateService.checkForUpdates(silent = true)
             val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
             val month = YearMonth.fromDate(now)
-            _state.value = _state.value.copy(currentMonth = month)
+            _state.update { it.copy(currentMonth = month) }
             handleMonthRolloverUseCase(month)
             ensureFutureSchedulesFrom(month, 24)
             refreshInternal(showSkeleton = true)
+            scope.launch {
+                runCatching { persistentRuntimeCoordinator.initializeAll() }
+                    .onFailure { AppLogger.e(TAG, "Persistent runtime initialization failed", it) }
+            }
+            scope.launch {
+                runCatching { googleAuthSyncService.initialize() }
+                    .onFailure { AppLogger.e(TAG, "Google sync initialization failed", it) }
+            }
+            scope.launch {
+                runCatching { appUpdateService.checkForUpdates(silent = true) }
+                    .onFailure { AppLogger.e(TAG, "Silent update check failed", it) }
+            }
             AppLogger.i(TAG, "Bootstrap finished")
         }
     }
@@ -152,7 +162,7 @@ class MainStore(
     fun goToPreviousMonth() {
         scope.launchSafely {
             val target = _state.value.currentMonth.plusMonths(-1)
-            _state.value = _state.value.copy(currentMonth = target)
+            _state.update { it.copy(currentMonth = target) }
             refreshInternal(showSkeleton = true)
         }
     }
@@ -160,7 +170,7 @@ class MainStore(
     fun goToNextMonth() {
         scope.launchSafely {
             val target = _state.value.currentMonth.plusMonths(1)
-            _state.value = _state.value.copy(currentMonth = target)
+            _state.update { it.copy(currentMonth = target) }
             refreshInternal(showSkeleton = true)
         }
     }
@@ -169,7 +179,7 @@ class MainStore(
         scope.launchSafely {
             val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
             val target = YearMonth.fromDate(now)
-            _state.value = _state.value.copy(currentMonth = target)
+            _state.update { it.copy(currentMonth = target) }
             refreshInternal(showSkeleton = true)
         }
     }
@@ -178,7 +188,7 @@ class MainStore(
         scope.launchSafely {
             val snapshot = _state.value
             if (snapshot.isLoadingMoreExpenses || !snapshot.hasMoreExpenses) return@launchSafely
-            _state.value = snapshot.copy(isLoadingMoreExpenses = true)
+            _state.update { it.copy(isLoadingMoreExpenses = true) }
             try {
                 val nextPage = snapshot.expensesPage + 1
                 val batch =
@@ -188,14 +198,15 @@ class MainStore(
                         offset = nextPage * EXPENSES_PAGE_SIZE,
                     )
                 val merged = (snapshot.expenses + batch).distinctBy { it.id }
-                _state.value =
-                    _state.value.copy(
+                _state.update {
+                    it.copy(
                         expenses = merged,
                         expensesPage = nextPage,
                         hasMoreExpenses = batch.size.toLong() == EXPENSES_PAGE_SIZE,
                     )
+                }
             } finally {
-                _state.value = _state.value.copy(isLoadingMoreExpenses = false)
+                _state.update { it.copy(isLoadingMoreExpenses = false) }
             }
         }
     }
@@ -318,7 +329,7 @@ class MainStore(
 
     fun resetLocalData() {
         scope.launchSafely {
-            _state.value = _state.value.copy(isLoading = true)
+            _state.update { it.copy(isLoading = true) }
             persistentRuntimeCoordinator.resetLocalData()
             googleAuthSyncService.initialize()
             refreshInternal(showSkeleton = true)
@@ -520,11 +531,11 @@ class MainStore(
     }
 
     fun clearError() {
-        _state.value = _state.value.copy(errorMessage = null)
+        _state.update { it.copy(errorMessage = null) }
     }
 
     fun clearInfo() {
-        _state.value = _state.value.copy(infoMessage = null)
+        _state.update { it.copy(infoMessage = null) }
     }
 
     private fun CoroutineScope.launchSafely(
@@ -538,14 +549,14 @@ class MainStore(
             }
             runCatching {
                 suspend fun execute() {
-                    _state.value = _state.value.copy(errorMessage = null)
+                    _state.update { it.copy(errorMessage = null) }
                     block()
                 }
                 if (serialized) actionMutex.withLock { execute() } else execute()
             }
                 .onFailure {
                     AppLogger.e(TAG, "Unhandled store error", it)
-                    _state.value = _state.value.copy(errorMessage = it.message ?: "Erro inesperado")
+                    _state.update { state -> state.copy(errorMessage = it.message ?: "Erro inesperado") }
                 }
         }
     }
@@ -556,19 +567,19 @@ class MainStore(
     ): Boolean {
         if (!force && !googleAuthSyncService.state.value.requiresAppRestart) return false
         AppLogger.i(TAG, "Applying hot DB reload after $reason")
-        _state.value = _state.value.copy(isLoading = true, blockingMessage = BLOCKING_RELOAD_TOKEN)
+        _state.update { it.copy(isLoading = true, blockingMessage = BLOCKING_RELOAD_TOKEN) }
         try {
             databaseRuntimeController.reloadDatabase()
             googleAuthSyncService.initialize()
             return true
         } finally {
-            _state.value = _state.value.copy(blockingMessage = null)
+            _state.update { it.copy(blockingMessage = null) }
         }
     }
 
     private suspend fun refreshInternal(showSkeleton: Boolean = false) {
         if (showSkeleton) {
-            _state.value = _state.value.copy(isLoading = true)
+            _state.update { it.copy(isLoading = true) }
         }
         val perf = mutableListOf<Pair<String, Long>>()
 
@@ -648,8 +659,7 @@ class MainStore(
             AppLogger.w("Perf", "Slow queries ($currentMonth): ${slowQueries.joinToString(" | ")}")
         }
 
-        val previous = _state.value
-        _state.value =
+        _state.update { previous ->
             MainState(
                 currentMonth = currentMonth,
                 summary = summary,
@@ -677,6 +687,7 @@ class MainStore(
                 infoMessage = previous.infoMessage,
                 isLoading = false,
             )
+        }
     }
 
     private suspend fun ensureFutureSchedulesFrom(

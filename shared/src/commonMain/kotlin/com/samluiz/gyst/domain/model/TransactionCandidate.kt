@@ -562,7 +562,7 @@ private fun normalizeTransactionType(
         ) -> {
             CandidateTransactionType.INCOME
         }
-        normalized.containsAny("transfer", "transferência", "pix enviado") -> {
+        normalized.containsAny("transfer", "transferencia", "pix enviado") -> {
             CandidateTransactionType.TRANSFER
         }
         normalized.containsAny(

@@ -37,4 +37,16 @@ class AppNavigatorTest {
         assertTrue(navigator.back())
         assertNull(navigator.state.value.destination)
     }
+
+    @Test
+    fun openAdvisorSelectsPlanningAdvisorAndClearsDetailDestination() {
+        val navigator = AppNavigator()
+        navigator.navigate(AppDestination.ImageImport("import-1"))
+
+        navigator.openAdvisor()
+
+        assertEquals(MainTab.PLANNING, navigator.state.value.selectedTab)
+        assertEquals(PlanningSection.ADVISOR, navigator.state.value.planningSection)
+        assertNull(navigator.state.value.destination)
+    }
 }

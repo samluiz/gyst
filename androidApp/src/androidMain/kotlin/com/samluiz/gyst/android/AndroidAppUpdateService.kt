@@ -55,11 +55,20 @@ class AndroidAppUpdateService(
                     latestVersion.isNotBlank() &&
                         compareSemVer(latestVersion, BuildInfo.VERSION_NAME) > 0
 
+                val resolvedLatest = latestVersion.ifBlank { null }
+                val previousLatest = internal.value.latestVersion
+                if (resolvedLatest != previousLatest || !isUpdateAvailable) {
+                    downloadedApk?.let { cached -> runCatching { cached.delete() } }
+                    downloadedApk = null
+                }
+
                 internal.update {
+                    val versionChanged = resolvedLatest != it.latestVersion || !isUpdateAvailable
                     it.copy(
                         isChecking = false,
-                        latestVersion = latestVersion.ifBlank { null },
+                        latestVersion = resolvedLatest,
                         isUpdateAvailable = isUpdateAvailable,
+                        isUpdateDownloaded = if (versionChanged) false else it.isUpdateDownloaded,
                         downloadUrl = asset?.first ?: releasePageUrl,
                         downloadName = asset?.second,
                         releasePageUrl = releasePageUrl,

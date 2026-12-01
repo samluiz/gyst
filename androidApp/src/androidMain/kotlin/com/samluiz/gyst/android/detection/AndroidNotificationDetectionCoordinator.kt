@@ -670,8 +670,22 @@ class AndroidNotificationDetectionCoordinator(
             refreshState()
             NotificationAnalysisOutcome.Completed
         } catch (cancelled: CancellationException) {
-            withContext(NonCancellable) { cancelAndRedact(ingestion) }
-            NotificationAnalysisOutcome.Cancelled
+            withContext(NonCancellable) {
+                if (runtimePolicy.canAnalyzeWithAi) {
+                    ingestionRepository.updateStatus(
+                        id = ingestion.id,
+                        status = NotificationProcessingStatus.QUEUED,
+                        candidateId = ingestion.candidateId,
+                        retryCount = ingestion.retryCount,
+                        errorType = null,
+                        safeErrorMessage = null,
+                        updatedAt = Clock.System.now(),
+                    )
+                } else {
+                    cancelAndRedact(ingestion)
+                }
+            }
+            throw cancelled
         } catch (error: AiProviderException) {
             handleProviderFailure(ingestion, error, runAttemptCount)
         } catch (_: Throwable) {

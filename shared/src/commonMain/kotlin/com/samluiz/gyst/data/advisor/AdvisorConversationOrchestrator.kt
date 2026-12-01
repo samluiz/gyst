@@ -180,7 +180,7 @@ class AdvisorConversationOrchestrator(
                 val persistenceFailed =
                     active.messagePersisted &&
                         persistTerminalState {
-                            conversationRepository.cancel(active.messageId, active.partialContent, Clock.System.now())
+                            conversationRepository.cancel(active.messageId, active.partialContent(), Clock.System.now())
                             onPersistedChange()
                         }
                 if (persistenceFailed) {
@@ -193,7 +193,7 @@ class AdvisorConversationOrchestrator(
                     persistTerminalState {
                         conversationRepository.fail(
                             messageId = active.messageId,
-                            partialContent = active.partialContent,
+                            partialContent = active.partialContent(),
                             errorType = PERSISTENCE_ERROR_TYPE,
                             safeErrorMessage = PERSISTENCE_SAFE_MESSAGE,
                             updatedAt = Clock.System.now(),
@@ -210,7 +210,7 @@ class AdvisorConversationOrchestrator(
                         persistTerminalState {
                             conversationRepository.fail(
                                 messageId = active.messageId,
-                                partialContent = active.partialContent,
+                                partialContent = active.partialContent(),
                                 errorType = code.name,
                                 safeErrorMessage = code.safeStoredMessage(),
                                 updatedAt = Clock.System.now(),
@@ -257,7 +257,7 @@ class AdvisorConversationOrchestrator(
             )
         }
         val response = providerClient.generateText(config, apiKey, instructions, contextMessages)
-        active.partialContent = response.content
+        active.setPartialContent(response.content)
         persist {
             conversationRepository.complete(
                 CompleteConversationMessage(
@@ -293,15 +293,17 @@ class AdvisorConversationOrchestrator(
             when (event) {
                 is AiStreamEvent.Started -> providerMessageId = event.providerMessageId ?: providerMessageId
                 is AiStreamEvent.ContentDelta -> {
-                    active.partialContent += event.content
+                    active.appendContent(event.content)
+                    val currentLength = active.partialLength
                     val shouldPersist =
-                        active.partialContent.length - persistedLength >= STREAM_PERSISTENCE_CHARACTER_BATCH ||
+                        currentLength - persistedLength >= STREAM_PERSISTENCE_CHARACTER_BATCH ||
                             lastPersistence.elapsedNow() >= STREAM_PERSISTENCE_INTERVAL
                     if (shouldPersist) {
+                        val snapshot = active.partialContent()
                         persist {
-                            conversationRepository.updateStreamingContent(active.messageId, active.partialContent, Clock.System.now())
+                            conversationRepository.updateStreamingContent(active.messageId, snapshot, Clock.System.now())
                         }
-                        persistedLength = active.partialContent.length
+                        persistedLength = currentLength
                         lastPersistence = TimeSource.Monotonic.markNow()
                         persist { onPersistedChange() }
                     }
@@ -316,7 +318,7 @@ class AdvisorConversationOrchestrator(
             conversationRepository.complete(
                 CompleteConversationMessage(
                     messageId = active.messageId,
-                    content = active.partialContent,
+                    content = active.partialContent(),
                     providerMessageId = providerMessageId,
                     inputTokens = usage?.promptTokens,
                     outputTokens = usage?.completionTokens,
@@ -352,13 +354,28 @@ class AdvisorConversationOrchestrator(
         }
 }
 
-private data class ActiveGeneration(
+private class ActiveGeneration(
     var messageId: String,
     var messagePersisted: Boolean = false,
     var terminalPersisted: Boolean = false,
     var job: Job? = null,
-    var partialContent: String = "",
-)
+) {
+    private val partialContentBuffer = StringBuilder()
+
+    val partialLength: Int
+        get() = partialContentBuffer.length
+
+    fun appendContent(delta: String) {
+        partialContentBuffer.append(delta)
+    }
+
+    fun setPartialContent(content: String) {
+        partialContentBuffer.clear()
+        partialContentBuffer.append(content)
+    }
+
+    fun partialContent(): String = partialContentBuffer.toString()
+}
 
 private class ConversationPersistenceException(
     cause: Throwable,

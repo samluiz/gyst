@@ -732,10 +732,15 @@ class DesktopGoogleAuthSyncService(
     }
 
     private fun revokeToken(token: String) {
-        val encodedToken = encodeUrlParam(token)
-        val url = "https://oauth2.googleapis.com/revoke?token=$encodedToken"
+        val formBody = "token=${encodeUrlParam(token)}".toByteArray(Charsets.UTF_8)
         runCatching {
-            requestBytes(url = url, method = "POST", token = token, contentType = "application/x-www-form-urlencoded", body = ByteArray(0))
+            requestBytes(
+                url = "https://oauth2.googleapis.com/revoke",
+                method = "POST",
+                token = null,
+                contentType = "application/x-www-form-urlencoded",
+                body = formBody,
+            )
         }
     }
 
@@ -752,7 +757,18 @@ class DesktopGoogleAuthSyncService(
 
     private fun readDatabaseBytes(): ByteArray {
         if (!dbPath.exists()) error("Local database was not found")
+        checkpointWal()
         return Files.readAllBytes(dbPath)
+    }
+
+    private fun checkpointWal() {
+        runCatching {
+            DriverManager.getConnection("jdbc:sqlite:${dbPath.toAbsolutePath()}").use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.executeQuery("PRAGMA wal_checkpoint(FULL)").use { }
+                }
+            }
+        }
     }
 
     private suspend fun writeDatabaseBytes(content: ByteArray) {
@@ -827,8 +843,15 @@ class DesktopGoogleAuthSyncService(
     }
 
     private fun fileUpdatedAt(path: Path): Instant {
-        val millis = Files.getLastModifiedTime(path).toMillis()
-        return Instant.fromEpochMilliseconds(millis)
+        val walPath = path.resolveSibling("${path.fileName}-wal")
+        val dbMillis = Files.getLastModifiedTime(path).toMillis()
+        val latestMillis =
+            if (Files.exists(walPath)) {
+                maxOf(dbMillis, Files.getLastModifiedTime(walPath).toMillis())
+            } else {
+                dbMillis
+            }
+        return Instant.fromEpochMilliseconds(latestMillis)
     }
 
     private fun findAvailablePort(): Int = ServerSocket(0).use { it.localPort }

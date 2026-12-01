@@ -113,7 +113,7 @@ private fun recoverInterruptedDesktopDatabaseReplacement(dbPath: Path) {
     if (replacementCommitted) {
         Files.deleteIfExists(previous)
     } else {
-        Files.deleteIfExists(dbPath)
+        deleteDbFiles(dbPath)
         Files.move(previous, dbPath, StandardCopyOption.REPLACE_EXISTING)
     }
 }
@@ -140,14 +140,27 @@ private fun openDesktopDriver(
                 driver.setSchemaVersion(targetVersion)
             }
             currentVersion <= 0L -> {
-                if (hasExpectedSchema(dbPath)) {
-                    setUserVersion(dbPath, targetVersion)
-                    AppLogger.w(
-                        "DesktopMain",
-                        "Detected existing schema with user_version=0. Adopted DB by setting user_version=$targetVersion.",
-                    )
-                } else {
-                    error("Existing database has user_version=0 but schema is incompatible.")
+                when {
+                    hasCurrentSchema(dbPath) -> {
+                        setUserVersion(dbPath, targetVersion)
+                        AppLogger.w(
+                            "DesktopMain",
+                            "Detected existing current schema with user_version=0. Adopted DB at version=$targetVersion.",
+                        )
+                    }
+                    hasLegacySchema(dbPath) -> {
+                        val legacyVersion = 2L
+                        setUserVersion(dbPath, legacyVersion)
+                        GystDatabase.Schema.migrate(driver, legacyVersion, targetVersion)
+                        driver.setSchemaVersion(targetVersion)
+                        AppLogger.w(
+                            "DesktopMain",
+                            "Detected legacy schema with user_version=0. Migrated from v$legacyVersion to v$targetVersion.",
+                        )
+                    }
+                    else -> {
+                        error("Existing database has user_version=0 but schema is incompatible.")
+                    }
                 }
             }
             currentVersion < targetVersion -> {
@@ -246,21 +259,53 @@ private fun hasAnyUserTables(dbPath: Path): Boolean {
     }.getOrDefault(false)
 }
 
-private fun hasExpectedSchema(dbPath: Path): Boolean {
+private fun hasCurrentSchema(dbPath: Path): Boolean {
+    val currentTables =
+        setOf(
+            "category",
+            "budget_month",
+            "budget_allocation",
+            "expense",
+            "recurring_expense_series",
+            "subscription",
+            "installment_plan",
+            "payment_schedule_item",
+            "app_setting",
+            "advisor_provider_profile",
+            "advisor_conversation",
+            "advisor_message",
+            "transaction_import_session",
+            "transaction_import_source",
+            "transaction_candidate",
+            "notification_ingestion",
+            "monitored_application",
+            "expense_origin",
+        )
+    return hasTablesAndExpenseColumns(dbPath, currentTables)
+}
+
+private fun hasLegacySchema(dbPath: Path): Boolean {
+    val legacyTables =
+        setOf(
+            "category",
+            "budget_month",
+            "budget_allocation",
+            "expense",
+            "subscription",
+            "installment_plan",
+            "payment_schedule_item",
+            "app_setting",
+        )
+    return hasTablesAndExpenseColumns(dbPath, legacyTables)
+}
+
+private fun hasTablesAndExpenseColumns(
+    dbPath: Path,
+    requiredTables: Set<String>,
+): Boolean {
     if (!Files.exists(dbPath)) return false
     return runCatching {
         DriverManager.getConnection("jdbc:sqlite:${dbPath.toAbsolutePath()}").use { conn ->
-            val requiredTables =
-                setOf(
-                    "category",
-                    "budget_month",
-                    "budget_allocation",
-                    "expense",
-                    "subscription",
-                    "installment_plan",
-                    "payment_schedule_item",
-                    "app_setting",
-                )
             val presentTables =
                 conn.createStatement().use { st ->
                     st.executeQuery("SELECT name FROM sqlite_master WHERE type='table'").use { rs ->

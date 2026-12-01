@@ -160,6 +160,22 @@ class TransactionCandidateTest {
     }
 
     @Test
+    fun accentedPortugueseTransferClassifiesAsTransfer() {
+        val result =
+            normalizeExtraction(
+                raw =
+                    RawTransactionExtraction(
+                        description = "Transferência bancária",
+                        amount = "R$ 150,00",
+                        transactionDate = "2026-07-14",
+                    ),
+                context = CandidateNormalizationContext(CandidateSource.IMAGE, localeTag = "pt-BR"),
+            )
+
+        assertEquals(CandidateTransactionType.TRANSFER, result.candidate.transactionType)
+    }
+
+    @Test
     fun stableHashMatchesSha256ReferenceVector() {
         assertEquals(
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",

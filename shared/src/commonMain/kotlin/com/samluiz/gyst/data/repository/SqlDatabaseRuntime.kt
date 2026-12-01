@@ -1,9 +1,32 @@
 package com.samluiz.gyst.data.repository
 
+import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import com.samluiz.gyst.db.GystDatabase
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+private val REQUIRED_SCHEMA_TABLES =
+    setOf(
+        "category",
+        "budget_month",
+        "budget_allocation",
+        "expense",
+        "recurring_expense_series",
+        "subscription",
+        "installment_plan",
+        "payment_schedule_item",
+        "app_setting",
+        "advisor_provider_profile",
+        "advisor_conversation",
+        "advisor_message",
+        "transaction_import_session",
+        "transaction_import_source",
+        "transaction_candidate",
+        "notification_ingestion",
+        "monitored_application",
+        "expense_origin",
+    )
 
 interface SqlDriverFactory {
     fun createDriver(): SqlDriver
@@ -86,20 +109,24 @@ class DatabaseHolder(
     private fun openDatabase(): Pair<SqlDriver, GystDatabase> {
         val driver = driverFactory.createDriver()
         return try {
-            val database = GystDatabase(driver)
-            // Force representative legacy and v1.5 tables to be prepared before a restored file
-            // is committed. Constructing a generated database alone does not validate its tables.
-            database.financeQueries.selectAllCategories().executeAsList()
-            database.financeQueries.selectAdvisorProviderProfiles().executeAsList()
-            database.financeQueries.selectAdvisorConversations(includeArchived = 1L).executeAsList()
-            database.financeQueries.selectAdvisorMessagesByConversation("__schema_probe__").executeAsList()
-            database.financeQueries.selectTransactionImportSessions().executeAsList()
-            database.financeQueries.selectTransactionImportSources("__schema_probe__").executeAsList()
-            database.financeQueries.selectPendingTransactionCandidates().executeAsList()
-            database.financeQueries.selectNotificationIngestionsForProcessing().executeAsList()
-            database.financeQueries.selectMonitoredApplications().executeAsList()
-            database.financeQueries.selectExpenseOriginByIdempotencyKey("__schema_probe__").executeAsOneOrNull()
-            driver to database
+            val existingTables =
+                driver.executeQuery(
+                    identifier = null,
+                    sql = "SELECT name FROM sqlite_master WHERE type = 'table'",
+                    mapper = { cursor ->
+                        val names = mutableSetOf<String>()
+                        while (cursor.next().value) {
+                            cursor.getString(0)?.let(names::add)
+                        }
+                        QueryResult.Value(names)
+                    },
+                    parameters = 0,
+                ).value
+            val missingTables = REQUIRED_SCHEMA_TABLES - existingTables
+            check(missingTables.isEmpty()) {
+                "Database schema is missing required tables: ${missingTables.sorted().joinToString()}"
+            }
+            driver to GystDatabase(driver)
         } catch (failure: Throwable) {
             runCatching { driver.close() }
             throw failure

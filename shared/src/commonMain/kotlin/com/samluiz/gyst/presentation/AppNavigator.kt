@@ -12,6 +12,11 @@ enum class MainTab {
     PROFILE,
 }
 
+enum class PlanningSection {
+    FUTURE,
+    ADVISOR,
+}
+
 sealed interface AppDestination {
     data class ImageImport(val sessionId: String? = null) : AppDestination
 
@@ -24,6 +29,7 @@ sealed interface AppDestination {
 
 data class AppNavigationState(
     val selectedTab: MainTab = MainTab.SUMMARY,
+    val planningSection: PlanningSection = PlanningSection.FUTURE,
     val destination: AppDestination? = null,
 )
 
@@ -32,7 +38,25 @@ class AppNavigator {
     val state: StateFlow<AppNavigationState> = mutableState.asStateFlow()
 
     fun selectTab(tab: MainTab) {
-        mutableState.value = AppNavigationState(selectedTab = tab)
+        mutableState.update { current ->
+            current.copy(selectedTab = tab, destination = null)
+        }
+    }
+
+    fun selectPlanningSection(section: PlanningSection) {
+        mutableState.update { current ->
+            current.copy(planningSection = section)
+        }
+    }
+
+    fun openAdvisor() {
+        mutableState.update { current ->
+            current.copy(
+                selectedTab = MainTab.PLANNING,
+                planningSection = PlanningSection.ADVISOR,
+                destination = null,
+            )
+        }
     }
 
     fun navigate(destination: AppDestination) {
@@ -41,17 +65,18 @@ class AppNavigator {
 
     fun reviewSuggestion(suggestionId: String) {
         if (suggestionId.isBlank()) return
-        mutableState.value =
-            AppNavigationState(
+        mutableState.update { current ->
+            current.copy(
                 selectedTab = MainTab.PROFILE,
                 destination = AppDestination.SuggestionReview(suggestionId),
             )
+        }
     }
 
     fun back(): Boolean {
         val current = mutableState.value
         if (current.destination == null) return false
-        mutableState.value = current.copy(destination = null)
+        mutableState.update { it.copy(destination = null) }
         return true
     }
 }

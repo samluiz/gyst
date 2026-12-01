@@ -4,10 +4,14 @@ import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.CategoryType
 import com.samluiz.gyst.domain.repository.CategoryRepository
 import com.samluiz.gyst.domain.usecase.id
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal class StoreCategoryActions(
     private val categoryRepository: CategoryRepository,
     private val refresh: suspend (Boolean) -> Unit,
+    private val callbackDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ) {
     suspend fun add(
         name: String,
@@ -17,7 +21,7 @@ internal class StoreCategoryActions(
         if (normalized.isBlank()) return
         val existing = categoryRepository.list().firstOrNull { it.name.equals(normalized, ignoreCase = true) }
         if (existing != null) {
-            onCreated?.invoke(existing.id)
+            onCreated?.let { callback -> withContext(callbackDispatcher) { callback(existing.id) } }
             refresh(false)
             return
         }
@@ -29,7 +33,7 @@ internal class StoreCategoryActions(
                 type = CategoryType.VARIABLE,
             ),
         )
-        onCreated?.invoke(categoryId)
+        onCreated?.let { callback -> withContext(callbackDispatcher) { callback(categoryId) } }
         refresh(false)
     }
 
@@ -40,17 +44,17 @@ internal class StoreCategoryActions(
     ) {
         val normalized = name.trim()
         if (normalized.isBlank()) {
-            onDone?.invoke(false)
+            onDone?.let { callback -> withContext(callbackDispatcher) { callback(false) } }
             return
         }
         val categories = categoryRepository.list()
         val current = categories.firstOrNull { it.id == categoryId }
         if (current == null || categories.any { it.id != categoryId && it.name.equals(normalized, ignoreCase = true) }) {
-            onDone?.invoke(false)
+            onDone?.let { callback -> withContext(callbackDispatcher) { callback(false) } }
             return
         }
         categoryRepository.upsert(current.copy(name = normalized))
-        onDone?.invoke(true)
+        onDone?.let { callback -> withContext(callbackDispatcher) { callback(true) } }
         refresh(false)
     }
 
@@ -60,11 +64,11 @@ internal class StoreCategoryActions(
     ) {
         val usageCount = categoryRepository.usageCount(categoryId)
         if (usageCount > 0L) {
-            onDone?.invoke(false, usageCount)
+            onDone?.let { callback -> withContext(callbackDispatcher) { callback(false, usageCount) } }
             return
         }
         categoryRepository.delete(categoryId)
-        onDone?.invoke(true, 0L)
+        onDone?.let { callback -> withContext(callbackDispatcher) { callback(true, 0L) } }
         refresh(false)
     }
 }

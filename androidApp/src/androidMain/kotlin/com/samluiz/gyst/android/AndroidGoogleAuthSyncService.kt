@@ -8,6 +8,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
@@ -83,12 +85,14 @@ class AndroidGoogleAuthSyncService(
 
     private val authorizationClient = runCatching { Identity.getAuthorizationClient(appContext) }.getOrNull()
 
+    private var boundActivityHash: Int? = null
     private var authorizationLauncher: ActivityResultLauncher<IntentSenderRequest>? = null
     private var pendingAuthorization: ((Result<AuthorizationResult>) -> Unit)? = null
 
     fun bind(activity: ComponentActivity) {
-        if (authorizationLauncher != null) return
-        authorizationLauncher =
+        val activityHash = System.identityHashCode(activity)
+        if (boundActivityHash == activityHash && authorizationLauncher != null) return
+        val launcher =
             activity.registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
                 val callback = pendingAuthorization ?: return@registerForActivityResult
                 pendingAuthorization = null
@@ -101,6 +105,19 @@ class AndroidGoogleAuthSyncService(
                     .onSuccess { callback(Result.success(it)) }
                     .onFailure { callback(Result.failure(it)) }
             }
+        boundActivityHash = activityHash
+        authorizationLauncher = launcher
+        activity.lifecycle.addObserver(
+            object : DefaultLifecycleObserver {
+                override fun onDestroy(owner: LifecycleOwner) {
+                    if (boundActivityHash == activityHash) {
+                        authorizationLauncher = null
+                        boundActivityHash = null
+                    }
+                    owner.lifecycle.removeObserver(this)
+                }
+            },
+        )
     }
 
     override suspend fun initialize() {
@@ -196,9 +213,9 @@ class AndroidGoogleAuthSyncService(
             val token = requireAccessToken()
             withContext(Dispatchers.IO) {
                 val dbFile = localDbFile()
+                val localUpdatedAt = localDbLastModified(dbFile)
                 val localBytes = readDatabaseBytes(dbFile)
                 try {
-                    val localUpdatedAt = Instant.fromEpochMilliseconds(dbFile.lastModified())
                     val remote = findBackupFile(token)
 
                     if (remote == null) {
@@ -418,6 +435,17 @@ class AndroidGoogleAuthSyncService(
     }
 
     private fun localDbFile(): File = appContext.getDatabasePath("gyst.db")
+
+    private fun localDbLastModified(dbFile: File): Instant {
+        val walFile = File("${dbFile.path}-wal")
+        val latestMillis =
+            if (walFile.exists()) {
+                maxOf(dbFile.lastModified(), walFile.lastModified())
+            } else {
+                dbFile.lastModified()
+            }
+        return Instant.fromEpochMilliseconds(latestMillis)
+    }
 
     private fun readDatabaseBytes(dbFile: File = localDbFile()): ByteArray {
         if (!dbFile.exists()) throw IllegalStateException("Local database was not found")

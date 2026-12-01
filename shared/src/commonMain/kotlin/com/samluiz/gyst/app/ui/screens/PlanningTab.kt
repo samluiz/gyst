@@ -58,11 +58,14 @@ import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.presentation.MainState
+import com.samluiz.gyst.presentation.PlanningSection
 
 @Composable
 internal fun PlanningTab(
     s: AppStrings,
     state: MainState,
+    selectedSection: PlanningSection,
+    onSelectSection: (PlanningSection) -> Unit,
     onConfigureAdvisor: (AdvisorConfig, String?) -> Unit,
     onAskAdvisor: (String, String) -> Unit,
     onEnsureAdvisorOverview: (Boolean, String) -> Unit,
@@ -74,16 +77,19 @@ internal fun PlanningTab(
     onCancelAdvisorResponse: () -> Unit,
     onDisconnectAdvisor: () -> Unit,
 ) {
-    var selectedView by remember { mutableStateOf(0) }
-    val labels = listOf(s.planningFuture, s.planningAdvisor)
+    val sections = listOf(PlanningSection.FUTURE to s.planningFuture, PlanningSection.ADVISOR to s.planningAdvisor)
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            labels.forEachIndexed { index, label ->
-                AppToggleChip(selected = selectedView == index, onClick = { selectedView = index }, text = label)
+            sections.forEach { (section, label) ->
+                AppToggleChip(
+                    selected = selectedSection == section,
+                    onClick = { onSelectSection(section) },
+                    text = label,
+                )
             }
         }
         Box(modifier = Modifier.weight(1f)) {
-            if (selectedView == 0) {
+            if (selectedSection == PlanningSection.FUTURE) {
                 FuturePlanningTab(s, state)
             } else {
                 AdvisorPlanningContent(

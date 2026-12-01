@@ -542,6 +542,7 @@ private fun SourcePicker(
             if (state.canCaptureImage) {
                 CompactPrimaryButton(
                     text = s.imageImportTakePhoto,
+                    enabled = state.images.size < state.maximumSelection,
                     subtle = true,
                     leadingContent = {
                         Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1327,7 +1328,7 @@ private fun CandidateEditor(
                         onValueChange = { date = it },
                         label = s.imageImportDate,
                         isError = hasError("date"),
-                        keyboardType = KeyboardType.Number,
+                        keyboardType = KeyboardType.Ascii,
                         isWarning = hasLowConfidence("date"),
                         supportingText = lowConfidenceHint("date"),
                         modifier = Modifier.weight(1f),
@@ -1336,7 +1337,7 @@ private fun CandidateEditor(
                         value = time,
                         onValueChange = { time = it },
                         label = s.imageImportTime,
-                        keyboardType = KeyboardType.Number,
+                        keyboardType = KeyboardType.Ascii,
                         modifier = Modifier.width(90.dp),
                     )
                 }

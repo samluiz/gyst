@@ -79,7 +79,10 @@ class OpenAiCompatibleAdvisorService(
             }
             mutableState.update { it.copy(config = config, hasApiKey = hasKey) }
             conversationRepository?.recoverInterrupted(Clock.System.now())
-            refreshPersistedState(preferredConversationId = settingsRepository.getString(SELECTED_CONVERSATION_KEY))
+            refreshPersistedState(
+                preferredConversationId = settingsRepository.getString(SELECTED_CONVERSATION_KEY),
+                refreshSecrets = true,
+            )
         } catch (failure: Throwable) {
             mutableState.update {
                 it.copy(lastError = AdvisorFailure(AdvisorFailureCode.DATABASE, failure.safeDetail()))
@@ -130,7 +133,7 @@ class OpenAiCompatibleAdvisorService(
                     lastError = null,
                 )
             }
-            refreshPersistedState()
+            refreshPersistedState(refreshSecrets = true)
         }.onFailure { error ->
             runCatching {
                 if (previousKey == null) {
@@ -492,10 +495,13 @@ class OpenAiCompatibleAdvisorService(
                 return
             }
         mutableState.update { it.copy(hasApiKey = false, isLoading = false, isOverviewLoading = false, lastError = null) }
-        refreshPersistedState()
+        refreshPersistedState(refreshSecrets = true)
     }
 
-    private suspend fun refreshPersistedState(preferredConversationId: String? = mutableState.value.selectedConversationId) {
+    private suspend fun refreshPersistedState(
+        preferredConversationId: String? = mutableState.value.selectedConversationId,
+        refreshSecrets: Boolean = false,
+    ) {
         val repository = conversationRepository ?: return
         val conversations = repository.list()
         val selectedId =
@@ -508,10 +514,14 @@ class OpenAiCompatibleAdvisorService(
                 .filterNot { it.attachmentMetadata == OPENING_OVERVIEW_METADATA }
                 .map(ConversationMessage::toAdvisorMessage)
         val profiles = providerProfileRepository?.list().orEmpty()
-        val candidateProfileIds = (profiles.map { it.id } + mutableState.value.config.profileId).toSet()
         val configuredIds =
-            candidateProfileIds.filterTo(mutableSetOf()) { profileId ->
-                runCatching { !secretStore.readApiKey(profileId).isNullOrBlank() }.getOrDefault(false)
+            if (refreshSecrets) {
+                val candidateProfileIds = (profiles.map { it.id } + mutableState.value.config.profileId).toSet()
+                candidateProfileIds.filterTo(mutableSetOf()) { profileId ->
+                    runCatching { !secretStore.readApiKey(profileId).isNullOrBlank() }.getOrDefault(false)
+                }
+            } else {
+                mutableState.value.configuredProfileIds
             }
         mutableState.update { current ->
             current.copy(
@@ -521,7 +531,7 @@ class OpenAiCompatibleAdvisorService(
                 messages = messages,
                 providerProfiles = profiles,
                 configuredProfileIds = configuredIds,
-                hasApiKey = current.config.profileId in configuredIds,
+                hasApiKey = if (refreshSecrets) current.config.profileId in configuredIds else current.hasApiKey,
                 isLoading = messages.any { it.status in setOf(ConversationMessageStatus.PENDING, ConversationMessageStatus.STREAMING) },
             )
         }

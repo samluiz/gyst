@@ -398,7 +398,7 @@ internal fun ExpenseDialogs(
         if (current != null) {
             var description by remember(current.id) { mutableStateOf(current.name) }
             var amountCentsDigits by remember(current.id) {
-                mutableStateOf((current.monthlyAmountCents * current.totalInstallments.toLong()).toString())
+                mutableStateOf(current.totalAmountCents.toString())
             }
             var total by remember(current.id) { mutableStateOf(current.totalInstallments.toString()) }
             var selectedCategoryId by remember(current.id) { mutableStateOf<String?>(current.categoryId) }

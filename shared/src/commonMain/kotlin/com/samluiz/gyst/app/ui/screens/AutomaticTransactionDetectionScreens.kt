@@ -568,6 +568,7 @@ internal fun PendingTransactionSuggestionsRoute(
                     PendingSuggestionRow(
                         s = s,
                         candidate = candidate,
+                        sourceLabel = sourceApplicationLabel(candidate, state.monitoredApplications),
                         onClick = { onReview(candidate.id) },
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
@@ -586,7 +587,9 @@ internal fun TransactionSuggestionReviewRoute(
     categories: List<Category>,
     onBack: () -> Unit,
     onOpenPending: () -> Unit,
+    onApproved: () -> Unit = {},
 ) {
+    val detectionState by service.state.collectAsState()
     var candidate by remember(suggestionId) { mutableStateOf<TransactionCandidate?>(null) }
     var loading by remember(suggestionId) { mutableStateOf(true) }
     var actionBusy by rememberSaveable(suggestionId) { mutableStateOf(false) }
@@ -657,6 +660,7 @@ internal fun TransactionSuggestionReviewRoute(
                 TransactionSuggestionReviewScreen(
                     s = s,
                     candidate = loaded,
+                    sourceLabel = sourceApplicationLabel(loaded, detectionState.monitoredApplications),
                     categories = categories,
                     actionBusy = actionBusy,
                     outcome = outcome,
@@ -669,12 +673,17 @@ internal fun TransactionSuggestionReviewRoute(
                     onApprove = { updated ->
                         perform(s.automaticDetection.approved) {
                             service.updateSuggestion(updated)
-                            when (service.approveSuggestion(updated.id)) {
-                                is CandidateApprovalResult.Approved,
-                                is CandidateApprovalResult.AlreadyApproved,
-                                -> true
-                                is CandidateApprovalResult.Rejected -> false
+                            val approved =
+                                when (service.approveSuggestion(updated.id)) {
+                                    is CandidateApprovalResult.Approved,
+                                    is CandidateApprovalResult.AlreadyApproved,
+                                    -> true
+                                    is CandidateApprovalResult.Rejected -> false
+                                }
+                            if (approved) {
+                                onApproved()
                             }
+                            approved
                         }
                     },
                     onReject = { showRejectConfirmation = true },
@@ -720,6 +729,7 @@ internal fun TransactionSuggestionReviewRoute(
 private fun TransactionSuggestionReviewScreen(
     s: AppStrings,
     candidate: TransactionCandidate,
+    sourceLabel: String?,
     categories: List<Category>,
     actionBusy: Boolean,
     outcome: String?,
@@ -768,7 +778,7 @@ private fun TransactionSuggestionReviewScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item {
-            SuggestionSignalSummary(s = s, candidate = candidate)
+            SuggestionSignalSummary(s = s, candidate = candidate, sourceLabel = sourceLabel)
         }
         outcome?.let { message ->
             item {
@@ -810,7 +820,7 @@ private fun TransactionSuggestionReviewScreen(
                             value = date,
                             onValueChange = { date = it.filter { char -> char.isDigit() || char == '-' }.take(10) },
                             label = s.automaticDetection.transactionDate,
-                            keyboardType = KeyboardType.Number,
+                            keyboardType = KeyboardType.Ascii,
                             isError = blockingIssues.contains(CandidateIssueCode.INVALID_DATE),
                             modifier = Modifier.weight(1.25f),
                         )
@@ -818,7 +828,7 @@ private fun TransactionSuggestionReviewScreen(
                             value = time,
                             onValueChange = { time = it.filter { char -> char.isDigit() || char == ':' }.take(5) },
                             label = s.automaticDetection.transactionTime,
-                            keyboardType = KeyboardType.Number,
+                            keyboardType = KeyboardType.Ascii,
                             modifier = Modifier.weight(0.75f),
                         )
                     }
@@ -1228,6 +1238,7 @@ private fun DetectionNavigationRow(
 private fun PendingSuggestionRow(
     s: AppStrings,
     candidate: TransactionCandidate,
+    sourceLabel: String?,
     onClick: () -> Unit,
 ) {
     val confidence = detectionConfidenceBand(candidate.confidence)
@@ -1258,7 +1269,7 @@ private fun PendingSuggestionRow(
                 )
             }
             Text(
-                listOfNotNull(candidate.sourceReference, candidate.occurredDate?.toString()).joinToString(" · "),
+                listOfNotNull(sourceLabel, candidate.occurredDate?.toString()).joinToString(" · "),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -1286,6 +1297,7 @@ private fun PendingSuggestionRow(
 private fun SuggestionSignalSummary(
     s: AppStrings,
     candidate: TransactionCandidate,
+    sourceLabel: String?,
 ) {
     val band = detectionConfidenceBand(candidate.confidence)
     val confidenceLabel =
@@ -1309,7 +1321,7 @@ private fun SuggestionSignalSummary(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    "${s.automaticDetection.sourceApplication}: ${candidate.sourceReference ?: "—"}",
+                    "${s.automaticDetection.sourceApplication}: ${sourceLabel ?: "—"}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1624,6 +1636,18 @@ private fun detectionServiceErrorLabel(
         DetectionServiceError.DATABASE -> s.automaticDetection.actionFailed
         DetectionServiceError.PLATFORM -> s.automaticDetection.unsupportedBody
     }
+
+private fun sourceApplicationLabel(
+    candidate: TransactionCandidate,
+    monitoredApplications: List<com.samluiz.gyst.domain.service.DetectionApplication>,
+): String? {
+    val packageName = candidate.sourcePage?.trim()?.takeIf(String::isNotBlank) ?: return null
+    return monitoredApplications
+        .firstOrNull { it.packageName == packageName }
+        ?.displayName
+        ?.takeIf(String::isNotBlank)
+        ?: packageName
+}
 
 private fun tokenizedDetection(
     template: String,

@@ -213,7 +213,7 @@ fun GystRoot() {
                                         service = imageImportService,
                                         categories = state.categories,
                                         onBack = { navigator.back() },
-                                        onConfigureProvider = { navigator.selectTab(MainTab.PLANNING) },
+                                        onConfigureProvider = navigator::openAdvisor,
                                         onImportCompleted = store::refresh,
                                     )
                                 AppDestination.DetectionSettings ->
@@ -224,7 +224,7 @@ fun GystRoot() {
                                         onOpenPending = {
                                             navigator.navigate(AppDestination.PendingSuggestions)
                                         },
-                                        onConfigureProvider = { navigator.selectTab(MainTab.PLANNING) },
+                                        onConfigureProvider = navigator::openAdvisor,
                                     )
                                 AppDestination.PendingSuggestions ->
                                     PendingTransactionSuggestionsRoute(
@@ -248,6 +248,7 @@ fun GystRoot() {
                                         onOpenPending = {
                                             navigator.navigate(AppDestination.PendingSuggestions)
                                         },
+                                        onApproved = store::refresh,
                                     )
                                 else -> Unit
                             }
@@ -302,6 +303,8 @@ fun GystRoot() {
                                             PlanningTab(
                                                 s = s,
                                                 state = state,
+                                                selectedSection = navigation.planningSection,
+                                                onSelectSection = navigator::selectPlanningSection,
                                                 onConfigureAdvisor = store::configureAdvisor,
                                                 onAskAdvisor = store::askAdvisor,
                                                 onEnsureAdvisorOverview = store::ensureAdvisorOverview,
