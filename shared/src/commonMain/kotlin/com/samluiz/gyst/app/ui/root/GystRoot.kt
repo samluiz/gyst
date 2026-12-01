@@ -73,6 +73,7 @@ import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
 import com.samluiz.gyst.domain.service.GoogleSyncErrorCode
 import com.samluiz.gyst.domain.service.GoogleSyncState
 import com.samluiz.gyst.domain.service.ImageImportService
+import com.samluiz.gyst.domain.service.StatementImportService
 import com.samluiz.gyst.domain.service.SyncSource
 import com.samluiz.gyst.presentation.AppDestination
 import com.samluiz.gyst.presentation.AppNavigator
@@ -95,15 +96,18 @@ fun GystRoot() {
     val store: MainStore = koinInject()
     val navigator: AppNavigator = koinInject()
     val imageImportService: ImageImportService = koinInject()
+    val statementImportService: StatementImportService = koinInject()
     val automaticDetectionService: AutomaticTransactionDetectionService = koinInject()
     val state by store.state.collectAsState()
     val navigation by navigator.state.collectAsState()
     val imageImportState by imageImportService.state.collectAsState()
+    val statementImportState by statementImportService.state.collectAsState()
     val automaticDetectionState by automaticDetectionService.state.collectAsState()
     val s = rememberStrings(state.language)
     val screen = navigation.selectedTab
     val isFullScreenDestination =
         navigation.destination is AppDestination.ImageImport ||
+            navigation.destination is AppDestination.StatementImport ||
             navigation.destination is AppDestination.DetectionSettings ||
             navigation.destination is AppDestination.PendingSuggestions ||
             navigation.destination is AppDestination.SuggestionReview
@@ -217,6 +221,15 @@ fun GystRoot() {
                                         onConfigureProvider = navigator::openAdvisor,
                                         onImportCompleted = store::refresh,
                                     )
+                                AppDestination.StatementImport ->
+                                    StatementImportRoute(
+                                        s = s,
+                                        service = statementImportService,
+                                        categories = state.categories,
+                                        creditCards = state.creditCards,
+                                        onBack = { navigator.back() },
+                                        onImportCompleted = store::refresh,
+                                    )
                                 AppDestination.DetectionSettings ->
                                     AutomaticDetectionSettingsRoute(
                                         s = s,
@@ -301,8 +314,12 @@ fun GystRoot() {
                                                 onDuplicateSubscription = store::duplicateSubscription,
                                                 onDuplicateInstallment = store::duplicateInstallment,
                                                 canImportFromImages = imageImportState.canSelectImages,
+                                                canImportStatements = statementImportState.isAvailable,
                                                 onOpenImageImport = {
                                                     navigator.navigate(AppDestination.ImageImport())
+                                                },
+                                                onOpenStatementImport = {
+                                                    navigator.navigate(AppDestination.StatementImport)
                                                 },
                                             )
                                         MainTab.PLANNING ->

@@ -33,6 +33,7 @@ import com.samluiz.gyst.domain.repository.CandidateApprovalRepository
 import com.samluiz.gyst.domain.repository.CandidateApprovalResult
 import com.samluiz.gyst.domain.repository.CategoryRepository
 import com.samluiz.gyst.domain.repository.ProviderProfileRepository
+import com.samluiz.gyst.domain.repository.SettingsRepository
 import com.samluiz.gyst.domain.repository.TransactionCandidateRepository
 import com.samluiz.gyst.domain.repository.TransactionImportRepository
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
@@ -83,6 +84,7 @@ class DefaultImageImportService(
     private val candidateRepository: TransactionCandidateRepository,
     private val approvalRepository: CandidateApprovalRepository,
     private val categoryRepository: CategoryRepository,
+    private val settingsRepository: SettingsRepository? = null,
     private val now: () -> Instant = { Clock.System.now() },
     private val idFactory: (String) -> String = ::id,
     private val extractionParser: ImageTransactionExtractionParser = ImageTransactionExtractionParser(),
@@ -104,10 +106,13 @@ class DefaultImageImportService(
     private var activeAnalysisJob: Job? = null
     private var lastAnalysisRequest: AnalysisRequest? = null
     private var databaseReplacementSuspended = false
+    private var cachedPrivacyAccepted = false
 
     override suspend fun initialize() =
         initializationMutex.withLock {
             try {
+                cachedPrivacyAccepted =
+                    settingsRepository?.getString(PRIVACY_ACCEPTED_SETTING_KEY) == "true"
                 try {
                     imageSourceService.cleanupExpired()
                 } catch (cancelled: CancellationException) {
@@ -233,7 +238,14 @@ class DefaultImageImportService(
             canCaptureImage = imageSourceService.capabilities.canCaptureImage,
             maximumSelection = imageSourceService.capabilities.maximumSelection,
             compatibleProfiles = compatibleProfiles,
+            privacyAccepted = cachedPrivacyAccepted,
         )
+
+    override suspend fun setPrivacyAccepted(accepted: Boolean) {
+        cachedPrivacyAccepted = accepted
+        settingsRepository?.setString(PRIVACY_ACCEPTED_SETTING_KEY, accepted.toString())
+        mutableState.update { it.copy(privacyAccepted = accepted) }
+    }
 
     override suspend fun selectImages() {
         val result =
@@ -1618,6 +1630,7 @@ private const val WARNING_DEFAULT_CATEGORY = "category-defaulted"
 private const val UNDEFINED_LOCALE_TAG = "und"
 private const val UNDEFINED_CURRENCY = "XXX"
 private const val LOG_TAG = "ImageImport"
+private const val PRIVACY_ACCEPTED_SETTING_KEY = "image_import.privacy_accepted"
 private const val IMAGE_IMPORT_FALLBACK_CATEGORY_ID = "category-image-import-other"
 private const val DEFAULT_FALLBACK_CATEGORY_NAME = "Other"
 private const val MAX_FALLBACK_CATEGORY_NAME_LENGTH = 40

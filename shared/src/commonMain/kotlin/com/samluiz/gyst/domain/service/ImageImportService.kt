@@ -82,6 +82,7 @@ data class ImageImportState(
     val candidates: List<ReviewableTransactionCandidate> = emptyList(),
     val summary: ImageImportSummary? = null,
     val failure: ImageImportFailure? = null,
+    val privacyAccepted: Boolean = false,
 ) {
     val canAnalyze: Boolean
         get() =
@@ -141,6 +142,8 @@ interface ImageImportService {
     suspend fun captureImage()
 
     suspend fun removeImage(imageId: String)
+
+    suspend fun setPrivacyAccepted(accepted: Boolean) {}
 
     /** The only operation that may transmit locally selected images to a configured provider. */
     suspend fun analyze(

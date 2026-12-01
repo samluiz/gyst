@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -82,7 +83,9 @@ internal fun DespesasTab(
     onDuplicateSubscription: (String) -> Unit,
     onDuplicateInstallment: (String) -> Unit,
     canImportFromImages: Boolean = true,
+    canImportStatements: Boolean = true,
     onOpenImageImport: () -> Unit,
+    onOpenStatementImport: () -> Unit,
 ) {
     val dialogs = remember { ExpenseDialogState() }
     val categoryById = remember(state.categories) { state.categories.associateBy { it.id } }
@@ -265,7 +268,7 @@ internal fun DespesasTab(
                         onClick = {
                             when (section) {
                                 ExpensesSection.DESPESAS ->
-                                    if (canImportFromImages) {
+                                    if (canImportFromImages || canImportStatements) {
                                         addExpenseMenuExpanded = true
                                     } else {
                                         dialogs.showAddExpenseDialog = true
@@ -288,14 +291,26 @@ internal fun DespesasTab(
                                 dialogs.showAddExpenseDialog = true
                             },
                         )
-                        DropdownMenuItem(
-                            text = { Text(s.imageImportEntry) },
-                            leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, contentDescription = null) },
-                            onClick = {
-                                addExpenseMenuExpanded = false
-                                onOpenImageImport()
-                            },
-                        )
+                        if (canImportStatements) {
+                            DropdownMenuItem(
+                                text = { Text(s.statementImport.menuEntry) },
+                                leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
+                                onClick = {
+                                    addExpenseMenuExpanded = false
+                                    onOpenStatementImport()
+                                },
+                            )
+                        }
+                        if (canImportFromImages) {
+                            DropdownMenuItem(
+                                text = { Text(s.imageImportEntry) },
+                                leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, contentDescription = null) },
+                                onClick = {
+                                    addExpenseMenuExpanded = false
+                                    onOpenImageImport()
+                                },
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.weight(1f))

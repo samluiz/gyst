@@ -1310,18 +1310,58 @@ private fun CandidateReviewWarnings(
             )
         }
         if (candidate.lowConfidenceFields.isNotEmpty()) {
+            val localizedFields =
+                candidate.lowConfidenceFields
+                    .sorted()
+                    .map { field -> localizedCandidateFieldName(field, s) }
+                    .distinct()
+                    .joinToString(", ")
             DetectionInlineNotice(
                 icon = Icons.Default.WarningAmber,
-                text =
-                    tokenizedDetection(
-                        s.automaticDetection.lowConfidenceFields,
-                        "fields" to candidate.lowConfidenceFields.sorted().joinToString(", "),
-                    ),
+                text = tokenizedDetection(s.automaticDetection.lowConfidenceFields, "fields" to localizedFields),
             )
         }
-        candidate.warnings.filter(String::isNotBlank).distinct().forEach { warning ->
-            DetectionInlineNotice(icon = Icons.Default.WarningAmber, text = warning)
-        }
+        candidate.warnings
+            .filter(String::isNotBlank)
+            .mapNotNull { warning -> localizedCandidateWarning(warning, hasDuplicate, s) }
+            .distinct()
+            .forEach { warning ->
+                DetectionInlineNotice(icon = Icons.Default.WarningAmber, text = warning)
+            }
+    }
+}
+
+private fun localizedCandidateFieldName(
+    field: String,
+    s: AppStrings,
+): String =
+    when (field) {
+        "description" -> s.description
+        "amount" -> s.amount
+        "occurredDate", "transactionDate" -> s.automaticDetection.transactionDate
+        "occurredTime", "transactionTime" -> s.automaticDetection.transactionTime
+        "category", "suggestedCategory" -> s.category
+        "paymentMethod", "accountOrPaymentMethod" -> s.automaticDetection.paymentMethod
+        "transactionType" -> s.automaticDetection.transactionType
+        "currency" -> s.automaticDetection.currency
+        else -> field
+    }
+
+private fun localizedCandidateWarning(
+    warning: String,
+    hasDuplicate: Boolean,
+    s: AppStrings,
+): String? {
+    val normalized = warning.lowercase()
+    return when {
+        normalized == "possible_duplicate" || normalized == "possible-duplicate" ->
+            if (hasDuplicate) null else s.automaticDetection.duplicateWarning
+        normalized == "non_expense_transaction" -> s.automaticDetection.approvalExpenseOnly
+        else ->
+            CandidateIssueCode.entries
+                .firstOrNull { it.name.equals(warning, ignoreCase = true) }
+                ?.let { candidateIssueLabel(it, s) }
+                ?: warning
     }
 }
 

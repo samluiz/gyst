@@ -5,6 +5,8 @@ import app.cash.sqldelight.driver.native.NativeSqliteDriver
 import co.touchlab.sqliter.DatabaseConfiguration
 import com.samluiz.gyst.data.repository.SqlDriverFactory
 import com.samluiz.gyst.db.GystDatabase
+import com.samluiz.gyst.domain.importer.StatementFilePickerService
+import com.samluiz.gyst.domain.importer.UnsupportedStatementFilePickerService
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
 import com.samluiz.gyst.domain.service.AppUpdateService
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
@@ -40,6 +42,7 @@ fun iosPlatformModule(): Module =
         single<AppUpdateService> { NoOpAppUpdateService() }
         single<AdvisorSecretStore> { IosAdvisorSecretStore() }
         single<ImageSourceService> { UnsupportedImageSourceService() }
+        single<StatementFilePickerService> { UnsupportedStatementFilePickerService() }
         single<AutomaticTransactionDetectionService> { UnsupportedAutomaticTransactionDetectionService() }
     }
 

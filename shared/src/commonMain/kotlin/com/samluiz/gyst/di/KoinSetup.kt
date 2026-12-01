@@ -3,11 +3,13 @@ package com.samluiz.gyst.di
 import com.samluiz.gyst.data.advisor.OpenAiCompatibleAdvisorService
 import com.samluiz.gyst.data.advisor.OpenAiCompatibleProviderClient
 import com.samluiz.gyst.data.importer.DefaultImageImportService
+import com.samluiz.gyst.data.importer.DefaultStatementImportService
 import com.samluiz.gyst.data.repository.*
 import com.samluiz.gyst.domain.repository.*
 import com.samluiz.gyst.domain.service.AdvisorService
 import com.samluiz.gyst.domain.service.AiProviderClient
 import com.samluiz.gyst.domain.service.ImageImportService
+import com.samluiz.gyst.domain.service.StatementImportService
 import com.samluiz.gyst.domain.usecase.*
 import com.samluiz.gyst.presentation.AppNavigator
 import com.samluiz.gyst.presentation.MainStore
@@ -53,6 +55,15 @@ private val sharedModule =
                 candidateRepository = get(),
                 approvalRepository = get(),
                 categoryRepository = get(),
+                settingsRepository = get(),
+            )
+        }
+        single<StatementImportService> {
+            DefaultStatementImportService(
+                filePicker = get(),
+                categoryRepository = get(),
+                expenseRepository = get(),
+                incomeRepository = get(),
             )
         }
         single<AdvisorService> {

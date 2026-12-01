@@ -109,10 +109,13 @@ internal fun ImageImportRoute(
     val scope = rememberCoroutineScope()
     var showCancelConfirmation by rememberSaveable { mutableStateOf(false) }
     var selectedProviderId by rememberSaveable { mutableStateOf<String?>(null) }
-    var privacyAccepted by rememberSaveable { mutableStateOf(false) }
+    var privacyAccepted by rememberSaveable { mutableStateOf(state.privacyAccepted) }
 
     LaunchedEffect(service) {
         withContext(Dispatchers.Default) { service.initialize() }
+    }
+    LaunchedEffect(state.privacyAccepted) {
+        if (state.privacyAccepted) privacyAccepted = true
     }
     LaunchedEffect(state.compatibleProfiles, state.selectedProviderProfileId) {
         val availableIds = state.compatibleProfiles.map { it.id }.toSet()
@@ -145,7 +148,10 @@ internal fun ImageImportRoute(
         selectedProviderId = selectedProviderId,
         privacyAccepted = privacyAccepted,
         onSelectedProviderChange = { selectedProviderId = it },
-        onPrivacyAcceptedChange = { privacyAccepted = it },
+        onPrivacyAcceptedChange = { accepted ->
+            privacyAccepted = accepted
+            scope.launchImageImportAction { service.setPrivacyAccepted(accepted) }
+        },
         onBack = ::closeOrConfirm,
         onConfigureProvider = onConfigureProvider,
         onSelectImages = { scope.launchImageImportAction { service.selectImages() } },

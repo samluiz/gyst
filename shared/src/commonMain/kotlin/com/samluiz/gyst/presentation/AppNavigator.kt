@@ -20,6 +20,8 @@ enum class PlanningSection {
 sealed interface AppDestination {
     data class ImageImport(val sessionId: String? = null) : AppDestination
 
+    data object StatementImport : AppDestination
+
     data object DetectionSettings : AppDestination
 
     data object PendingSuggestions : AppDestination

@@ -1,5 +1,6 @@
 package com.samluiz.gyst.domain.service
 
+import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.RawTransactionExtraction
 
 data class FinancialNotificationText(
@@ -29,9 +30,9 @@ sealed interface FinancialNotificationRuleResult {
 }
 
 /**
- * Locale-aware, deterministic filtering and extraction performed before any provider request.
- * It intentionally returns a conservative draft: uncertain transfers/refunds remain reviewable
- * instead of being silently coerced into an expense.
+ * Locale-aware, deterministic filtering and extraction for Android bank and wallet notifications.
+ * Returns a conservative draft: uncertain transfers/refunds remain reviewable instead of being
+ * silently coerced into an expense.
  */
 class FinancialNotificationRuleEngine {
     fun evaluate(input: FinancialNotificationText): FinancialNotificationRuleResult {
@@ -51,10 +52,9 @@ class FinancialNotificationRuleEngine {
         }
 
         val transactionType = detectType(combined)
-        val description =
-            merchantPattern.find(combined)?.groupValues?.getOrNull(1)?.cleanMerchant()
-                ?: input.title.cleanMerchant().takeIf(String::isNotBlank)
-                ?: "Transaction"
+        val paymentMethod = detectPaymentMethod(combined)
+        val installments = detectInstallments(combined)
+        val description = extractMerchant(combined, input.title)
         val confidence =
             when {
                 description.isNotBlank() && completedActionPattern.containsMatchIn(combined) -> 0.88
@@ -68,6 +68,9 @@ class FinancialNotificationRuleEngine {
                     description = description,
                     amount = amount,
                     transactionType = transactionType,
+                    accountOrPaymentMethod = paymentMethod?.name,
+                    installmentIndex = installments?.first,
+                    installmentTotal = installments?.second,
                     confidence = confidence,
                     sourcePage = input.sourcePackage,
                     supportingText = minimalText.take(MAX_SUPPORTING_TEXT_LENGTH),
@@ -76,14 +79,64 @@ class FinancialNotificationRuleEngine {
         )
     }
 
+    private fun extractMerchant(
+        combined: String,
+        title: String,
+    ): String {
+        val matched =
+            pixRecipientPattern.find(combined)?.groupValues?.getOrNull(1)
+                ?: merchantPattern.find(combined)?.groupValues?.getOrNull(1)
+        val cleaned = matched?.let(::stripTrailingCardNoise)?.cleanMerchant()?.takeIf(String::isNotBlank)
+        return cleaned
+            ?: title.cleanMerchant().takeIf(String::isNotBlank)
+            ?: "Transaction"
+    }
+
+    private fun stripTrailingCardNoise(raw: String): String =
+        raw
+            .replace(trailingCardOrTimePattern, "")
+            .replace(trailingInstallmentPattern, "")
+            .trim()
+
     private fun detectType(text: String): String =
         when {
             refundPattern.containsMatchIn(text) -> "refund"
             incomePattern.containsMatchIn(text) -> "income"
+            pixExpensePattern.containsMatchIn(text) -> "expense"
             transferPattern.containsMatchIn(text) -> "transfer"
             expensePattern.containsMatchIn(text) -> "expense"
             else -> "unknown"
         }
+
+    private fun detectPaymentMethod(text: String): PaymentMethod? =
+        when {
+            Regex("\\bpix\\b", RegexOption.IGNORE_CASE).containsMatchIn(text) -> PaymentMethod.PIX
+            creditCardSignalPattern.containsMatchIn(text) -> PaymentMethod.CREDIT
+            Regex("(?:d[eé]bito|debit)", RegexOption.IGNORE_CASE).containsMatchIn(text) -> PaymentMethod.DEBIT
+            Regex("(?:saque|dinheiro|cash|atm)", RegexOption.IGNORE_CASE).containsMatchIn(text) -> PaymentMethod.CASH
+            Regex("(?:ted|doc|transfer[eê]ncia|transfer)", RegexOption.IGNORE_CASE).containsMatchIn(text) ->
+                PaymentMethod.TRANSFER
+            else -> null
+        }
+
+    private fun detectInstallments(text: String): Pair<Int, Int>? {
+        val fraction = installmentFractionPattern.find(text)
+        if (fraction != null) {
+            val idx = fraction.groupValues[1].toIntOrNull()
+            val total = fraction.groupValues[2].toIntOrNull()
+            if (idx != null && total != null && idx in 1..total && total in 2..360) {
+                return idx to total
+            }
+        }
+        val times = installmentTimesPattern.find(text)
+        if (times != null) {
+            val total = times.groupValues[1].toIntOrNull()
+            if (total != null && total in 2..360) {
+                return 1 to total
+            }
+        }
+        return null
+    }
 
     private fun isSensitive(text: String): Boolean = sensitiveTerms.containsMatchIn(text) && shortCodePattern.containsMatchIn(text)
 
@@ -100,7 +153,7 @@ class FinancialNotificationRuleEngine {
 
     private fun String.cleanMerchant(): String =
         trim()
-            .trimEnd('.', ',', ';', ':')
+            .trimEnd('.', ',', ';', ':', '-')
             .replace(whitespace, " ")
             .take(MAX_DESCRIPTION_LENGTH)
 
@@ -129,35 +182,71 @@ class FinancialNotificationRuleEngine {
             Regex("(?:nova mensagem|new message|respondeu|sent you|mensagem de)", RegexOption.IGNORE_CASE)
         val promotionPattern =
             Regex(
-                "(?:oferta|promo[cç][aã]o|cupom|desconto|aproveite|compre agora|offer|sale|coupon|shop now)",
+                "(?:oferta|promo[cç][aã]o|cupom|desconto|aproveite|compre agora|offer|sale|coupon|shop now|" +
+                    "cashback de at[eé]|limite pr[eé]-aprovado|empr[eé]stimo dispon[ií]vel)",
                 RegexOption.IGNORE_CASE,
             )
         val financialActionPattern =
             Regex(
-                "(?:compra|pagamento|d[eé]bito|cr[eé]dito|pix|transfer[eê]ncia|saque|dep[oó]sito|" +
-                    "estorno|reembolso|purchase|payment|charged|debit|credit|transfer|withdrawal|deposit|refund)",
+                "(?:compra|pagamento|pagou|d[eé]bito|cr[eé]dito|pix|transfer[eê]ncia|saque|dep[oó]sito|" +
+                    "estorno|reembolso|fatura|boleto|purchase|payment|charged|debit|credit|transfer|" +
+                    "withdrawal|deposit|refund)",
                 RegexOption.IGNORE_CASE,
             )
         val completedActionPattern =
             Regex(
                 "(?:aprovad[ao]|realizad[ao]|efetuad[ao]|recebid[ao]|enviad[ao]|conclu[ií]d[ao]|" +
-                    "confirmad[ao]|paid|approved|completed|received|sent|charged|refunded)",
+                    "confirmad[ao]|pag[ao]u?|paid|approved|completed|received|sent|charged|refunded)",
                 RegexOption.IGNORE_CASE,
             )
-        val refundPattern = Regex("(?:estorno|reembolso|refund|refunded)", RegexOption.IGNORE_CASE)
+        val refundPattern = Regex("(?:estorno|reembolso|refund|refunded|devolu[cç][aã]o)", RegexOption.IGNORE_CASE)
         val incomePattern =
             Regex(
-                "(?:pix recebido|transfer[eê]ncia recebida|dep[oó]sito|cr[eé]dito recebido|payment received|deposit)",
+                "(?:pix recebido|voc[eê] recebeu|transfer[eê]ncia recebida|dep[oó]sito|cr[eé]dito recebido|" +
+                    "sal[aá]rio|payment received|deposit)",
+                RegexOption.IGNORE_CASE,
+            )
+        val pixExpensePattern =
+            Regex(
+                "(?:voc[eê] pagou|pagamento (?:via )?pix|pix pago|boleto pago)",
                 RegexOption.IGNORE_CASE,
             )
         val transferPattern =
             Regex("(?:pix enviado|transfer[eê]ncia|transfer sent|wire transfer)", RegexOption.IGNORE_CASE)
         val expensePattern =
-            Regex("(?:compra|pagamento|d[eé]bito|purchase|payment|charged|paid)", RegexOption.IGNORE_CASE)
-        val merchantPattern =
             Regex(
-                "(?:\\bem\\s+|\\bno\\s+|\\bna\\s+|\\bat\\s+|\\bfrom\\s+)([^.;]{2,120})",
+                "(?:compra|pagamento|pagou|d[eé]bito|cr[eé]dito|boleto|purchase|payment|charged|paid)",
                 RegexOption.IGNORE_CASE,
             )
+        val creditCardSignalPattern =
+            Regex(
+                "(?:no cr[eé]dito|cart[aã]o de cr[eé]dito|fun[cç][aã]o cr[eé]dito|cr[eé]dito aprovada|" +
+                    "fatura|parcelad[oa]|\\bem\\s+\\d{1,2}x\\b|credit card|google pay|google wallet)",
+                RegexOption.IGNORE_CASE,
+            )
+        val pixRecipientPattern =
+            Regex(
+                "(?:pix(?:\\s+enviado)?(?:\\s+de\\s+[^\\s]+(?:\\s+[^\\s]+)?)?\\s+para\\s+|" +
+                    "pagou\\s+(?:r\\$\\s*[\\d.,]+\\s+)?para\\s+)([^.;]{2,120})",
+                RegexOption.IGNORE_CASE,
+            )
+        val merchantPattern =
+            Regex(
+                "(?:\\bem\\s+|\\bno\\s+(?!valor|cart[aã]o|cr[eé]dito|d[eé]bito)|" +
+                    "\\bna\\s+(?!fatura|conta)|\\bat\\s+|\\bfrom\\s+)([^.;]{2,120})",
+                RegexOption.IGNORE_CASE,
+            )
+        val trailingCardOrTimePattern =
+            Regex(
+                "\\s+(?:para o cart[aã]o|no cart[aã]o|com o cart[aã]o|cart[aã]o\\s+final|" +
+                    "via\\s+google|no valor de|[àa]s\\s+\\d{1,2}[:h]\\d{2}).*$",
+                RegexOption.IGNORE_CASE,
+            )
+        val trailingInstallmentPattern =
+            Regex("\\s+(?:em\\s+\\d{1,2}x|parcelad[oa]\\s+em\\s+\\d{1,2}x).*$", RegexOption.IGNORE_CASE)
+        val installmentFractionPattern =
+            Regex("(?:parcela\\s+)?(\\d{1,2})\\s*(?:/|de)\\s*(\\d{1,2})", RegexOption.IGNORE_CASE)
+        val installmentTimesPattern =
+            Regex("(?:em|parcelad[oa]\\s+em)\\s+(\\d{1,2})\\s*x\\b", RegexOption.IGNORE_CASE)
     }
 }

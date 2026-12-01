@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
             googleService.bind(this)
         }
         koin.getOrNull<AndroidImageSourceService>()?.bind(this)
+        koin.getOrNull<AndroidStatementFilePickerService>()?.bind(this)
         automaticDetectionService = koin.getOrNull()
         handleLaunchIntent(intent)
         setContent {

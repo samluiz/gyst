@@ -7,12 +7,14 @@ import com.samluiz.gyst.domain.model.MonitoredApplicationPolicy
 import com.samluiz.gyst.domain.model.NotificationIngestion
 import com.samluiz.gyst.domain.model.NotificationProcessingStatus
 import com.samluiz.gyst.domain.model.TransactionCandidate
+import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.transactionFingerprint
 import com.samluiz.gyst.domain.repository.ApproveExpenseCandidateCommand
 import com.samluiz.gyst.domain.repository.CandidateApprovalFailure
 import com.samluiz.gyst.domain.repository.CandidateApprovalRepository
 import com.samluiz.gyst.domain.repository.CandidateApprovalResult
 import com.samluiz.gyst.domain.repository.CategoryRepository
+import com.samluiz.gyst.domain.repository.ExpenseRepository
 import com.samluiz.gyst.domain.repository.MonitoredApplicationRepository
 import com.samluiz.gyst.domain.repository.NotificationIngestionRepository
 import com.samluiz.gyst.domain.repository.SettingsRepository
@@ -38,6 +40,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import java.math.BigDecimal
 import java.text.NumberFormat
 import java.util.Currency
@@ -60,6 +64,7 @@ class AndroidNotificationDetectionCoordinator(
     private val permissionGateway: DetectionPermissionController,
     private val applicationCatalog: InstalledApplicationSource,
     private val notifier: DetectedTransactionNotificationSink,
+    private val expenseRepository: ExpenseRepository? = null,
     private val ruleEngine: FinancialNotificationRuleEngine = FinancialNotificationRuleEngine(),
     private val candidateFactory: NotificationCandidateFactory = NotificationCandidateFactory(),
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
@@ -399,6 +404,12 @@ class AndroidNotificationDetectionCoordinator(
         ingestion: NotificationIngestion,
         ruleResult: FinancialNotificationRuleResult.Candidate,
     ) {
+        val postedMonth = YearMonth.fromDate(ingestion.postedAt.toLocalDateTime(TimeZone.currentSystemDefault()).date)
+        val recentExpenses =
+            expenseRepository?.let { repo ->
+                runCatching { repo.byMonth(postedMonth) + repo.byMonth(postedMonth.plusMonths(-1)) }
+                    .getOrDefault(emptyList())
+            }.orEmpty()
         val candidate =
             candidateFactory.create(
                 input =
@@ -410,6 +421,7 @@ class AndroidNotificationDetectionCoordinator(
                     ),
                 categories = categoryRepository.list(),
                 now = Clock.System.now(),
+                recentExpenses = recentExpenses,
             )
         completeWithSuggestion(ingestion, candidate)
     }

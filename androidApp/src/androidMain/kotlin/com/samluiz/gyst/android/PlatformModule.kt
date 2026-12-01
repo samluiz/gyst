@@ -19,6 +19,7 @@ import com.samluiz.gyst.android.detection.InstalledApplicationSource
 import com.samluiz.gyst.data.repository.DatabaseRuntimeController
 import com.samluiz.gyst.data.repository.SqlDriverFactory
 import com.samluiz.gyst.db.GystDatabase
+import com.samluiz.gyst.domain.importer.StatementFilePickerService
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
 import com.samluiz.gyst.domain.service.AppUpdateService
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
@@ -49,6 +50,8 @@ fun androidPlatformModule(context: Context): org.koin.core.module.Module {
         single<AdvisorSecretStore> { AndroidAdvisorSecretStore(context.applicationContext) }
         single { AndroidImageSourceService(context.applicationContext) }
         single<ImageSourceService> { get<AndroidImageSourceService>() }
+        single { AndroidStatementFilePickerService(context.applicationContext) }
+        single<StatementFilePickerService> { get<AndroidStatementFilePickerService>() }
         single { AndroidDetectionPermissionGateway(context.applicationContext) }
         single<DetectionPermissionController> { get<AndroidDetectionPermissionGateway>() }
         single { AndroidInstalledApplicationCatalog(context.applicationContext) }
@@ -66,6 +69,7 @@ fun androidPlatformModule(context: Context): org.koin.core.module.Module {
                 permissionGateway = get(),
                 applicationCatalog = get(),
                 notifier = get(),
+                expenseRepository = get(),
             )
         }
         single<AutomaticTransactionDetectionService> { get<AndroidNotificationDetectionCoordinator>() }

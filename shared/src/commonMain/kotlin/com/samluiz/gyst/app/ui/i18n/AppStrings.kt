@@ -6,6 +6,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.text.intl.Locale
 
 @Immutable
+data class StatementImportStrings(
+    val menuEntry: String,
+    val title: String,
+    val subtitle: String,
+    val pickFile: String,
+    val chooseAnotherFile: String,
+    val selectAll: String,
+    val clearSelection: String,
+    val applyCardToAll: String,
+    val possibleDuplicate: String,
+    val importSelected: String,
+    val emptyResult: String,
+    val importError: String,
+    val completedTitle: String,
+    val completedBody: String,
+    val backToExpenses: String,
+    val selectedSummary: String,
+)
+
+@Immutable
 data class LedgerStrings(
     val inflows: String,
     val newInflow: String,
@@ -577,6 +597,7 @@ data class AppStrings(
     private val imageImportStrings: ImageImportStrings,
     val automaticDetection: AutomaticDetectionStrings,
     val ledger: LedgerStrings,
+    val statementImport: StatementImportStrings,
 ) : ImageImportStringValues by imageImportStrings
 
 private val ptBr =
@@ -1039,6 +1060,26 @@ private val ptBr =
                 receivedIncomeHint = "Recebido no mês",
                 dailySafeSpend = "Livre por dia",
             ),
+        statementImport =
+            StatementImportStrings(
+                menuEntry = "Importar extrato (CSV/OFX)",
+                title = "Importar extrato",
+                subtitle =
+                    "100% offline. Suporta arquivos CSV, OFX e QFX de bancos e faturas (Nubank, Inter, Itaú, C6, BTG e outros).",
+                pickFile = "Escolher arquivo CSV ou OFX",
+                chooseAnotherFile = "Trocar arquivo",
+                selectAll = "Selecionar todos",
+                clearSelection = "Desmarcar todos",
+                applyCardToAll = "Cartão para compras no crédito",
+                possibleDuplicate = "Possível duplicado",
+                importSelected = "Importar selecionados",
+                emptyResult = "Nenhum lançamento válido encontrado neste arquivo.",
+                importError = "Não foi possível ler este arquivo.",
+                completedTitle = "Importação concluída",
+                completedBody = "{expenses} despesa(s) e {incomes} receita(s) adicionadas ao seu histórico.",
+                backToExpenses = "Voltar para despesas",
+                selectedSummary = "{selected} de {total} selecionados",
+            ),
     )
 
 private val enUs =
@@ -1498,6 +1539,26 @@ private val enUs =
                 noUpcomingBills = "No upcoming bills in the next 14 days.",
                 receivedIncomeHint = "Logged inflows this month",
                 dailySafeSpend = "Safe per day",
+            ),
+        statementImport =
+            StatementImportStrings(
+                menuEntry = "Import statement (CSV/OFX)",
+                title = "Import statement",
+                subtitle =
+                    "100% offline. Supports CSV, OFX, and QFX bank and credit card statements.",
+                pickFile = "Choose CSV or OFX file",
+                chooseAnotherFile = "Choose another file",
+                selectAll = "Select all",
+                clearSelection = "Clear selection",
+                applyCardToAll = "Card for credit purchases",
+                possibleDuplicate = "Possible duplicate",
+                importSelected = "Import selected",
+                emptyResult = "No valid transactions were found in this file.",
+                importError = "Could not read this file.",
+                completedTitle = "Import completed",
+                completedBody = "{expenses} expense(s) and {incomes} inflow(s) added to your ledger.",
+                backToExpenses = "Back to expenses",
+                selectedSummary = "{selected} of {total} selected",
             ),
     )
 

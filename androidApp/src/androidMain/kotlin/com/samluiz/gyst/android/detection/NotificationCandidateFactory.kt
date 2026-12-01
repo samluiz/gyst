@@ -1,9 +1,11 @@
 package com.samluiz.gyst.android.detection
 
+import com.samluiz.gyst.domain.importer.MerchantCategoryMatcher
 import com.samluiz.gyst.domain.model.CandidateNormalizationContext
 import com.samluiz.gyst.domain.model.CandidateSource
 import com.samluiz.gyst.domain.model.CandidateStatus
 import com.samluiz.gyst.domain.model.Category
+import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.RawTransactionExtraction
 import com.samluiz.gyst.domain.model.TransactionCandidate
@@ -32,6 +34,7 @@ class NotificationCandidateFactory(
         input: NotificationCandidateInput,
         categories: List<Category>,
         now: Instant,
+        recentExpenses: List<Expense> = emptyList(),
     ): TransactionCandidate {
         val extraction =
             input.extraction.copy(
@@ -70,6 +73,11 @@ class NotificationCandidateFactory(
             }
         val categoryId =
             exactCategoryId
+                ?: MerchantCategoryMatcher(recentExpenses, categories).matchCategoryId(
+                    description = draft.description,
+                    supportingText = input.extraction.supportingText,
+                    suggestedName = draft.suggestedCategoryName,
+                )
                 ?: inferExpenseCategory(
                     categories = categories,
                     suggestedName = draft.suggestedCategoryName,

@@ -11,6 +11,7 @@ import com.samluiz.gyst.data.repository.DatabaseRuntimeController
 import com.samluiz.gyst.data.repository.SqlDriverFactory
 import com.samluiz.gyst.db.GystDatabase
 import com.samluiz.gyst.di.initKoin
+import com.samluiz.gyst.domain.importer.StatementFilePickerService
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
 import com.samluiz.gyst.domain.service.AppUpdateService
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
@@ -54,6 +55,7 @@ fun main() {
                 single<ImageSourceService> {
                     DesktopImageSourceService(homeDir.resolve("cache").resolve("transaction-import-images"))
                 }
+                single<StatementFilePickerService> { DesktopStatementFilePickerService() }
                 single<AutomaticTransactionDetectionService> {
                     UnsupportedAutomaticTransactionDetectionService()
                 }

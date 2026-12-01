@@ -105,4 +105,52 @@ class FinancialNotificationRuleEngineTest {
             assertIs<FinancialNotificationRuleResult.Ignored>(result).reason,
         )
     }
+
+    @Test
+    fun detectsNubankCreditCardPurchaseWithInstallmentsAndStripsCardNoise() {
+        val result =
+            engine.evaluate(
+                FinancialNotificationText(
+                    sourcePackage = "com.nu.production",
+                    title = "Compra no crédito aprovada",
+                    text = "Compra de R$ 299,90 aprovada em Loja Tech para o cartão final 1234 em 3x.",
+                ),
+            )
+
+        val candidate = assertIs<FinancialNotificationRuleResult.Candidate>(result).extraction
+        assertEquals("R$ 299,90", candidate.amount)
+        assertEquals("expense", candidate.transactionType)
+        assertEquals("CREDIT", candidate.accountOrPaymentMethod)
+        assertEquals("Loja Tech", candidate.description)
+        assertEquals(1, candidate.installmentIndex)
+        assertEquals(3, candidate.installmentTotal)
+    }
+
+    @Test
+    fun detectsPixSentAndReceivedAccurately() {
+        val sent =
+            engine.evaluate(
+                FinancialNotificationText(
+                    sourcePackage = "com.nu.production",
+                    title = "Pix enviado",
+                    text = "Você pagou R$ 150,00 via Pix para Padaria Central.",
+                ),
+            )
+        val sentExtraction = assertIs<FinancialNotificationRuleResult.Candidate>(sent).extraction
+        assertEquals("expense", sentExtraction.transactionType)
+        assertEquals("PIX", sentExtraction.accountOrPaymentMethod)
+        assertEquals("Padaria Central", sentExtraction.description)
+
+        val received =
+            engine.evaluate(
+                FinancialNotificationText(
+                    sourcePackage = "com.nu.production",
+                    title = "Pix recebido",
+                    text = "Você recebeu um Pix de R$ 2.500,00 de Empresa XYZ.",
+                ),
+            )
+        val receivedExtraction = assertIs<FinancialNotificationRuleResult.Candidate>(received).extraction
+        assertEquals("income", receivedExtraction.transactionType)
+        assertEquals("PIX", receivedExtraction.accountOrPaymentMethod)
+    }
 }
