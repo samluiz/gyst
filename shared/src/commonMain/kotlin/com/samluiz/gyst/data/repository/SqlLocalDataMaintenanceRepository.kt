@@ -10,6 +10,7 @@ class SqlLocalDataMaintenanceRepository(private val holder: DatabaseHolder) : Lo
             db.transaction {
                 q.deleteAllNotificationIngestions()
                 q.deleteAllExpenseOrigins()
+                q.deleteAllOpenFinanceImportedTx()
                 q.deleteAllTransactionCandidates()
                 q.deleteAllTransactionImportSessions()
                 q.deleteAllAdvisorConversations()

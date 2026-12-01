@@ -2,6 +2,7 @@ package com.samluiz.gyst.presentation
 
 import com.samluiz.gyst.domain.export.LedgerCsvExporter
 import com.samluiz.gyst.domain.model.*
+import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.repository.*
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.service.AdvisorService
@@ -16,14 +17,18 @@ import com.samluiz.gyst.domain.usecase.*
 import com.samluiz.gyst.logging.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -57,6 +62,7 @@ class MainStore(
     private val settingsRepository: SettingsRepository,
     private val googleAuthSyncService: GoogleAuthSyncService,
     private val googleSheetsSyncService: GoogleSheetsSyncService? = null,
+    private val openFinanceSyncService: OpenFinanceSyncService? = null,
     private val appUpdateService: AppUpdateService,
     private val advisorService: AdvisorService,
     private val ledgerExportService: LedgerExportService = UnsupportedLedgerExportService(),
@@ -74,10 +80,13 @@ class MainStore(
 ) {
     private companion object {
         const val TAG = "MainStore"
+        const val OPEN_FINANCE_LIVE_POLL_MS = 3L * 60_000L
+        const val OPEN_FINANCE_LIVE_MIN_INTERVAL_SEC = 180L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val actionMutex = Mutex()
+    private var openFinanceLiveSyncJob: Job? = null
 
     private val _state = MutableStateFlow(MainState())
     val state: StateFlow<MainState> = _state.asStateFlow()
@@ -124,6 +133,30 @@ class MainStore(
                 }
             }
         }
+        openFinanceSyncService?.let { ofService ->
+            scope.launch {
+                ofService.state.collectLatest { openFinance ->
+                    _state.update { it.copy(openFinance = openFinance) }
+                    updateOpenFinanceLiveSyncLoop(
+                        enabled = openFinance.config.isConfigured && openFinance.config.liveAutoSyncEnabled,
+                    )
+                }
+            }
+            scope.launch {
+                ofService.importRevision.drop(1).collectLatest {
+                    refreshInternal(showSkeleton = false)
+                    val sheets = googleSheetsSyncService
+                    if (
+                        sheets != null &&
+                        googleAuthSyncService.state.value.isSignedIn &&
+                        sheets.state.value.autoSyncEnabled
+                    ) {
+                        val lang = _state.value.language.takeIf { it == "pt" || it == "en" } ?: "pt"
+                        runCatching { sheets.syncNow(languageCode = lang, interactive = false) }
+                    }
+                }
+            }
+        }
         scope.launch {
             appUpdateService.state.collectLatest { update ->
                 _state.update { it.copy(appUpdate = update) }
@@ -160,6 +193,12 @@ class MainStore(
             scope.launch {
                 runCatching { googleSheetsSyncService?.initialize() }
                     .onFailure { AppLogger.e(TAG, "Google Sheets initialization failed", it) }
+            }
+            scope.launch {
+                runCatching {
+                    openFinanceSyncService?.initialize()
+                    openFinanceSyncService?.syncIfLiveEnabled()
+                }.onFailure { AppLogger.e(TAG, "Open Finance initialization failed", it) }
             }
             scope.launch {
                 runCatching { appUpdateService.checkForUpdates(silent = true) }
@@ -354,6 +393,53 @@ class MainStore(
         }
     }
 
+    fun syncOpenFinance(
+        forceRefreshUpstream: Boolean = false,
+        successMessage: String? = null,
+    ) {
+        scope.launchSafely(serialized = false) {
+            val service = openFinanceSyncService ?: return@launchSafely
+            val ok = service.syncNow(forceRefreshUpstream = forceRefreshUpstream, silent = false)
+            if (ok && successMessage != null && service.state.value.pendingReview.isEmpty()) {
+                _state.update { it.copy(infoMessage = successMessage) }
+            }
+        }
+    }
+
+    fun setOpenFinanceAutoImport(enabled: Boolean) {
+        scope.launchSafely(serialized = false) {
+            openFinanceSyncService?.setAutoImportWithoutReview(enabled)
+        }
+    }
+
+    fun setOpenFinanceLiveAutoSync(enabled: Boolean) {
+        scope.launchSafely(serialized = false) {
+            val service = openFinanceSyncService ?: return@launchSafely
+            service.setLiveAutoSyncEnabled(enabled)
+            if (enabled) {
+                service.syncIfLiveEnabled(minIntervalSeconds = 0L)
+            }
+        }
+    }
+
+    private fun updateOpenFinanceLiveSyncLoop(enabled: Boolean) {
+        if (!enabled) {
+            openFinanceLiveSyncJob?.cancel()
+            openFinanceLiveSyncJob = null
+            return
+        }
+        if (openFinanceLiveSyncJob?.isActive == true) return
+        val service = openFinanceSyncService ?: return
+        openFinanceLiveSyncJob =
+            scope.launch {
+                while (isActive) {
+                    delay(OPEN_FINANCE_LIVE_POLL_MS)
+                    runCatching { service.syncIfLiveEnabled(minIntervalSeconds = OPEN_FINANCE_LIVE_MIN_INTERVAL_SEC) }
+                        .onFailure { AppLogger.w(TAG, "Live Open Finance poll skipped: ${it.message}") }
+                }
+            }
+    }
+
     fun restoreFromGoogleDrive(overwriteLocal: Boolean) {
         scope.launchSafely(allowDuringBlocking = true) {
             syncActions.restoreFromGoogleDrive(
@@ -368,6 +454,7 @@ class MainStore(
             _state.update { it.copy(isLoading = true) }
             persistentRuntimeCoordinator.resetLocalData()
             googleAuthSyncService.initialize()
+            openFinanceSyncService?.clearCredentials()
             refreshInternal(showSkeleton = true)
         }
     }

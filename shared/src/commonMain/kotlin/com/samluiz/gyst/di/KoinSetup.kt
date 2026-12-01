@@ -4,8 +4,13 @@ import com.samluiz.gyst.data.advisor.OpenAiCompatibleAdvisorService
 import com.samluiz.gyst.data.advisor.OpenAiCompatibleProviderClient
 import com.samluiz.gyst.data.importer.DefaultImageImportService
 import com.samluiz.gyst.data.importer.DefaultStatementImportService
+import com.samluiz.gyst.data.openfinance.DefaultOpenFinanceSyncService
+import com.samluiz.gyst.data.openfinance.PluggyOpenFinanceClient
 import com.samluiz.gyst.data.repository.*
 import com.samluiz.gyst.data.sync.DefaultGoogleSheetsSyncService
+import com.samluiz.gyst.domain.openfinance.OpenFinanceProvider
+import com.samluiz.gyst.domain.openfinance.OpenFinanceRepository
+import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.repository.*
 import com.samluiz.gyst.domain.service.AdvisorService
 import com.samluiz.gyst.domain.service.AiProviderClient
@@ -46,6 +51,20 @@ private val sharedModule =
         single<CandidateApprovalRepository> { SqlCandidateApprovalRepository(get()) }
         single<NotificationIngestionRepository> { SqlNotificationIngestionRepository(get()) }
         single<MonitoredApplicationRepository> { SqlMonitoredApplicationRepository(get()) }
+        single<OpenFinanceRepository> { SqlOpenFinanceRepository(get()) }
+        single<OpenFinanceProvider> { PluggyOpenFinanceClient() }
+        single<OpenFinanceSyncService> {
+            DefaultOpenFinanceSyncService(
+                provider = get(),
+                secretStore = get(),
+                settingsRepository = get(),
+                openFinanceRepository = get(),
+                categoryRepository = get(),
+                creditCardRepository = get(),
+                expenseRepository = get(),
+                incomeRepository = get(),
+            )
+        }
         single<AiProviderClient> { OpenAiCompatibleProviderClient() }
         single<ImageImportService> {
             DefaultImageImportService(
@@ -130,6 +149,7 @@ private val sharedModule =
                 settingsRepository = get(),
                 googleAuthSyncService = get(),
                 googleSheetsSyncService = get(),
+                openFinanceSyncService = get(),
                 appUpdateService = get(),
                 advisorService = get(),
                 ledgerExportService = get(),

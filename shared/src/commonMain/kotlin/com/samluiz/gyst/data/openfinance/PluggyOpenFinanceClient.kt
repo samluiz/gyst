@@ -1,0 +1,325 @@
+package com.samluiz.gyst.data.openfinance
+
+import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
+import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
+import com.samluiz.gyst.domain.openfinance.OpenFinanceDirection
+import com.samluiz.gyst.domain.openfinance.OpenFinanceErrorCode
+import com.samluiz.gyst.domain.openfinance.OpenFinanceItemInfo
+import com.samluiz.gyst.domain.openfinance.OpenFinanceProvider
+import com.samluiz.gyst.domain.openfinance.OpenFinanceProviderException
+import com.samluiz.gyst.domain.openfinance.OpenFinanceProviderId
+import com.samluiz.gyst.domain.openfinance.OpenFinanceTransaction
+import com.samluiz.gyst.domain.openfinance.parseExactJsonDecimalToCents
+import com.samluiz.gyst.logging.AppLogger
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.parameter
+import io.ktor.client.request.patch
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.http.isSuccess
+import kotlinx.datetime.LocalDate
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlin.math.abs
+
+/**
+ * Shared Ktor client for Pluggy Open Finance API (`https://api.pluggy.ai`), supporting personal
+ * BYOK credentials from Meu Pluggy (`clientId`, `clientSecret`, and `itemIds`).
+ */
+class PluggyOpenFinanceClient(
+    private val httpClient: HttpClient =
+        HttpClient {
+            install(HttpTimeout) {
+                connectTimeoutMillis = 15_000
+                requestTimeoutMillis = 45_000
+                socketTimeoutMillis = 30_000
+            }
+        },
+    private val baseUrl: String = DEFAULT_BASE_URL,
+) : OpenFinanceProvider {
+    override val id: OpenFinanceProviderId = OpenFinanceProviderId.PLUGGY
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    override suspend fun authenticate(
+        clientId: String,
+        clientSecret: String,
+    ): String {
+        val payload =
+            buildJsonObject {
+                put("clientId", clientId.trim())
+                put("clientSecret", clientSecret.trim())
+            }
+        val response =
+            httpClient.post("$baseUrl/auth") {
+                header(HttpHeaders.Accept, "application/json")
+                contentType(ContentType.Application.Json)
+                setBody(payload.toString())
+            }
+        val body = response.bodyAsText()
+        if (!response.status.isSuccess()) {
+            throw classifyHttpError(response.status, body, isAuthCall = true)
+        }
+        val root = json.parseToJsonElement(body).jsonObject
+        val apiKey = root["apiKey"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+        return apiKey
+            ?: throw OpenFinanceProviderException(
+                OpenFinanceErrorCode.API_ERROR,
+                "Pluggy auth response missing apiKey",
+            )
+    }
+
+    override suspend fun fetchItem(
+        apiKey: String,
+        itemId: String,
+    ): OpenFinanceItemInfo {
+        val response =
+            httpClient.get("$baseUrl/items/${itemId.trim()}") {
+                header(HEADER_API_KEY, apiKey)
+                header(HttpHeaders.Accept, "application/json")
+            }
+        val body = response.bodyAsText()
+        if (!response.status.isSuccess()) {
+            throw classifyHttpError(response.status, body, isAuthCall = false)
+        }
+        val root = json.parseToJsonElement(body).jsonObject
+        val status = root["status"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val executionStatus = root["executionStatus"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (
+            status.equals("LOGIN_ERROR", ignoreCase = true) ||
+            executionStatus.equals("USER_AUTHORIZATION_EXPIRED", ignoreCase = true) ||
+            executionStatus.equals("USER_AUTHORIZATION_REVOKED", ignoreCase = true)
+        ) {
+            AppLogger.w(TAG, "Pluggy item $itemId requires consent renewal ($status / $executionStatus)")
+        }
+        val institutionName =
+            root["connector"]
+                ?.asObjectOrNull()
+                ?.get("name")
+                ?.jsonPrimitive
+                ?.contentOrNull
+                ?.takeIf(String::isNotBlank)
+                ?: itemId.take(8)
+        return OpenFinanceItemInfo(
+            itemId = root["id"]?.jsonPrimitive?.contentOrNull ?: itemId,
+            institutionName = institutionName,
+            status = status.ifBlank { "UPDATED" },
+            lastUpdatedAtIso = root["lastUpdatedAt"]?.jsonPrimitive?.contentOrNull,
+        )
+    }
+
+    override suspend fun fetchAccounts(
+        apiKey: String,
+        item: OpenFinanceItemInfo,
+    ): List<OpenFinanceAccount> {
+        val response =
+            httpClient.get("$baseUrl/accounts") {
+                header(HEADER_API_KEY, apiKey)
+                header(HttpHeaders.Accept, "application/json")
+                parameter("itemId", item.itemId)
+            }
+        val body = response.bodyAsText()
+        if (!response.status.isSuccess()) {
+            throw classifyHttpError(response.status, body, isAuthCall = false)
+        }
+        val root = json.parseToJsonElement(body).jsonObject
+        val results = root["results"]?.jsonArray ?: return emptyList()
+        return results.mapNotNull { element ->
+            val obj = element.asObjectOrNull() ?: return@mapNotNull null
+            val accountId = obj["id"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val rawType = obj["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val accountType =
+                when (rawType.uppercase()) {
+                    "BANK" -> OpenFinanceAccountType.BANK
+                    "CREDIT" -> OpenFinanceAccountType.CREDIT
+                    else -> OpenFinanceAccountType.OTHER
+                }
+            val marketingName = obj["marketingName"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+            val rawName = obj["name"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+            val displayName = marketingName ?: rawName ?: item.institutionName
+            val balanceCents = obj["balance"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+            OpenFinanceAccount(
+                id = accountId,
+                itemId = item.itemId,
+                institutionName = item.institutionName,
+                name = displayName,
+                number = obj["number"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank),
+                type = accountType,
+                balanceCents = balanceCents,
+                currencyCode = obj["currencyCode"]?.jsonPrimitive?.contentOrNull ?: "BRL",
+            )
+        }
+    }
+
+    override suspend fun fetchTransactions(
+        apiKey: String,
+        account: OpenFinanceAccount,
+        fromDate: LocalDate,
+        toDate: LocalDate,
+    ): List<OpenFinanceTransaction> {
+        val collected = mutableListOf<OpenFinanceTransaction>()
+        var page = 1
+        var totalPages = 1
+        while (page <= totalPages && page <= MAX_PAGES_PER_ACCOUNT) {
+            val response =
+                httpClient.get("$baseUrl/transactions") {
+                    header(HEADER_API_KEY, apiKey)
+                    header(HttpHeaders.Accept, "application/json")
+                    parameter("accountId", account.id)
+                    parameter("from", fromDate.toString())
+                    parameter("to", toDate.toString())
+                    parameter("pageSize", PAGE_SIZE)
+                    parameter("page", page)
+                }
+            val body = response.bodyAsText()
+            if (!response.status.isSuccess()) {
+                throw classifyHttpError(response.status, body, isAuthCall = false)
+            }
+            val root = json.parseToJsonElement(body).jsonObject
+            totalPages = (root["totalPages"]?.asPrimitiveOrNull()?.intOrNull ?: 1).coerceAtLeast(1)
+            val results = root["results"]?.jsonArray.orEmpty()
+            results.forEach { element ->
+                parseTransaction(element, account)?.let(collected::add)
+            }
+            page++
+        }
+        return collected
+    }
+
+    override suspend fun requestItemRefresh(
+        apiKey: String,
+        itemId: String,
+    ) {
+        runCatching {
+            val response =
+                httpClient.patch("$baseUrl/items/${itemId.trim()}") {
+                    header(HEADER_API_KEY, apiKey)
+                    header(HttpHeaders.Accept, "application/json")
+                    contentType(ContentType.Application.Json)
+                    setBody("{}")
+                }
+            if (!response.status.isSuccess()) {
+                AppLogger.w(TAG, "Upstream item refresh skipped for $itemId (HTTP ${response.status.value})")
+            }
+        }.onFailure { error ->
+            AppLogger.w(TAG, "Upstream item refresh skipped for $itemId: ${error.message}")
+        }
+    }
+
+    private fun parseTransaction(
+        element: JsonElement,
+        account: OpenFinanceAccount,
+    ): OpenFinanceTransaction? {
+        val obj = element.asObjectOrNull() ?: return null
+        val txId = obj["id"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank) ?: return null
+        val rawDate = obj["date"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf { it.length >= 10 } ?: return null
+        val localDate = runCatching { LocalDate.parse(rawDate.substring(0, 10)) }.getOrNull() ?: return null
+        val rawAmount =
+            obj["amountInAccountCurrency"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+                ?: obj["amount"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+                ?: return null
+        val signedCents = parseExactJsonDecimalToCents(rawAmount) ?: return null
+        val absCents = abs(signedCents)
+        if (absCents == 0L) return null
+
+        val rawType = obj["type"]?.asPrimitiveOrNull()?.contentOrNull?.uppercase()
+        val direction =
+            when (rawType) {
+                "DEBIT" -> OpenFinanceDirection.DEBIT
+                "CREDIT" -> OpenFinanceDirection.CREDIT
+                else ->
+                    if (account.type == OpenFinanceAccountType.CREDIT) {
+                        if (signedCents >= 0L) OpenFinanceDirection.DEBIT else OpenFinanceDirection.CREDIT
+                    } else {
+                        if (signedCents < 0L) OpenFinanceDirection.DEBIT else OpenFinanceDirection.CREDIT
+                    }
+            }
+
+        val merchantObj = obj["merchant"]?.asObjectOrNull()
+        val description =
+            obj["description"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+                ?: merchantObj?.get("name")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+                ?: obj["descriptionRaw"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+                ?: account.name
+        val category =
+            obj["category"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+                ?: merchantObj?.get("category")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+        val creditMeta = obj["creditCardMetadata"]?.asObjectOrNull()
+        val installmentNumber = creditMeta?.get("installmentNumber")?.asPrimitiveOrNull()?.intOrNull
+        val totalInstallments = creditMeta?.get("totalInstallments")?.asPrimitiveOrNull()?.intOrNull
+        val status = obj["status"]?.asPrimitiveOrNull()?.contentOrNull?.ifBlank { "POSTED" } ?: "POSTED"
+
+        return OpenFinanceTransaction(
+            externalId = txId,
+            accountId = account.id,
+            itemId = account.itemId,
+            institutionName = account.institutionName,
+            accountType = account.type,
+            date = localDate,
+            description = description,
+            amountCents = absCents,
+            direction = direction,
+            status = status,
+            providerCategory = category,
+            installmentNumber = installmentNumber,
+            totalInstallments = totalInstallments,
+        )
+    }
+
+    private fun classifyHttpError(
+        status: HttpStatusCode,
+        body: String,
+        isAuthCall: Boolean,
+    ): OpenFinanceProviderException {
+        val message = extractErrorMessage(body)
+        val lower = (message ?: body).lowercase()
+        val code =
+            when {
+                status == HttpStatusCode.Unauthorized || (isAuthCall && status == HttpStatusCode.Forbidden) ->
+                    OpenFinanceErrorCode.INVALID_CREDENTIALS
+                lower.contains("authorization_expired") || lower.contains("consent") || lower.contains("login_error") ->
+                    OpenFinanceErrorCode.CONSENT_EXPIRED
+                else -> OpenFinanceErrorCode.API_ERROR
+            }
+        val detail = if (message != null) "HTTP ${status.value}: $message" else "HTTP ${status.value}"
+        AppLogger.e(TAG, "Pluggy API error ($code): $detail")
+        return OpenFinanceProviderException(code, detail)
+    }
+
+    private fun extractErrorMessage(body: String): String? =
+        runCatching {
+            val obj = json.parseToJsonElement(body).asObjectOrNull() ?: return null
+            obj["message"]?.asPrimitiveOrNull()?.contentOrNull?.take(200)
+                ?: obj["codeDescription"]?.asPrimitiveOrNull()?.contentOrNull?.take(200)
+        }.getOrNull()
+
+    private fun JsonElement.asObjectOrNull(): JsonObject? = this as? JsonObject
+
+    private fun JsonElement.asPrimitiveOrNull(): JsonPrimitive? =
+        (this as? JsonPrimitive)?.takeUnless { it.content == "null" && !it.isString }
+
+    private companion object {
+        const val TAG = "PluggyClient"
+        const val DEFAULT_BASE_URL = "https://api.pluggy.ai"
+        const val HEADER_API_KEY = "X-API-KEY"
+        const val PAGE_SIZE = 500
+        const val MAX_PAGES_PER_ACCOUNT = 10
+    }
+}

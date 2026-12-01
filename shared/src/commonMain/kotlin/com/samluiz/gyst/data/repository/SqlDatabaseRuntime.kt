@@ -28,6 +28,7 @@ private val REQUIRED_SCHEMA_TABLES =
         "notification_ingestion",
         "monitored_application",
         "expense_origin",
+        "open_finance_imported_tx",
     )
 
 interface SqlDriverFactory {

@@ -13,6 +13,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
 import com.samluiz.gyst.android.detection.TransactionSuggestionDeepLink
 import com.samluiz.gyst.app.GystRoot
+import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
 import com.samluiz.gyst.domain.service.ImageImportService
@@ -25,6 +26,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var appNavigator: AppNavigator
     private lateinit var imageImportService: ImageImportService
     private var automaticDetectionService: AutomaticTransactionDetectionService? = null
+    private var openFinanceSyncService: OpenFinanceSyncService? = null
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             automaticDetectionService?.onApplicationNotificationPermissionResult(granted)
@@ -53,6 +55,7 @@ class MainActivity : ComponentActivity() {
         koin.getOrNull<AndroidImageSourceService>()?.bind(this)
         koin.getOrNull<AndroidStatementFilePickerService>()?.bind(this)
         automaticDetectionService = koin.getOrNull()
+        openFinanceSyncService = koin.getOrNull()
         handleLaunchIntent(intent)
         setContent {
             GystRoot()
@@ -81,6 +84,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         lifecycleScope.launch(Dispatchers.Default) { imageImportService.recoverPendingSources() }
+        lifecycleScope.launch(Dispatchers.Default) {
+            runCatching { openFinanceSyncService?.syncIfLiveEnabled() }
+        }
     }
 
     override fun onStop() {

@@ -17,6 +17,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Description
@@ -85,6 +86,7 @@ internal fun DespesasTab(
     canImportStatements: Boolean = true,
     onOpenImageImport: () -> Unit,
     onOpenStatementImport: () -> Unit,
+    onOpenOpenFinance: () -> Unit = {},
 ) {
     val dialogs = remember { ExpenseDialogState() }
     val categoryById = remember(state.categories) { state.categories.associateBy { it.id } }
@@ -283,6 +285,16 @@ internal fun DespesasTab(
                                 dialogs.showAddExpenseDialog = true
                             },
                         )
+                        if (state.openFinance.config.isConfigured) {
+                            DropdownMenuItem(
+                                text = { Text(s.openFinance.menuEntry) },
+                                leadingIcon = { Icon(Icons.Default.AccountBalance, contentDescription = null) },
+                                onClick = {
+                                    addExpenseMenuExpanded = false
+                                    onOpenOpenFinance()
+                                },
+                            )
+                        }
                         if (canImportStatements) {
                             DropdownMenuItem(
                                 text = { Text(s.statementImport.menuEntry) },

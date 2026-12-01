@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
@@ -61,6 +62,10 @@ internal fun ProfileTab(
     onRestoreGoogleDrive: (Boolean) -> Unit,
     onSyncGoogleSheets: () -> Unit,
     onSetGoogleSheetsAutoSync: (Boolean) -> Unit,
+    onOpenOpenFinance: () -> Unit,
+    onSyncOpenFinance: () -> Unit,
+    onSetOpenFinanceAutoImport: (Boolean) -> Unit,
+    onSetOpenFinanceLiveSync: (Boolean) -> Unit,
     onResetLocalData: () -> Unit,
     onExportCsv: () -> Unit,
     onOpenAdvisor: () -> Unit,
@@ -187,6 +192,16 @@ internal fun ProfileTab(
                     }
                 }
             }
+        }
+        item {
+            OpenFinanceCard(
+                s = s,
+                state = state,
+                onConfigure = onOpenOpenFinance,
+                onSyncNow = onSyncOpenFinance,
+                onSetAutoImport = onSetOpenFinanceAutoImport,
+                onSetLiveSync = onSetOpenFinanceLiveSync,
+            )
         }
         if (google.isAvailable) {
             item {
@@ -517,6 +532,115 @@ private fun GoogleSheetsCard(
                 Switch(
                     checked = sheets.autoSyncEnabled,
                     onCheckedChange = onSetAutoSync,
+                    modifier = Modifier.scale(0.82f),
+                    colors = appSwitchColors(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpenFinanceCard(
+    s: AppStrings,
+    state: MainState,
+    onConfigure: () -> Unit,
+    onSyncNow: () -> Unit,
+    onSetAutoImport: (Boolean) -> Unit,
+    onSetLiveSync: (Boolean) -> Unit,
+) {
+    val ofState = state.openFinance
+    val of = s.openFinance
+    val activeAccountsCount = ofState.accounts.count { it.enabled }
+
+    PanelCard(
+        title = of.title,
+        icon = Icons.Default.AccountBalance,
+        headerTrailing = {
+            if (activeAccountsCount > 0) {
+                Text(
+                    of.accountsCount.replace("{count}", activeAccountsCount.toString()),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        },
+    ) {
+        Text(
+            of.subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        ofState.lastSyncedAtIso?.let { iso ->
+            Text(
+                "${of.lastSynced}: ${formatInstantHuman(iso, s.languageCode)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        openFinanceErrorLabel(of, ofState.lastErrorCode)?.let { message ->
+            Text(
+                message,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (ofState.config.isConfigured) {
+                CompactPrimaryButton(
+                    text = if (ofState.isSyncing) of.syncing else of.syncNow,
+                    loading = ofState.isSyncing,
+                    enabled = !ofState.isSyncing && !ofState.isConnecting,
+                    compact = true,
+                    squared = true,
+                    onClick = onSyncNow,
+                )
+            }
+            CompactPrimaryButton(
+                text = of.configure,
+                compact = true,
+                subtle = ofState.config.isConfigured,
+                squared = true,
+                onClick = onConfigure,
+            )
+        }
+        if (ofState.config.isConfigured) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    of.autoImportTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = ofState.config.autoImportWithoutReview,
+                    onCheckedChange = onSetAutoImport,
+                    modifier = Modifier.scale(0.82f),
+                    colors = appSwitchColors(),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    of.liveSyncTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = ofState.config.liveAutoSyncEnabled,
+                    onCheckedChange = onSetLiveSync,
                     modifier = Modifier.scale(0.82f),
                     colors = appSwitchColors(),
                 )

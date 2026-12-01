@@ -1,0 +1,76 @@
+package com.samluiz.gyst.domain.openfinance
+
+import com.samluiz.gyst.domain.model.PaymentMethod
+import kotlinx.coroutines.flow.StateFlow
+import kotlin.time.Instant
+
+interface OpenFinanceRepository {
+    suspend fun listImportedExternalIds(provider: OpenFinanceProviderId): Set<String>
+
+    suspend fun recordImportedTransaction(
+        externalId: String,
+        provider: OpenFinanceProviderId,
+        accountId: String,
+        targetKind: String,
+        targetId: String,
+        importedAt: Instant,
+    )
+}
+
+interface OpenFinanceSyncService {
+    val state: StateFlow<OpenFinanceSyncState>
+    val importRevision: StateFlow<Long>
+
+    suspend fun initialize()
+
+    suspend fun saveConfigAndDiscoverAccounts(
+        clientId: String,
+        clientSecret: String?,
+        itemIds: List<String>,
+        autoImportWithoutReview: Boolean,
+        liveAutoSyncEnabled: Boolean,
+    ): Boolean
+
+    suspend fun setAutoImportWithoutReview(enabled: Boolean)
+
+    suspend fun setLiveAutoSyncEnabled(enabled: Boolean)
+
+    suspend fun setAccountEnabled(
+        accountId: String,
+        enabled: Boolean,
+    )
+
+    suspend fun mapAccountCreditCard(
+        accountId: String,
+        creditCardId: String?,
+    )
+
+    suspend fun clearCredentials()
+
+    suspend fun syncNow(
+        forceRefreshUpstream: Boolean = false,
+        silent: Boolean = false,
+    ): Boolean
+
+    /** Runs a throttled silent sync when live auto-sync is enabled. */
+    suspend fun syncIfLiveEnabled(minIntervalSeconds: Long = 300L): Boolean
+
+    fun toggleReviewItem(externalId: String)
+
+    fun setAllReviewItemsSelected(selected: Boolean)
+
+    fun updateReviewItemCategory(
+        externalId: String,
+        categoryId: String,
+    )
+
+    fun updateReviewItemPaymentMethod(
+        externalId: String,
+        method: PaymentMethod,
+        creditCardId: String? = null,
+    )
+
+    suspend fun importSelectedReviewItems(): Boolean
+
+    fun dismissPendingReview()
+}

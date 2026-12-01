@@ -74,6 +74,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.service.AppUpdateState
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
 import com.samluiz.gyst.domain.service.GoogleSyncErrorCode
@@ -103,6 +104,7 @@ fun GystRoot() {
     val navigator: AppNavigator = koinInject()
     val imageImportService: ImageImportService = koinInject()
     val statementImportService: StatementImportService = koinInject()
+    val openFinanceSyncService: OpenFinanceSyncService = koinInject()
     val automaticDetectionService: AutomaticTransactionDetectionService = koinInject()
     val state by store.state.collectAsState()
     val navigation by navigator.state.collectAsState()
@@ -114,6 +116,7 @@ fun GystRoot() {
     val isFullScreenDestination =
         navigation.destination is AppDestination.ImageImport ||
             navigation.destination is AppDestination.StatementImport ||
+            navigation.destination is AppDestination.OpenFinance ||
             navigation.destination is AppDestination.DetectionSettings ||
             navigation.destination is AppDestination.PendingSuggestions ||
             navigation.destination is AppDestination.SuggestionReview
@@ -254,6 +257,23 @@ fun GystRoot() {
                                                 onBack = { navigator.back() },
                                                 onImportCompleted = store::refresh,
                                             )
+                                        AppDestination.OpenFinance ->
+                                            OpenFinanceRoute(
+                                                s = s,
+                                                service = openFinanceSyncService,
+                                                categories = state.categories,
+                                                creditCards = state.creditCards,
+                                                onBack = { navigator.back() },
+                                                onSetAutoImport = store::setOpenFinanceAutoImport,
+                                                onSetLiveSync = store::setOpenFinanceLiveAutoSync,
+                                                onSyncNow = {
+                                                    store.syncOpenFinance(
+                                                        forceRefreshUpstream = true,
+                                                        successMessage = s.openFinance.syncDoneInfo,
+                                                    )
+                                                },
+                                                onImportCompleted = store::refresh,
+                                            )
                                         AppDestination.DetectionSettings ->
                                             AutomaticDetectionSettingsRoute(
                                                 s = s,
@@ -345,6 +365,17 @@ fun GystRoot() {
                                                         onOpenStatementImport = {
                                                             navigator.navigate(AppDestination.StatementImport)
                                                         },
+                                                        onOpenOpenFinance = {
+                                                            if (state.openFinance.config.autoImportWithoutReview) {
+                                                                store.syncOpenFinance(
+                                                                    forceRefreshUpstream = true,
+                                                                    successMessage = s.openFinance.syncDoneInfo,
+                                                                )
+                                                            } else {
+                                                                navigator.navigate(AppDestination.OpenFinance)
+                                                                store.syncOpenFinance(forceRefreshUpstream = true)
+                                                            }
+                                                        },
                                                     )
                                                 MainTab.PLANNING ->
                                                     PlanningTab(
@@ -383,6 +414,22 @@ fun GystRoot() {
                                                             )
                                                         },
                                                         onSetGoogleSheetsAutoSync = store::setGoogleSheetsAutoSync,
+                                                        onOpenOpenFinance = {
+                                                            navigator.navigate(AppDestination.OpenFinance)
+                                                        },
+                                                        onSyncOpenFinance = {
+                                                            if (state.openFinance.config.autoImportWithoutReview) {
+                                                                store.syncOpenFinance(
+                                                                    forceRefreshUpstream = true,
+                                                                    successMessage = s.openFinance.syncDoneInfo,
+                                                                )
+                                                            } else {
+                                                                navigator.navigate(AppDestination.OpenFinance)
+                                                                store.syncOpenFinance(forceRefreshUpstream = true)
+                                                            }
+                                                        },
+                                                        onSetOpenFinanceAutoImport = store::setOpenFinanceAutoImport,
+                                                        onSetOpenFinanceLiveSync = store::setOpenFinanceLiveAutoSync,
                                                         onResetLocalData = store::resetLocalData,
                                                         onExportCsv = {
                                                             store.exportCurrentMonthCsv(s.replan.exportCsvDone)

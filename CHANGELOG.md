@@ -2,6 +2,16 @@
 
 All notable changes are documented here. Versions follow Semantic Versioning.
 
+## [2.2.0] - 2026-12-01
+
+### Added
+
+- **Open Finance BYOK (Meu Pluggy):** connect personal Brazilian bank accounts and credit cards directly from the app using your own Pluggy `Client ID`, `Client Secret` (stored exclusively in hardware/OS encrypted local secret storage, never backed up to Drive), and `Item ID`s.
+- Automatic account discovery (`BANK` and `CREDIT`) with per-account enable toggles and 1-tap linking of credit card accounts to Gyst `CreditCard` entries.
+- **Import directly without review** toggle (auto-imports new expenses and inflows while skipping `externalId` duplicates, heuristic duplicates, and credit-card bill-payment noise) alongside manual review mode.
+- **Keep updated in real time** toggle that syncs automatically on app launch, Android foreground resume, and every 3 minutes while open (and triggers Google Sheets auto-sync when enabled).
+- SQLDelight schema v10 (`9.sqm`) adding `open_finance_imported_tx` for idempotent cross-device deduplication.
+
 ## [2.1.3] - 2026-12-01
 
 ### Fixed

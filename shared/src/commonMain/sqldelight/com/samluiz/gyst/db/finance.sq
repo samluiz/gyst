@@ -334,6 +334,15 @@ CREATE TABLE expense_origin (
     FOREIGN KEY (import_session_id) REFERENCES transaction_import_session(id) ON DELETE SET NULL
 );
 
+CREATE TABLE open_finance_imported_tx (
+    external_id TEXT NOT NULL PRIMARY KEY,
+    provider_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    target_kind TEXT NOT NULL CHECK(target_kind IN ('EXPENSE', 'INCOME')),
+    target_id TEXT NOT NULL,
+    imported_at TEXT NOT NULL
+);
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_budget_month_year_month_unique
 ON budget_month(year_month);
 
@@ -421,6 +430,9 @@ ON notification_ingestion(candidate_id);
 
 CREATE INDEX IF NOT EXISTS idx_expense_origin_fingerprint
 ON expense_origin(transaction_fingerprint);
+
+CREATE INDEX IF NOT EXISTS idx_open_finance_imported_provider
+ON open_finance_imported_tx(provider_id, account_id);
 
 selectAllCategories:
 SELECT * FROM category ORDER BY name;
@@ -1295,3 +1307,15 @@ DELETE FROM category;
 
 deleteAllSettings:
 DELETE FROM app_setting;
+
+insertOpenFinanceImportedTx:
+INSERT OR IGNORE INTO open_finance_imported_tx(
+    external_id, provider_id, account_id, target_kind, target_id, imported_at
+)
+VALUES (?, ?, ?, ?, ?, ?);
+
+selectOpenFinanceImportedIdsByProvider:
+SELECT external_id FROM open_finance_imported_tx WHERE provider_id = ?;
+
+deleteAllOpenFinanceImportedTx:
+DELETE FROM open_finance_imported_tx;

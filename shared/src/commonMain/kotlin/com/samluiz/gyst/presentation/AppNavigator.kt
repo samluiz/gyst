@@ -22,6 +22,8 @@ sealed interface AppDestination {
 
     data object StatementImport : AppDestination
 
+    data object OpenFinance : AppDestination
+
     data object DetectionSettings : AppDestination
 
     data object PendingSuggestions : AppDestination

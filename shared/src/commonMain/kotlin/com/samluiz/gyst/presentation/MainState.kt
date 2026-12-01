@@ -1,6 +1,7 @@
 package com.samluiz.gyst.presentation
 
 import com.samluiz.gyst.domain.model.*
+import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncState
 import com.samluiz.gyst.domain.service.AdvisorState
 import com.samluiz.gyst.domain.service.AppUpdateState
 import com.samluiz.gyst.domain.service.GoogleSheetsSyncState
@@ -38,6 +39,7 @@ data class MainState(
             isSignedIn = false,
         ),
     val googleSheets: GoogleSheetsSyncState = GoogleSheetsSyncState(),
+    val openFinance: OpenFinanceSyncState = OpenFinanceSyncState(),
     val appUpdate: AppUpdateState =
         AppUpdateState(
             isAvailable = false,

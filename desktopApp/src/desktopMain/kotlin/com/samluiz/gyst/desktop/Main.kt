@@ -282,6 +282,7 @@ private fun hasCurrentSchema(dbPath: Path): Boolean {
             "notification_ingestion",
             "monitored_application",
             "expense_origin",
+            "open_finance_imported_tx",
         )
     return hasTablesAndExpenseColumns(dbPath, currentTables)
 }
