@@ -99,16 +99,75 @@ internal object GoogleSheetsFormatting {
         )
     }
 
+    private val SEMICOLON_LOCALE_LANGUAGES =
+        setOf(
+            "pt",
+            "fr",
+            "de",
+            "it",
+            "nl",
+            "pl",
+            "ru",
+            "tr",
+            "cs",
+            "da",
+            "fi",
+            "hu",
+            "nb",
+            "nn",
+            "no",
+            "ro",
+            "sk",
+            "sv",
+            "uk",
+            "vi",
+            "id",
+            "el",
+            "bg",
+            "hr",
+            "sl",
+            "sr",
+            "et",
+            "lv",
+            "lt",
+            "ca",
+            "eu",
+            "gl",
+            "is",
+            "af",
+        )
+    private val COMMA_SPANISH_REGIONS =
+        setOf("mx", "us", "gt", "hn", "ni", "pa", "pe", "pr", "do", "sv", "cr", "419")
+
+    fun formulaArgumentSeparatorForLocale(
+        spreadsheetLocale: String?,
+        fallbackLanguageCode: String,
+    ): String {
+        val effective =
+            spreadsheetLocale?.takeIf(String::isNotBlank)
+                ?: if (fallbackLanguageCode.lowercase().startsWith("pt")) "pt_BR" else "en_US"
+        val normalized = effective.lowercase().replace('-', '_')
+        val parts = normalized.split('_')
+        val lang = parts.firstOrNull().orEmpty()
+        val region = parts.getOrNull(1).orEmpty()
+        return when {
+            lang == "es" -> if (region in COMMA_SPANISH_REGIONS) "," else ";"
+            lang in SEMICOLON_LOCALE_LANGUAGES -> ";"
+            else -> ","
+        }
+    }
+
     fun appendTabDataAndStyleRequests(
         requests: JsonArrayBuilder,
         sheetId: Int,
         tab: ManagedSheetTab,
+        formulaArgSeparator: String = ",",
     ) {
         val colCount = tab.rows.firstOrNull()?.size ?: 1
         val rowCount = tab.rows.size.coerceAtLeast(1)
 
         requests.add(sheetPropertiesRequest(sheetId, tab))
-        requests.add(updateCellsRequest(sheetId, tab))
+        requests.add(updateCellsRequest(sheetId, tab, formulaArgSeparator))
 
         if (tab.role == SheetTabRole.SUMMARY) {
             appendSummaryChromeRequests(requests, sheetId)
@@ -165,6 +224,7 @@ internal object GoogleSheetsFormatting {
     private fun updateCellsRequest(
         sheetId: Int,
         tab: ManagedSheetTab,
+        formulaArgSeparator: String,
     ): JsonObject {
         val dataStart = tab.headerRowIndex + 1
         return buildJsonObject {
@@ -181,7 +241,7 @@ internal object GoogleSheetsFormatting {
                             buildJsonObject {
                                 putJsonArray("values") {
                                     cells.forEachIndexed { colIdx, cell ->
-                                        add(cellDataJson(tab, rowIdx, colIdx, dataStart, cell))
+                                        add(cellDataJson(tab, rowIdx, colIdx, dataStart, cell, formulaArgSeparator))
                                     }
                                 }
                             },
@@ -199,6 +259,7 @@ internal object GoogleSheetsFormatting {
         colIdx: Int,
         dataStart: Int,
         cell: SheetCell,
+        formulaArgSeparator: String,
     ): JsonObject =
         buildJsonObject {
             putJsonObject("userEnteredValue") {
@@ -213,7 +274,7 @@ internal object GoogleSheetsFormatting {
                             "numberValue",
                             localDateToSheetsSerial(LocalDate(cell.yearMonth.year, cell.yearMonth.month, 1)),
                         )
-                    is SheetCell.Formula -> put("formulaValue", cell.expression)
+                    is SheetCell.Formula -> put("formulaValue", cell.render(formulaArgSeparator))
                 }
             }
             put("userEnteredFormat", cellFormatJson(tab, rowIdx, colIdx, dataStart))

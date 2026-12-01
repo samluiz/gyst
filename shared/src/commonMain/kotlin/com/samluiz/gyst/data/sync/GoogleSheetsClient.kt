@@ -75,6 +75,11 @@ class GoogleSheetsClient(
             }
 
         val pt = workbook.languageCode.lowercase().startsWith("pt")
+        val formulaArgSeparator =
+            GoogleSheetsFormatting.formulaArgumentSeparatorForLocale(
+                spreadsheetLocale = spreadsheet.properties?.locale,
+                fallbackLanguageCode = workbook.languageCode,
+            )
         val coreRequests =
             buildJsonArray {
                 workbook.tabs.forEach { tab ->
@@ -98,6 +103,7 @@ class GoogleSheetsClient(
                         requests = this,
                         sheetId = sheetId,
                         tab = tab,
+                        formulaArgSeparator = formulaArgSeparator,
                     )
                 }
             }
@@ -162,7 +168,7 @@ class GoogleSheetsClient(
                 header(HttpHeaders.Accept, "application/json")
                 parameter(
                     "fields",
-                    "spreadsheetId,spreadsheetUrl," +
+                    "spreadsheetId,spreadsheetUrl,properties(locale)," +
                         "sheets(properties(sheetId,title,gridProperties(rowCount,columnCount))," +
                         "charts(chartId),conditionalFormats,basicFilter)",
                 )
@@ -306,7 +312,13 @@ private data class GoogleApiErrorBody(
 private data class SpreadsheetResponse(
     val spreadsheetId: String,
     val spreadsheetUrl: String? = null,
+    val properties: SpreadsheetPropertiesResponse? = null,
     val sheets: List<SheetEntry> = emptyList(),
+)
+
+@Serializable
+private data class SpreadsheetPropertiesResponse(
+    val locale: String? = null,
 )
 
 @Serializable

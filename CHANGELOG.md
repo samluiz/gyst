@@ -2,6 +2,12 @@
 
 All notable changes are documented here. Versions follow Semantic Versioning.
 
+## [2.1.3] - 2026-12-01
+
+### Fixed
+
+- Fixed `#ERROR!` in multi-argument Google Sheets formulas (`Poupança (%)` in `Resumo`, `% Histórico` in `Categorias`, and `Total Ativos` `SUMIF` in `Compromissos`) by detecting the target spreadsheet's `properties.locale` and emitting `;` argument separators on comma-decimal locales (`pt_BR`, `de_DE`, `fr_FR`, etc.) and `,` on dot-decimal locales (`en_US`, etc.).
+
 ## [2.1.2] - 2026-12-01
 
 ### Fixed

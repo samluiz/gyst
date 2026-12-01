@@ -26,8 +26,32 @@ sealed interface SheetCell {
 
     data class MonthDate(val yearMonth: YearMonth) : SheetCell
 
-    /** Canonical English/US-syntax formula written via updateCells formulaValue (locale-safe). */
-    data class Formula(val expression: String) : SheetCell
+    /**
+     * Locale-safe formula cell. Multi-argument functions (e.g. `IF`, `SUMIF`) render with `;` on
+     * comma-decimal spreadsheets (`pt_BR`, `de_DE`, `fr_FR`, etc.) and `,` on dot-decimal locales
+     * (`en_US`, etc.).
+     */
+    data class Formula(
+        val functionName: String? = null,
+        val arguments: List<String> = emptyList(),
+        val rawExpression: String? = null,
+    ) : SheetCell {
+        fun render(argSeparator: String): String =
+            when {
+                rawExpression != null -> rawExpression
+                functionName != null -> "=$functionName(${arguments.joinToString(argSeparator)})"
+                else -> ""
+            }
+
+        companion object {
+            fun raw(expression: String): Formula = Formula(rawExpression = expression)
+
+            fun call(
+                functionName: String,
+                vararg arguments: String,
+            ): Formula = Formula(functionName = functionName, arguments = arguments.toList())
+        }
+    }
 }
 
 data class SheetRgbColor(
@@ -156,11 +180,11 @@ object GoogleSheetsSnapshotBuilder {
         val kpiValues =
             if (nonEmpty.isNotEmpty()) {
                 listOf(
-                    SheetCell.Formula("=B$currentRowNum"),
+                    SheetCell.Formula.raw("=B$currentRowNum"),
                     SheetCell.Text(""),
-                    SheetCell.Formula("=C$currentRowNum+D$currentRowNum"),
+                    SheetCell.Formula.raw("=C$currentRowNum+D$currentRowNum"),
                     SheetCell.Text(""),
-                    SheetCell.Formula("=E$currentRowNum"),
+                    SheetCell.Formula.raw("=E$currentRowNum"),
                     SheetCell.Text(""),
                 )
             } else {
@@ -190,7 +214,7 @@ object GoogleSheetsSnapshotBuilder {
                     SheetCell.CurrencyCents(summary.spentTotalCents),
                     SheetCell.CurrencyCents(summary.commitmentsCents),
                     SheetCell.CurrencyCents(summary.remainingTotalCents),
-                    SheetCell.Formula("=IF(B$rowNum>0,E$rowNum/B$rowNum,0)"),
+                    SheetCell.Formula.call("IF", "B$rowNum>0", "E$rowNum/B$rowNum", "0"),
                 )
             }
 
@@ -213,11 +237,11 @@ object GoogleSheetsSnapshotBuilder {
                 val totalRow =
                     listOf(
                         SheetCell.Text(if (pt) "Total" else "Total"),
-                        SheetCell.Formula("=SUM(B$firstDataRowNum:B$lastDataRowNum)"),
-                        SheetCell.Formula("=SUM(C$firstDataRowNum:C$lastDataRowNum)"),
-                        SheetCell.Formula("=SUM(D$firstDataRowNum:D$lastDataRowNum)"),
-                        SheetCell.Formula("=SUM(E$firstDataRowNum:E$lastDataRowNum)"),
-                        SheetCell.Formula("=IF(B$totalRowNum>0,E$totalRowNum/B$totalRowNum,0)"),
+                        SheetCell.Formula.call("SUM", "B$firstDataRowNum:B$lastDataRowNum"),
+                        SheetCell.Formula.call("SUM", "C$firstDataRowNum:C$lastDataRowNum"),
+                        SheetCell.Formula.call("SUM", "D$firstDataRowNum:D$lastDataRowNum"),
+                        SheetCell.Formula.call("SUM", "E$firstDataRowNum:E$lastDataRowNum"),
+                        SheetCell.Formula.call("IF", "B$totalRowNum>0", "E$totalRowNum/B$totalRowNum", "0"),
                     )
                 topRows + dataRows + listOf(totalRow)
             } else {
@@ -350,7 +374,7 @@ object GoogleSheetsSnapshotBuilder {
                     SheetCell.Text(item.name),
                     SheetCell.CurrencyCents(item.currentMonthCents),
                     SheetCell.CurrencyCents(item.totalCents),
-                    SheetCell.Formula("=IF(C\$$totalRowNum>0,C$rowNum/C\$$totalRowNum,0)"),
+                    SheetCell.Formula.call("IF", "C\$$totalRowNum>0", "C$rowNum/C\$$totalRowNum", "0"),
                     SheetCell.Integer(item.count),
                 )
             }
@@ -360,10 +384,10 @@ object GoogleSheetsSnapshotBuilder {
                 val totalRow =
                     listOf(
                         SheetCell.Text("Total"),
-                        SheetCell.Formula("=SUM(B2:B$lastDataRowNum)"),
-                        SheetCell.Formula("=SUM(C2:C$lastDataRowNum)"),
-                        SheetCell.Formula("=IF(C$totalRowNum>0,1,0)"),
-                        SheetCell.Formula("=SUM(E2:E$lastDataRowNum)"),
+                        SheetCell.Formula.call("SUM", "B2:B$lastDataRowNum"),
+                        SheetCell.Formula.call("SUM", "C2:C$lastDataRowNum"),
+                        SheetCell.Formula.call("IF", "C$totalRowNum>0", "1", "0"),
+                        SheetCell.Formula.call("SUM", "E2:E$lastDataRowNum"),
                     )
                 listOf(header) + dataRows + listOf(totalRow)
             } else {
@@ -460,7 +484,7 @@ object GoogleSheetsSnapshotBuilder {
                         SheetCell.Text(if (pt) "Total Ativos" else "Active Total"),
                         SheetCell.Text(""),
                         SheetCell.Text(""),
-                        SheetCell.Formula("=SUMIF(H2:H$lastDataRowNum,\"$activeWord\",D2:D$lastDataRowNum)"),
+                        SheetCell.Formula.call("SUMIF", "H2:H$lastDataRowNum", "\"$activeWord\"", "D2:D$lastDataRowNum"),
                         SheetCell.Text(""),
                         SheetCell.Text(""),
                         SheetCell.Text(""),
@@ -512,11 +536,11 @@ object GoogleSheetsSnapshotBuilder {
                 val totalRow =
                     listOf(
                         SheetCell.Text(if (pt) "Total 12M" else "12M Total"),
-                        SheetCell.Formula("=SUM(B2:B$lastDataRowNum)"),
-                        SheetCell.Formula("=SUM(C2:C$lastDataRowNum)"),
-                        SheetCell.Formula("=SUM(D2:D$lastDataRowNum)"),
-                        SheetCell.Formula("=SUM(E2:E$lastDataRowNum)"),
-                        SheetCell.Formula("=SUM(F2:F$lastDataRowNum)"),
+                        SheetCell.Formula.call("SUM", "B2:B$lastDataRowNum"),
+                        SheetCell.Formula.call("SUM", "C2:C$lastDataRowNum"),
+                        SheetCell.Formula.call("SUM", "D2:D$lastDataRowNum"),
+                        SheetCell.Formula.call("SUM", "E2:E$lastDataRowNum"),
+                        SheetCell.Formula.call("SUM", "F2:F$lastDataRowNum"),
                     )
                 listOf(header) + dataRows + listOf(totalRow)
             } else {

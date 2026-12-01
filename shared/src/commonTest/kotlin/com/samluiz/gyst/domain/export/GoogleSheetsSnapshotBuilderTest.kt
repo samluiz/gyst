@@ -139,7 +139,9 @@ class GoogleSheetsSnapshotBuilderTest {
         val firstMonthRow = summaryTab.rows[7]
         assertEquals(SheetCell.MonthDate(YearMonth(2026, 7)), firstMonthRow[0])
         assertEquals(SheetCell.CurrencyCents(500_000L), firstMonthRow[1])
-        assertEquals(SheetCell.Formula("=IF(B8>0,E8/B8,0)"), firstMonthRow[5])
+        assertEquals(SheetCell.Formula.call("IF", "B8>0", "E8/B8", "0"), firstMonthRow[5])
+        assertEquals("=IF(B8>0;E8/B8;0)", (firstMonthRow[5] as SheetCell.Formula).render(";"))
+        assertEquals("=IF(B8>0,E8/B8,0)", (firstMonthRow[5] as SheetCell.Formula).render(","))
 
         val transactions = workbook.tabs[1].rows
         assertEquals(3, transactions.size) // header + 1 expense + 1 income
@@ -151,7 +153,7 @@ class GoogleSheetsSnapshotBuilderTest {
         val categoriesTab = workbook.tabs[2]
         assertEquals(3, categoriesTab.rows.size) // header + 1 category + total
         assertEquals(SheetCell.Text("Alimentação"), categoriesTab.rows[1][0])
-        assertEquals(SheetCell.Formula("=IF(C\$3>0,C2/C\$3,0)"), categoriesTab.rows[1][3])
+        assertEquals(SheetCell.Formula.call("IF", "C\$3>0", "C2/C\$3", "0"), categoriesTab.rows[1][3])
 
         val commitments = workbook.tabs[3].rows
         // header + 1 active sub + 1 active inst + 1 completed inst + total active row
@@ -159,6 +161,10 @@ class GoogleSheetsSnapshotBuilderTest {
         assertEquals(SheetCell.Text("Ativo"), commitments[1][7])
         assertEquals(SheetCell.Text("Ativo"), commitments[2][7])
         assertEquals(SheetCell.Text("Concluído"), commitments[3][7])
+        assertEquals(
+            "=SUMIF(H2:H4;\"Ativo\";D2:D4)",
+            (commitments[4][3] as SheetCell.Formula).render(";"),
+        )
     }
 
     @Test
@@ -214,7 +220,7 @@ class GoogleSheetsSnapshotBuilderTest {
                                 SheetCell.CurrencyCents(4_590L),
                                 SheetCell.CurrencyCents(0L),
                                 SheetCell.CurrencyCents(495_410L),
-                                SheetCell.Formula("=IF(B8>0,E8/B8,0)"),
+                                SheetCell.Formula.call("IF", "B8>0", "E8/B8", "0"),
                             ),
                             listOf(
                                 SheetCell.MonthDate(YearMonth(2026, 6)),
@@ -222,7 +228,7 @@ class GoogleSheetsSnapshotBuilderTest {
                                 SheetCell.CurrencyCents(10_000L),
                                 SheetCell.CurrencyCents(0L),
                                 SheetCell.CurrencyCents(390_000L),
-                                SheetCell.Formula("=IF(B9>0,E9/B9,0)"),
+                                SheetCell.Formula.call("IF", "B9>0", "E9/B9", "0"),
                             ),
                             List(6) { SheetCell.Text("Total") },
                         ),
@@ -245,14 +251,14 @@ class GoogleSheetsSnapshotBuilderTest {
                             SheetCell.Text("Food"),
                             SheetCell.CurrencyCents(1_000L),
                             SheetCell.CurrencyCents(5_000L),
-                            SheetCell.Formula("=0.5"),
+                            SheetCell.Formula.raw("=0.5"),
                             SheetCell.Integer(3L),
                         ),
                         listOf(
                             SheetCell.Text("Home"),
                             SheetCell.CurrencyCents(1_000L),
                             SheetCell.CurrencyCents(5_000L),
-                            SheetCell.Formula("=0.5"),
+                            SheetCell.Formula.raw("=0.5"),
                             SheetCell.Integer(2L),
                         ),
                         List(5) { SheetCell.Text("Total") },
@@ -275,11 +281,24 @@ class GoogleSheetsSnapshotBuilderTest {
                     minColCount = 16,
                     managedColCount = 6,
                 )
-                GoogleSheetsFormatting.appendTabDataAndStyleRequests(this, sheetId = 1, tab = summaryTab)
+                GoogleSheetsFormatting.appendTabDataAndStyleRequests(
+                    requests = this,
+                    sheetId = 1,
+                    tab = summaryTab,
+                    formulaArgSeparator = ";",
+                )
             }
         val reparsedCore = Json.parseToJsonElement(coreRequests.toString()).jsonArray
         assertTrue(reparsedCore.isNotEmpty())
         assertTrue(coreRequests.toString().contains("\"numberValue\":5000.00"))
+        assertTrue(coreRequests.toString().contains("\"formulaValue\":\"=IF(B8>0;E8/B8;0)\""))
+
+        assertEquals(";", GoogleSheetsFormatting.formulaArgumentSeparatorForLocale("pt_BR", "en"))
+        assertEquals(",", GoogleSheetsFormatting.formulaArgumentSeparatorForLocale("en_US", "pt"))
+        assertEquals(";", GoogleSheetsFormatting.formulaArgumentSeparatorForLocale("es_ES", "es"))
+        assertEquals(",", GoogleSheetsFormatting.formulaArgumentSeparatorForLocale("es_MX", "es"))
+        assertEquals(";", GoogleSheetsFormatting.formulaArgumentSeparatorForLocale(null, "pt"))
+        assertEquals(",", GoogleSheetsFormatting.formulaArgumentSeparatorForLocale(null, "en"))
 
         val enhancements =
             buildJsonArray {
