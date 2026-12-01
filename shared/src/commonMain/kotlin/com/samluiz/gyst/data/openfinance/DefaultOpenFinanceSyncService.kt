@@ -14,6 +14,7 @@ import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import com.samluiz.gyst.domain.openfinance.OpenFinanceConfig
 import com.samluiz.gyst.domain.openfinance.OpenFinanceErrorCode
+import com.samluiz.gyst.domain.openfinance.OpenFinanceItemInfo
 import com.samluiz.gyst.domain.openfinance.OpenFinanceProvider
 import com.samluiz.gyst.domain.openfinance.OpenFinanceProviderException
 import com.samluiz.gyst.domain.openfinance.OpenFinanceRepository
@@ -88,6 +89,7 @@ class DefaultOpenFinanceSyncService(
             val liveAutoSync = settingsRepository.getString(KEY_LIVE_AUTO_SYNC) == "true"
             val lastSyncedAt = settingsRepository.getString(KEY_LAST_SYNCED_AT)?.takeIf(String::isNotBlank)
             val accounts = decodeAccounts(settingsRepository.getString(KEY_ACCOUNTS_JSON))
+            val items = decodeItems(settingsRepository.getString(KEY_ITEMS_JSON))
             mutableState.value =
                 OpenFinanceSyncState(
                     config =
@@ -99,6 +101,7 @@ class DefaultOpenFinanceSyncService(
                             autoImportWithoutReview = autoImportDirect,
                             liveAutoSyncEnabled = liveAutoSync,
                         ),
+                    items = items,
                     accounts = accounts,
                     lastSyncedAtIso = lastSyncedAt,
                 )
@@ -147,9 +150,11 @@ class DefaultOpenFinanceSyncService(
 
                 val existingById = mutableState.value.accounts.associateBy { it.id }
                 val activeCards = creditCardRepository.listActive()
+                val discoveredItems = mutableListOf<OpenFinanceItemInfo>()
                 val discovered = mutableListOf<OpenFinanceAccount>()
                 for (itemId in cleanedItems) {
                     val item = provider.fetchItem(apiKey, itemId)
+                    discoveredItems += item
                     val accounts = provider.fetchAccounts(apiKey, item)
                     accounts
                         .filter { it.type == OpenFinanceAccountType.BANK || it.type == OpenFinanceAccountType.CREDIT }
@@ -177,6 +182,7 @@ class DefaultOpenFinanceSyncService(
                 settingsRepository.setString(KEY_ITEM_IDS, cleanedItems.joinToString("\n"))
                 settingsRepository.setString(KEY_AUTO_IMPORT_DIRECT, autoImportWithoutReview.toString())
                 settingsRepository.setString(KEY_LIVE_AUTO_SYNC, liveAutoSyncEnabled.toString())
+                persistItems(discoveredItems)
                 persistAccounts(discovered)
 
                 mutableState.update {
@@ -189,6 +195,7 @@ class DefaultOpenFinanceSyncService(
                                 autoImportWithoutReview = autoImportWithoutReview,
                                 liveAutoSyncEnabled = liveAutoSyncEnabled,
                             ),
+                        items = discoveredItems,
                         accounts = discovered,
                         isConnecting = false,
                         lastErrorCode = null,
@@ -268,6 +275,7 @@ class DefaultOpenFinanceSyncService(
             runCatching { secretStore.clearApiKey(SECRET_SLOT) }
             settingsRepository.setString(KEY_CLIENT_ID, "")
             settingsRepository.setString(KEY_ITEM_IDS, "")
+            settingsRepository.setString(KEY_ITEMS_JSON, "")
             settingsRepository.setString(KEY_ACCOUNTS_JSON, "")
             settingsRepository.setString(KEY_AUTO_IMPORT_DIRECT, "false")
             settingsRepository.setString(KEY_LIVE_AUTO_SYNC, "false")
@@ -341,28 +349,43 @@ class DefaultOpenFinanceSyncService(
                 }
 
                 var accounts = current.accounts
-                if (accounts.isEmpty()) {
-                    val activeCards = creditCardRepository.listActive()
-                    accounts =
-                        config.itemIds.flatMap { itemId ->
-                            val item = provider.fetchItem(apiKey, itemId)
-                            provider
-                                .fetchAccounts(apiKey, item)
-                                .filter { it.type == OpenFinanceAccountType.BANK || it.type == OpenFinanceAccountType.CREDIT }
-                                .map { account ->
+                val refreshedItems = mutableListOf<OpenFinanceItemInfo>()
+                val refreshedAccounts = mutableListOf<OpenFinanceAccount>()
+                val existingById = accounts.associateBy { it.id }
+                val activeCards = creditCardRepository.listActive()
+                config.itemIds.forEach { itemId ->
+                    runCatching {
+                        val item = provider.fetchItem(apiKey, itemId)
+                        refreshedItems += item
+                        provider
+                            .fetchAccounts(apiKey, item)
+                            .filter { it.type == OpenFinanceAccountType.BANK || it.type == OpenFinanceAccountType.CREDIT }
+                            .forEach { account ->
+                                val previous = existingById[account.id]
+                                refreshedAccounts +=
                                     account.copy(
-                                        enabled = true,
+                                        enabled = previous?.enabled ?: true,
                                         mappedCreditCardId =
-                                            if (account.type == OpenFinanceAccountType.CREDIT) {
-                                                guessCreditCardId(account, activeCards)
-                                            } else {
-                                                null
-                                            },
+                                            previous?.mappedCreditCardId
+                                                ?: if (account.type == OpenFinanceAccountType.CREDIT) {
+                                                    guessCreditCardId(account, activeCards)
+                                                } else {
+                                                    null
+                                                },
                                     )
-                                }
-                        }
+                            }
+                    }.onFailure { err ->
+                        AppLogger.w(TAG, "Item health/balance refresh skipped for $itemId: ${err.message}")
+                    }
+                }
+                if (refreshedItems.isNotEmpty()) {
+                    persistItems(refreshedItems)
+                }
+                if (refreshedAccounts.isNotEmpty()) {
+                    accounts = refreshedAccounts
                     persistAccounts(accounts)
                 }
+                val resolvedItems = if (refreshedItems.isNotEmpty()) refreshedItems else current.items
 
                 val enabledAccounts = accounts.filter { it.enabled }
                 if (enabledAccounts.isEmpty()) {
@@ -437,6 +460,7 @@ class DefaultOpenFinanceSyncService(
                     val summary = persistReviewItems(reviewItems, syncedAt)
                     mutableState.update {
                         it.copy(
+                            items = resolvedItems,
                             accounts = accounts,
                             pendingReview = emptyList(),
                             isSyncing = false,
@@ -452,6 +476,7 @@ class DefaultOpenFinanceSyncService(
                 } else {
                     mutableState.update {
                         it.copy(
+                            items = resolvedItems,
                             accounts = accounts,
                             pendingReview = reviewItems,
                             isSyncing = false,
@@ -748,6 +773,35 @@ class DefaultOpenFinanceSyncService(
         }.getOrDefault(emptyList())
     }
 
+    private suspend fun persistItems(items: List<OpenFinanceItemInfo>) {
+        val encoded =
+            json.encodeToString(
+                items.map { item ->
+                    StoredOpenFinanceItem(
+                        itemId = item.itemId,
+                        institutionName = item.institutionName,
+                        status = item.status,
+                        lastUpdatedAtIso = item.lastUpdatedAtIso,
+                    )
+                },
+            )
+        settingsRepository.setString(KEY_ITEMS_JSON, encoded)
+    }
+
+    private fun decodeItems(raw: String?): List<OpenFinanceItemInfo> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            json.decodeFromString<List<StoredOpenFinanceItem>>(raw).map { stored ->
+                OpenFinanceItemInfo(
+                    itemId = stored.itemId,
+                    institutionName = stored.institutionName,
+                    status = stored.status,
+                    lastUpdatedAtIso = stored.lastUpdatedAtIso,
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
     private companion object {
         const val TAG = "OpenFinanceSync"
         const val SECRET_SLOT = "open_finance_pluggy_secret"
@@ -757,9 +811,18 @@ class DefaultOpenFinanceSyncService(
         const val KEY_AUTO_IMPORT_DIRECT = "openfinance.auto_import_direct"
         const val KEY_LIVE_AUTO_SYNC = "openfinance.live_auto_sync"
         const val KEY_LAST_SYNCED_AT = "openfinance.last_synced_at"
+        const val KEY_ITEMS_JSON = "openfinance.items_json"
         const val KEY_ACCOUNTS_JSON = "openfinance.accounts_json"
     }
 }
+
+@Serializable
+private data class StoredOpenFinanceItem(
+    val itemId: String,
+    val institutionName: String,
+    val status: String,
+    val lastUpdatedAtIso: String? = null,
+)
 
 @Serializable
 private data class StoredOpenFinanceAccount(

@@ -22,6 +22,14 @@ class GystApplication : Application() {
             )
         }
         GlobalContext.get().get<DetectedTransactionNotifier>().ensureChannel()
+        runCatching {
+            OpenFinanceSyncWorker.schedulePeriodicSync(this)
+        }.onFailure { error ->
+            AppLogger.e(
+                TAG,
+                "Open Finance background sync scheduling failed (${error::class.simpleName})",
+            )
+        }
     }
 
     private companion object {

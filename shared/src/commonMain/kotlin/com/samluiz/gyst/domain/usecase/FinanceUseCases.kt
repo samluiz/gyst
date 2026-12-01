@@ -3,6 +3,9 @@ package com.samluiz.gyst.domain.usecase
 import com.samluiz.gyst.domain.model.*
 import com.samluiz.gyst.domain.repository.*
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -49,7 +52,16 @@ class ComputeMonthlySummaryUseCase(
         val budget = budgetRepository.findByYearMonth(yearMonth)
         val plannedIncomeCents = budget?.totalIncomeCents ?: 0L
         val loggedIncomeCents = incomeRepository?.monthlyTotal(yearMonth) ?: 0L
-        val effectiveIncomeCents = if (loggedIncomeCents > 0L) loggedIncomeCents else plannedIncomeCents
+        val todayMonth =
+            YearMonth.fromDate(
+                Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date,
+            )
+        val effectiveIncomeCents =
+            when {
+                yearMonth >= todayMonth && plannedIncomeCents > 0L -> maxOf(loggedIncomeCents, plannedIncomeCents)
+                loggedIncomeCents > 0L -> loggedIncomeCents
+                else -> plannedIncomeCents
+            }
         val allocations = budget?.let { budgetRepository.allocationsByBudgetMonth(it.id) }.orEmpty()
         val spentMap = expenseRepository.monthlySpentByCategory(yearMonth)
         val monthRange = monthBounds(yearMonth)
@@ -111,8 +123,7 @@ class ComputeCashFlowForecastUseCase(
         val start = YearMonth.fromDate(fromDate)
         val startBudget = budgetRepository.findByYearMonth(start)
         val startLoggedIncome = incomeRepository?.monthlyTotal(start) ?: 0L
-        var carryIncome =
-            if (startLoggedIncome > 0L) startLoggedIncome else startBudget?.totalIncomeCents ?: 0L
+        var carryIncome = maxOf(startLoggedIncome, startBudget?.totalIncomeCents ?: 0L)
         var carryPlanned =
             startBudget
                 ?.let { budgetRepository.allocationsByBudgetMonth(it.id).sumOf { alloc -> alloc.plannedCents } }

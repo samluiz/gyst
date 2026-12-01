@@ -102,11 +102,15 @@ class PluggyOpenFinanceClient(
         val root = json.parseToJsonElement(body).jsonObject
         val status = root["status"]?.jsonPrimitive?.contentOrNull.orEmpty()
         val executionStatus = root["executionStatus"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        if (
-            status.equals("LOGIN_ERROR", ignoreCase = true) ||
-            executionStatus.equals("USER_AUTHORIZATION_EXPIRED", ignoreCase = true) ||
-            executionStatus.equals("USER_AUTHORIZATION_REVOKED", ignoreCase = true)
-        ) {
+        val resolvedStatus =
+            when {
+                executionStatus.equals("USER_AUTHORIZATION_EXPIRED", ignoreCase = true) ||
+                    executionStatus.equals("USER_AUTHORIZATION_REVOKED", ignoreCase = true) -> "CONSENT_EXPIRED"
+                status.equals("LOGIN_ERROR", ignoreCase = true) -> "LOGIN_ERROR"
+                status.isNotBlank() -> status.uppercase()
+                else -> "UPDATED"
+            }
+        if (resolvedStatus == "CONSENT_EXPIRED" || resolvedStatus == "LOGIN_ERROR") {
             AppLogger.w(TAG, "Pluggy item $itemId requires consent renewal ($status / $executionStatus)")
         }
         val institutionName =
@@ -120,7 +124,7 @@ class PluggyOpenFinanceClient(
         return OpenFinanceItemInfo(
             itemId = root["id"]?.jsonPrimitive?.contentOrNull ?: itemId,
             institutionName = institutionName,
-            status = status.ifBlank { "UPDATED" },
+            status = resolvedStatus,
             lastUpdatedAtIso = root["lastUpdatedAt"]?.jsonPrimitive?.contentOrNull,
         )
     }

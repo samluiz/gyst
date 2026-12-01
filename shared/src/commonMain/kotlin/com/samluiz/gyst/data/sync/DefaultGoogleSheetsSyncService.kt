@@ -2,6 +2,7 @@ package com.samluiz.gyst.data.sync
 
 import com.samluiz.gyst.domain.export.GoogleSheetsSnapshotBuilder
 import com.samluiz.gyst.domain.model.YearMonth
+import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.repository.BudgetRepository
 import com.samluiz.gyst.domain.repository.CategoryRepository
 import com.samluiz.gyst.domain.repository.CreditCardRepository
@@ -40,6 +41,7 @@ class DefaultGoogleSheetsSyncService(
     private val budgetRepository: BudgetRepository,
     private val computeMonthlySummaryUseCase: ComputeMonthlySummaryUseCase,
     private val computeCashFlowForecastUseCase: ComputeCashFlowForecastUseCase,
+    private val openFinanceSyncService: OpenFinanceSyncService? = null,
     private val sheetsClient: GoogleSheetsClient = GoogleSheetsClient(),
 ) : GoogleSheetsSyncService {
     private val mutex = Mutex()
@@ -129,6 +131,7 @@ class DefaultGoogleSheetsSyncService(
                         currentMonth = currentMonth,
                         generatedAtLabel = generatedAtLabel,
                         languageCode = languageCode,
+                        openFinanceAccounts = openFinanceSyncService?.state?.value?.accounts.orEmpty(),
                     )
 
                 val existingId =

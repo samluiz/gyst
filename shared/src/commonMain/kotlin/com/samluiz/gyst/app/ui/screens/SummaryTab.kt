@@ -1,25 +1,27 @@
 package com.samluiz.gyst.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.AutoGraph
+import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Event
-import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,20 +33,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.samluiz.gyst.domain.model.CategorySummary
 import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
+import com.samluiz.gyst.domain.openfinance.OpenFinanceItemInfo
+import com.samluiz.gyst.domain.usecase.OpenCardBillSummary
 import com.samluiz.gyst.domain.usecase.monthBounds
 import com.samluiz.gyst.presentation.MainState
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import kotlin.math.abs
 import kotlin.time.Clock
 
 @Composable
@@ -55,18 +58,35 @@ internal fun ResumoTab(
     onMarkSchedulePaid: (String) -> Unit,
     onSyncOpenFinance: () -> Unit = {},
     onOpenOpenFinance: () -> Unit = {},
+    onOpenReplan: () -> Unit = {},
+    onOpenCardExpenses: (String) -> Unit = {},
 ) {
     val summary = state.summary
-    var budgetCentsDigits by remember(state.currentMonth, summary?.totalIncomeCents) {
-        mutableStateOf((summary?.totalIncomeCents ?: 0L).toString())
+    var budgetCentsDigits by remember(state.currentMonth, summary?.plannedIncomeCents, summary?.totalIncomeCents) {
+        val seed = summary?.plannedIncomeCents?.takeIf { it > 0L } ?: summary?.totalIncomeCents ?: 0L
+        mutableStateOf(seed.toString())
     }
     var applyForward by rememberSaveable(state.currentMonth) { mutableStateOf(false) }
+    var editingIncome by remember(state.currentMonth) { mutableStateOf(false) }
+    var selectedDonutCategoryId by remember(state.currentMonth) { mutableStateOf<String?>(null) }
+
     val budget = summary?.totalIncomeCents ?: 0L
     val expenses = summary?.spentTotalCents ?: 0L
     val billings = summary?.commitmentsCents ?: 0L
     val remaining = budget - (expenses + billings)
-    val subtitleHint =
-        s.ledger.receivedIncomeHint.takeIf { (summary?.loggedIncomeCents ?: 0L) > 0L }
+    val loggedIncome = summary?.loggedIncomeCents ?: 0L
+    val plannedIncome = summary?.plannedIncomeCents ?: 0L
+
+    val incomeClarityHint =
+        when {
+            loggedIncome > 0L && plannedIncome > loggedIncome ->
+                s.v3.prePaydayHint
+                    .replace("{received}", formatBrl(loggedIncome))
+                    .replace("{expected}", formatBrl(plannedIncome))
+            loggedIncome > 0L -> s.ledger.receivedIncomeHint
+            else -> null
+        }
+
     val dailyPaceHint =
         remember(state.currentMonth, remaining, s.ledger.dailySafeSpend) {
             val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
@@ -78,6 +98,7 @@ internal fun ResumoTab(
                 null
             }
         }
+
     val dueSchedules =
         remember(state.upcomingDues) {
             state.upcomingDues
@@ -85,237 +106,381 @@ internal fun ResumoTab(
                 .sortedBy { it.dueDate }
         }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
-        if (state.ledgerMode == LedgerMode.OPEN_FINANCE) {
-            item {
-                OpenFinanceSummaryStrip(
-                    s = s,
-                    state = state,
-                    onSyncNow = onSyncOpenFinance,
-                    onConfigure = onOpenOpenFinance,
+    val burnPoints =
+        remember(state.dailyBurnSeries) {
+            state.dailyBurnSeries.map { sample ->
+                DailyBurnPoint(
+                    day = sample.day,
+                    actualCumulativeCents = sample.actualCumulativeCents,
+                    idealTargetCents = sample.idealTargetCents,
+                    avgBaselineCents = sample.avgBaselineCents,
                 )
             }
         }
-        item {
-            BudgetHero(
-                s = s,
-                budgetCentsDigits = budgetCentsDigits,
-                onBudgetCentsDigits = { budgetCentsDigits = it.ifBlank { "0" } },
-                onSaveBudget = {
-                    onSaveIncome(
-                        (budgetCentsDigits.toLongOrNull() ?: 0L).coerceAtLeast(0L),
-                        applyForward,
+
+    val categorySlices =
+        remember(state.summary, state.categories, state.categoryDrifts) {
+            val byId = state.categories.associateBy { it.id }
+            state.summary?.perCategory.orEmpty()
+                .filter { it.spentCents > 0L }
+                .sortedByDescending { it.spentCents }
+                .map { item ->
+                    CategoryDonutSlice(
+                        id = item.categoryId,
+                        label = byId[item.categoryId]?.name ?: item.categoryId,
+                        amountCents = item.spentCents,
+                        driftPercent = state.categoryDrifts[item.categoryId]?.driftPercent,
                     )
-                },
-                budget = budget,
-                expenses = expenses,
-                billings = billings,
-                applyForward = applyForward,
-                onApplyForwardChange = { applyForward = it },
-                showApplyForward = true,
-                subtitleHint = subtitleHint,
-                dailyPaceHint = dailyPaceHint,
-            )
-        }
-        if (dueSchedules.isNotEmpty()) {
-            item {
-                UpcomingBillsCard(
-                    s = s,
-                    state = state,
-                    dueSchedules = dueSchedules,
-                    onMarkSchedulePaid = onMarkSchedulePaid,
-                )
-            }
-        }
-        item {
-            MonthComparisonCard(s, state)
-        }
-        item {
-            CategoryDistributionCard(s, state)
-        }
-    }
-}
-
-@Composable
-private fun UpcomingBillsCard(
-    s: AppStrings,
-    state: MainState,
-    dueSchedules: List<com.samluiz.gyst.domain.model.PaymentScheduleItem>,
-    onMarkSchedulePaid: (String) -> Unit,
-) {
-    val subscriptionNameById = remember(state.subscriptions) { state.subscriptions.associate { it.id to it.name } }
-    val installmentNameById = remember(state.installments) { state.installments.associate { it.id to it.name } }
-    val categoryNameById = remember(state.categories) { state.categories.associate { it.id to it.name } }
-
-    PanelCard(title = s.ledger.upcomingBills, icon = Icons.Default.Event) {
-        dueSchedules.take(5).forEachIndexed { index, item ->
-            val label =
-                when (item.kind) {
-                    ScheduleKind.SUBSCRIPTION -> subscriptionNameById[item.refId] ?: s.subscriptions
-                    ScheduleKind.INSTALLMENT -> installmentNameById[item.refId] ?: s.installments
                 }
-            val subtitle =
-                "${formatLocalDateHuman(item.dueDate, s.languageCode)} • ${categoryNameById[item.categoryId] ?: s.category}"
+        }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 760.dp
+        if (isWide) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
-                        label,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                LazyColumn(
+                    modifier = Modifier.weight(1.35f).fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    item {
+                        EditorialPulseHero(
+                            s = s,
+                            budget = budget,
+                            expenses = expenses,
+                            billings = billings,
+                            remaining = remaining,
+                            incomeClarityHint = incomeClarityHint,
+                            dailyPaceHint = dailyPaceHint,
+                            editingIncome = editingIncome,
+                            onToggleEditIncome = { editingIncome = !editingIncome },
+                            budgetCentsDigits = budgetCentsDigits,
+                            onBudgetCentsDigits = { budgetCentsDigits = it.ifBlank { "0" } },
+                            applyForward = applyForward,
+                            onApplyForwardChange = { applyForward = it },
+                            onSaveBudget = {
+                                onSaveIncome((budgetCentsDigits.toLongOrNull() ?: 0L).coerceAtLeast(0L), applyForward)
+                                editingIncome = false
+                            },
+                        )
+                    }
+                    if (burnPoints.size >= 2) {
+                        item {
+                            BurnPaceSection(
+                                s = s,
+                                points = burnPoints,
+                                onOpenReplan = onOpenReplan,
+                            )
+                        }
+                    }
+                    if (categorySlices.isNotEmpty()) {
+                        item {
+                            EditorialSection(eyebrow = s.categoryDistribution, showBottomRule = false) {
+                                CategoryDonutChart(
+                                    slices = categorySlices,
+                                    totalLabel = s.expenses,
+                                    selectedCategoryId = selectedDonutCategoryId,
+                                    onSelectCategory = { selectedDonutCategoryId = it },
+                                )
+                            }
+                        }
+                    }
+                }
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    if (state.ledgerMode == LedgerMode.OPEN_FINANCE) {
+                        item {
+                            OpenFinanceCockpitRailCard(
+                                s = s,
+                                state = state,
+                                onSyncNow = onSyncOpenFinance,
+                                onConfigure = onOpenOpenFinance,
+                            )
+                        }
+                    }
+                    if (state.openCardBills.isNotEmpty()) {
+                        item {
+                            OpenCardBillsSection(
+                                s = s,
+                                bills = state.openCardBills,
+                                onOpenCard = onOpenCardExpenses,
+                            )
+                        }
+                    }
+                    if (dueSchedules.isNotEmpty()) {
+                        item {
+                            UpcomingBillsSection(
+                                s = s,
+                                state = state,
+                                dueSchedules = dueSchedules,
+                                onMarkSchedulePaid = onMarkSchedulePaid,
+                            )
+                        }
+                    }
+                    state.comparison?.let { comparison ->
+                        item { MonthComparisonSection(s = s, comparison = comparison) }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (state.ledgerMode == LedgerMode.OPEN_FINANCE) {
+                    item {
+                        OpenFinanceCockpitRailCard(
+                            s = s,
+                            state = state,
+                            onSyncNow = onSyncOpenFinance,
+                            onConfigure = onOpenOpenFinance,
+                        )
+                    }
+                }
+                item {
+                    EditorialPulseHero(
+                        s = s,
+                        budget = budget,
+                        expenses = expenses,
+                        billings = billings,
+                        remaining = remaining,
+                        incomeClarityHint = incomeClarityHint,
+                        dailyPaceHint = dailyPaceHint,
+                        editingIncome = editingIncome,
+                        onToggleEditIncome = { editingIncome = !editingIncome },
+                        budgetCentsDigits = budgetCentsDigits,
+                        onBudgetCentsDigits = { budgetCentsDigits = it.ifBlank { "0" } },
+                        applyForward = applyForward,
+                        onApplyForwardChange = { applyForward = it },
+                        onSaveBudget = {
+                            onSaveIncome((budgetCentsDigits.toLongOrNull() ?: 0L).coerceAtLeast(0L), applyForward)
+                            editingIncome = false
+                        },
                     )
                 }
-                Text(
-                    formatBrl(item.amountCents),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                CompactPrimaryButton(
-                    text = s.ledger.markPaid,
-                    compact = true,
-                    subtle = true,
-                    squared = true,
-                    onClick = { onMarkSchedulePaid(item.id) },
-                )
-            }
-            if (index < dueSchedules.take(5).lastIndex) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                if (burnPoints.size >= 2) {
+                    item {
+                        BurnPaceSection(
+                            s = s,
+                            points = burnPoints,
+                            onOpenReplan = onOpenReplan,
+                        )
+                    }
+                }
+                if (state.openCardBills.isNotEmpty()) {
+                    item {
+                        OpenCardBillsSection(
+                            s = s,
+                            bills = state.openCardBills,
+                            onOpenCard = onOpenCardExpenses,
+                        )
+                    }
+                }
+                if (categorySlices.isNotEmpty()) {
+                    item {
+                        EditorialSection(eyebrow = s.categoryDistribution) {
+                            CategoryDonutChart(
+                                slices = categorySlices,
+                                totalLabel = s.expenses,
+                                selectedCategoryId = selectedDonutCategoryId,
+                                onSelectCategory = { selectedDonutCategoryId = it },
+                            )
+                        }
+                    }
+                }
+                if (dueSchedules.isNotEmpty()) {
+                    item {
+                        UpcomingBillsSection(
+                            s = s,
+                            state = state,
+                            dueSchedules = dueSchedules,
+                            onMarkSchedulePaid = onMarkSchedulePaid,
+                        )
+                    }
+                }
+                state.comparison?.let { comparison ->
+                    item { MonthComparisonSection(s = s, comparison = comparison) }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun CategoryDistributionCard(
+private fun EditorialPulseHero(
     s: AppStrings,
-    state: MainState,
+    budget: Long,
+    expenses: Long,
+    billings: Long,
+    remaining: Long,
+    incomeClarityHint: String?,
+    dailyPaceHint: String?,
+    editingIncome: Boolean,
+    onToggleEditIncome: () -> Unit,
+    budgetCentsDigits: String,
+    onBudgetCentsDigits: (String) -> Unit,
+    applyForward: Boolean,
+    onApplyForwardChange: (Boolean) -> Unit,
+    onSaveBudget: () -> Unit,
 ) {
-    val summary = state.summary ?: return
-    val categoryById = remember(state.categories) { state.categories.associateBy { it.id } }
-    val rows =
-        summary.perCategory
-            .filter { it.spentCents > 0L }
-            .sortedByDescending { it.spentCents }
+    val palette = LocalGystPalette.current
+    val remainingColor = if (remaining >= 0L) palette.positive else palette.negative
 
-    PanelCard(title = s.categoryDistribution, icon = Icons.Default.PieChart) {
-        if (rows.isEmpty()) {
-            Text(
-                s.noCategoryData,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+    EditorialSection(
+        eyebrow = s.remaining,
+        trailing = {
+            IconCompactButton(
+                onClick = onToggleEditIncome,
+                icon = Icons.Default.Edit,
+                contentDescription = s.editBudget,
+                compact = true,
+                subtle = true,
             )
-            return@PanelCard
-        }
-
-        val totalSpent = rows.sumOf { it.spentCents }.coerceAtLeast(1L)
-        rows.forEachIndexed { index, row ->
-            CategoryDistributionRow(
-                row = row,
-                totalSpent = totalSpent,
-                label = categoryById[row.categoryId]?.name ?: s.category,
-                tint =
-                    when (index % 4) {
-                        0 -> MaterialTheme.colorScheme.primary
-                        1 -> MaterialTheme.colorScheme.secondary
-                        2 -> MaterialTheme.colorScheme.tertiary
-                        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-                    },
-            )
-            if (index < rows.lastIndex) {
-                Spacer(Modifier.height(2.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun CategoryDistributionRow(
-    row: CategorySummary,
-    totalSpent: Long,
-    label: String,
-    tint: Color,
-) {
-    val ratio = (row.spentCents.toFloat() / totalSpent.toFloat()).coerceIn(0f, 1f)
-    val percentage = (ratio * 100f).toInt()
-
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        },
+    ) {
+        Text(
+            text = formatBrl(remaining),
+            style = MaterialTheme.typography.displaySmall,
+            color = remainingColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "$percentage%",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                formatBrl(row.spentCents),
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-            )
+            HeroStatItem(label = s.monthlyBudget, value = formatBrl(budget), modifier = Modifier.weight(1f))
+            HeroStatItem(label = s.expenses, value = formatBrl(expenses), modifier = Modifier.weight(1f))
+            HeroStatItem(label = s.billings, value = formatBrl(billings), modifier = Modifier.weight(1f))
         }
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
-        ) {
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth(ratio)
-                        .fillMaxHeight()
-                        .background(tint.copy(alpha = 0.9f)),
-            )
+        if (incomeClarityHint != null || dailyPaceHint != null) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                dailyPaceHint?.let { StatusPill(label = it, accentColor = palette.positive, showDot = false) }
+                incomeClarityHint?.let {
+                    StatusPill(
+                        label = it,
+                        accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        showDot = false,
+                    )
+                }
+            }
+        }
+        if (editingIncome) {
+            PanelCard(title = s.editBudget) {
+                CompactMoneyInput(
+                    centsDigits = budgetCentsDigits,
+                    onCentsDigitsChange = onBudgetCentsDigits,
+                    label = s.amount,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AppToggleChip(
+                        selected = applyForward,
+                        onClick = { onApplyForwardChange(!applyForward) },
+                        text = s.applyToNextMonths,
+                    )
+                    CompactPrimaryButton(
+                        text = s.save,
+                        compact = true,
+                        squared = true,
+                        onClick = onSaveBudget,
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun MonthComparisonCard(
-    s: AppStrings,
-    state: MainState,
+private fun HeroStatItem(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
 ) {
-    val comparison = state.comparison ?: return
-    PanelCard(title = s.monthComparison, icon = Icons.Default.AutoGraph) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-            "${s.comparedTo} ${formatYearMonthHuman(comparison.previousMonth, s.languageCode)}",
-            style = MaterialTheme.typography.labelMedium,
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            MiniMetric(s.expenses, formatSigned(comparison.spentDeltaCents))
-            MiniMetric(s.billings, formatSigned(comparison.commitmentsDeltaCents))
-        }
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
 @Composable
-private fun OpenFinanceSummaryStrip(
+private fun BurnPaceSection(
+    s: AppStrings,
+    points: List<DailyBurnPoint>,
+    onOpenReplan: () -> Unit,
+) {
+    val palette = LocalGystPalette.current
+    val lastActual = points.lastOrNull { it.actualCumulativeCents != null }
+    val deltaCents =
+        if (lastActual != null && lastActual.idealTargetCents > 0L) {
+            (lastActual.actualCumulativeCents ?: 0L) - lastActual.idealTargetCents
+        } else {
+            null
+        }
+
+    EditorialSection(
+        eyebrow = s.v3.burnPaceTitle,
+        trailing = {
+            if (deltaCents != null) {
+                val over = deltaCents > 0L
+                val pillLabel =
+                    (if (over) s.v3.burnOverPace else s.v3.burnUnderPace)
+                        .replace("{amount}", formatBrl(abs(deltaCents)))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusPill(
+                        label = pillLabel,
+                        accentColor = if (over) palette.negative else palette.positive,
+                        showDot = false,
+                    )
+                    if (over) {
+                        CompactPrimaryButton(
+                            text = s.v3.openReplanCta,
+                            compact = true,
+                            subtle = true,
+                            onClick = onOpenReplan,
+                        )
+                    }
+                }
+            }
+        },
+    ) {
+        DailyBurnPaceChart(
+            points = points,
+            actualLabel = s.v3.burnActual,
+            idealLabel = s.v3.burnIdeal,
+            averageLabel = s.v3.burnAverage,
+        )
+    }
+}
+
+@Composable
+private fun OpenFinanceCockpitRailCard(
     s: AppStrings,
     state: MainState,
     onSyncNow: () -> Unit,
@@ -323,6 +488,7 @@ private fun OpenFinanceSummaryStrip(
 ) {
     val ofState = state.openFinance
     val of = s.openFinance
+    val palette = LocalGystPalette.current
     val enabledAccounts = ofState.accounts.filter { it.enabled }
     val bankBalanceCents =
         enabledAccounts
@@ -354,47 +520,205 @@ private fun OpenFinanceSummaryStrip(
         },
     ) {
         if (ofState.config.isConfigured) {
+            if (bankBalanceCents != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = of.summaryBannerBalance,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = formatBrl(bankBalanceCents),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = palette.positive,
+                    )
+                }
+            }
+            if (ofState.items.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ofState.items.forEach { item ->
+                        BankHealthPill(s = s, item = item)
+                    }
+                }
+            }
+            ofState.lastSyncedAtIso?.let { iso ->
+                Text(
+                    text = "${of.lastSynced}: ${formatInstantHuman(iso, s.languageCode)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            Text(
+                text = of.subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun BankHealthPill(
+    s: AppStrings,
+    item: OpenFinanceItemInfo,
+) {
+    val palette = LocalGystPalette.current
+    val needsRenewal =
+        item.status.equals("CONSENT_EXPIRED", ignoreCase = true) ||
+            item.status.equals("LOGIN_ERROR", ignoreCase = true)
+    val isError = item.status.contains("ERROR", ignoreCase = true) && !needsRenewal
+    val color =
+        when {
+            needsRenewal -> palette.warning
+            isError -> palette.negative
+            else -> palette.positive
+        }
+    val statusSuffix =
+        when {
+            needsRenewal -> " • ${s.v3.bankStatusRenew}"
+            isError -> " • ${s.v3.bankStatusError}"
+            else -> ""
+        }
+    StatusPill(label = "${item.institutionName}$statusSuffix", accentColor = color)
+}
+
+@Composable
+private fun OpenCardBillsSection(
+    s: AppStrings,
+    bills: List<OpenCardBillSummary>,
+    onOpenCard: (String) -> Unit,
+) {
+    val palette = LocalGystPalette.current
+    EditorialSection(eyebrow = s.v3.openCardBillsTitle) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            bills.forEach { bill ->
+                Column(
+                    modifier =
+                        Modifier
+                            .widthIn(min = 162.dp, max = 210.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .border(1.dp, palette.hairline, RoundedCornerShape(10.dp))
+                            .clickable { onOpenCard(bill.cardId) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.Icon(
+                            imageVector = Icons.Default.CreditCard,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.widthIn(max = 14.dp),
+                        )
+                        Text(
+                            text = bill.cardName,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = formatBrl(bill.displayAmountCents),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text =
+                            "${s.v3.closesInDays.replace("{days}", bill.daysUntilClosing.toString())} • " +
+                                s.v3.dueInDays.replace("{days}", bill.daysUntilDue.toString()),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpcomingBillsSection(
+    s: AppStrings,
+    state: MainState,
+    dueSchedules: List<com.samluiz.gyst.domain.model.PaymentScheduleItem>,
+    onMarkSchedulePaid: (String) -> Unit,
+) {
+    val subById = remember(state.subscriptions) { state.subscriptions.associateBy { it.id } }
+    val instById = remember(state.installments) { state.installments.associateBy { it.id } }
+
+    PanelCard(title = s.ledger.upcomingBills, icon = Icons.Default.Event) {
+        dueSchedules.take(5).forEachIndexed { index, item ->
+            val label =
+                when (item.kind) {
+                    ScheduleKind.SUBSCRIPTION -> subById[item.refId]?.name ?: s.subscriptions
+                    ScheduleKind.INSTALLMENT -> instById[item.refId]?.name ?: s.installments
+                }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        of.accountsCount.replace("{count}", enabledAccounts.size.toString()),
+                        text = label,
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    ofState.lastSyncedAtIso?.let { iso ->
-                        Text(
-                            "${of.lastSynced}: ${formatInstantHuman(iso, s.languageCode)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        text = formatLocalDateHuman(item.dueDate, s.languageCode),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                if (bankBalanceCents != null) {
-                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(
-                            of.summaryBannerBalance,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            formatBrl(bankBalanceCents),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = formatBrl(item.amountCents),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    CompactPrimaryButton(
+                        text = s.ledger.markPaid,
+                        compact = true,
+                        subtle = true,
+                        squared = true,
+                        onClick = { onMarkSchedulePaid(item.id) },
+                    )
                 }
             }
-        } else {
-            Text(
-                of.subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (index < minOf(dueSchedules.size, 5) - 1) {
+                HairlineDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthComparisonSection(
+    s: AppStrings,
+    comparison: com.samluiz.gyst.domain.model.MonthComparison,
+) {
+    EditorialSection(
+        eyebrow = s.monthComparison,
+        subtitle = "${s.comparedTo} ${formatYearMonthHuman(comparison.previousMonth, s.languageCode)}",
+        showBottomRule = false,
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            HeroStatItem(label = s.expenses, value = formatSigned(comparison.spentDeltaCents), modifier = Modifier.weight(1f))
+            HeroStatItem(label = s.billings, value = formatSigned(comparison.commitmentsDeltaCents), modifier = Modifier.weight(1f))
         }
     }
 }

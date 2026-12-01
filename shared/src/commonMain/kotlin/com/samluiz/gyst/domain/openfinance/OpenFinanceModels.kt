@@ -111,6 +111,7 @@ data class OpenFinanceReviewItem(
 
 data class OpenFinanceSyncState(
     val config: OpenFinanceConfig = OpenFinanceConfig(),
+    val items: List<OpenFinanceItemInfo> = emptyList(),
     val accounts: List<OpenFinanceAccount> = emptyList(),
     val pendingReview: List<OpenFinanceReviewItem> = emptyList(),
     val isConnecting: Boolean = false,

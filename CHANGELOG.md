@@ -2,6 +2,35 @@
 
 All notable changes are documented here. Versions follow Semantic Versioning.
 
+## [3.0.0] - 2026-12-01
+
+### Added
+
+- **Swiss-Editorial Design Overhaul & 6 Curated Themes:** bundled `Plus Jakarta Sans` (display) and `IBM Plex Sans` (body/tabular numerals `tnum`) across Android and Desktop, replaced heavy boxed layouts with hairline-ruled editorial surfaces and tinted neutral palettes, and added a visual 6-theme switcher in `Profile` (`Obsidian Brass`, `Paper Editorial`, `Midnight Slate`, `Matcha Sage`, `Nordic Espresso`, `OLED Pitch`) with automatic legacy theme migration.
+- **4 Native Interactive Compose Charts:**
+  - **Daily Burn Pace (`Summary`):** cumulative spend vs ideal linear budget pace and trailing 3-month baseline with touch/hover day scrubbing.
+  - **Interactive Category Donut (`Summary`):** tap/click slices to inspect spend, budget share, and **3-month category drift** (`+X% vs 3M`).
+  - **Historical + 9M Projected Cash Flow (`Planning`):** grouped income vs outflow bars with net free-balance curve wired live to the **What-If / Mid-Month Replan** simulator.
+  - **Commitment Relief Step-Down (`Planning`):** stepped commitment timeline highlighting months where active installment plans end and free up cash.
+- **Open Finance Intelligence & Ergonomics:**
+  - **1-tap bulk merchant recategorization** banner when editing a transaction's category and matching past transactions exist.
+  - **Auto-detected credit card installments** from Open Finance `(k/N)` descriptions with 1-tap tracking into `InstallmentPlan`.
+  - **1-tap Ignore / Exclude** transaction action that deletes the entry while keeping its `external_id` permanently blocked against Open Finance re-import.
+  - **Per-bank consent health pills** (`UPDATED`, `CONSENT_EXPIRED`, `LOGIN_ERROR`) with a direct `Renew on Meu Pluggy` (`meu.pluggy.ai`) CTA.
+  - **Open Credit Card Bills (`Summary`):** live cycle spend, closing/due countdowns, and 1-tap drill-down into filtered card transactions.
+  - **Pre-payday income clarity:** avoids artificially dropping monthly available balance when small refunds arrive before salary is deposited.
+- **Google Sheets Live Balances:** appends a formatted `Contas & Cartões` / `Accounts & Cards` live balance block to the `Resumo` tab whenever connected Open Finance accounts have balances.
+- **Android Periodic Background Sync:** `OpenFinanceSyncWorker` (`WorkManager`, every 2 hours on connected network + non-low battery) silently refreshes live Open Finance connections and updates Google Sheets auto-sync when new transactions arrive.
+
+### Fixed
+
+- Fixed `MainStore.refreshInternal()` occasionally resetting in-memory `ledgerMode` and `openFinance` state during full store refreshes.
+
+### Changed
+
+- Upgraded GitHub Actions CI/CD workflows to `actions/checkout@v5`, `actions/setup-java@v5`, `gradle/actions/setup-gradle@v4`, and `gradle/actions/wrapper-validation@v4` with native Gradle caching to prevent Maven Central rate-limit flakes.
+- Default application version updated to `3.0.0` (`versionCode` `30000`).
+
 ## [2.3.0] - 2026-12-01
 
 ### Fixed

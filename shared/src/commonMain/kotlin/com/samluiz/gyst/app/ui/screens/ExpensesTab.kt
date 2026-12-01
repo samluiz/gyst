@@ -52,6 +52,8 @@ import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.openfinance.LedgerMode
+import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
+import com.samluiz.gyst.presentation.BulkRecategorizePrompt
 import com.samluiz.gyst.presentation.MainState
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
@@ -86,9 +88,16 @@ internal fun DespesasTab(
     onDuplicateInstallment: (String) -> Unit,
     canImportFromImages: Boolean = true,
     canImportStatements: Boolean = true,
+    initialCardFilter: String? = null,
+    onConsumeInitialCardFilter: () -> Unit = {},
     onOpenImageImport: () -> Unit,
     onOpenStatementImport: () -> Unit,
     onOpenOpenFinance: () -> Unit = {},
+    onApplyBulkRecategorization: () -> Unit = {},
+    onDismissBulkRecategorization: () -> Unit = {},
+    onAcceptDetectedInstallment: (DetectedOpenFinanceInstallment) -> Unit = {},
+    onDismissDetectedInstallment: (String) -> Unit = {},
+    onIgnoreExpense: (String) -> Unit = {},
 ) {
     val dialogs = remember { ExpenseDialogState() }
     val categoryById = remember(state.categories) { state.categories.associateBy { it.id } }
@@ -108,6 +117,7 @@ internal fun DespesasTab(
     var rowMenuId by remember { mutableStateOf<String?>(null) }
     var addExpenseMenuExpanded by remember { mutableStateOf(false) }
     var selectedCategoryFilter by remember { mutableStateOf<String?>(null) }
+    var selectedCardFilter by remember { mutableStateOf<String?>(null) }
     var subscriptionsVisibleCount by remember { mutableStateOf(30) }
     var installmentsVisibleCount by remember { mutableStateOf(30) }
     val expensesListState = rememberLazyListState()
@@ -115,17 +125,23 @@ internal fun DespesasTab(
     val subscriptionsListState = rememberLazyListState()
     val installmentsListState = rememberLazyListState()
 
+    LaunchedEffect(initialCardFilter) {
+        if (initialCardFilter != null) {
+            selectedCardFilter = initialCardFilter
+            onConsumeInitialCardFilter()
+        }
+    }
+
     val filteredExpenses =
-        remember(state.expenses, selectedCategoryFilter) {
-            if (selectedCategoryFilter == null) {
-                state.expenses
-            } else {
-                state.expenses.filter { it.categoryId == selectedCategoryFilter }
+        remember(state.expenses, selectedCategoryFilter, selectedCardFilter) {
+            state.expenses.filter { exp ->
+                (selectedCategoryFilter == null || exp.categoryId == selectedCategoryFilter) &&
+                    (selectedCardFilter == null || exp.creditCardId == selectedCardFilter)
             }
         }
 
     val expensesTotal =
-        if (selectedCategoryFilter != null) {
+        if (selectedCategoryFilter != null || selectedCardFilter != null) {
             filteredExpenses.sumOf { it.amountCents }
         } else {
             state.summary?.spentTotalCents ?: state.expenses.sumOf { it.amountCents }
@@ -188,12 +204,22 @@ internal fun DespesasTab(
                     ExpensesSection.DESPESAS ->
                         ExpensesSectionList(
                             s = s,
+                            isOpenFinanceMode = state.ledgerMode == LedgerMode.OPEN_FINANCE,
                             allExpenses = state.expenses,
                             filteredExpenses = filteredExpenses,
                             categoryById = categoryById,
                             cardById = cardById,
+                            creditCards = state.creditCards,
                             selectedCategoryFilter = selectedCategoryFilter,
                             onSelectCategoryFilter = { selectedCategoryFilter = it },
+                            selectedCardFilter = selectedCardFilter,
+                            onSelectCardFilter = { selectedCardFilter = it },
+                            bulkPrompt = state.bulkRecategorizePrompt,
+                            onApplyBulkRecategorization = onApplyBulkRecategorization,
+                            onDismissBulkRecategorization = onDismissBulkRecategorization,
+                            detectedInstallments = state.detectedInstallments,
+                            onAcceptDetectedInstallment = onAcceptDetectedInstallment,
+                            onDismissDetectedInstallment = onDismissDetectedInstallment,
                             hasMoreExpenses = state.hasMoreExpenses,
                             isLoadingMoreExpenses = state.isLoadingMoreExpenses,
                             onLoadMoreExpenses = onLoadMoreExpenses,
@@ -203,6 +229,7 @@ internal fun DespesasTab(
                             onEdit = { dialogs.editingExpenseId = it },
                             onDuplicate = onDuplicateExpense,
                             onDelete = onDeleteExpense,
+                            onIgnore = onIgnoreExpense,
                         )
                     ExpensesSection.RECEITAS ->
                         IncomesSectionList(
@@ -362,12 +389,22 @@ internal fun DespesasTab(
 @Composable
 private fun ExpensesSectionList(
     s: AppStrings,
+    isOpenFinanceMode: Boolean,
     allExpenses: List<Expense>,
     filteredExpenses: List<Expense>,
     categoryById: Map<String, Category>,
     cardById: Map<String, CreditCard>,
+    creditCards: List<CreditCard>,
     selectedCategoryFilter: String?,
     onSelectCategoryFilter: (String?) -> Unit,
+    selectedCardFilter: String?,
+    onSelectCardFilter: (String?) -> Unit,
+    bulkPrompt: BulkRecategorizePrompt?,
+    onApplyBulkRecategorization: () -> Unit,
+    onDismissBulkRecategorization: () -> Unit,
+    detectedInstallments: List<DetectedOpenFinanceInstallment>,
+    onAcceptDetectedInstallment: (DetectedOpenFinanceInstallment) -> Unit,
+    onDismissDetectedInstallment: (String) -> Unit,
     hasMoreExpenses: Boolean,
     isLoadingMoreExpenses: Boolean,
     onLoadMoreExpenses: () -> Unit,
@@ -377,20 +414,109 @@ private fun ExpensesSectionList(
     onEdit: (String) -> Unit,
     onDuplicate: (String) -> Unit,
     onDelete: (String) -> Unit,
+    onIgnore: (String) -> Unit,
 ) {
     val activeCategoryIds = remember(allExpenses) { allExpenses.map { it.categoryId }.distinct() }
+    val activeCardIds = remember(allExpenses) { allExpenses.mapNotNull { it.creditCardId }.distinct() }
 
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (activeCategoryIds.size > 1 || selectedCategoryFilter != null) {
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        bulkPrompt?.let { prompt ->
+            val catName = categoryById[prompt.newCategoryId]?.name ?: s.category
+            PanelCard(title = s.category, borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) {
+                Text(
+                    text =
+                        s.v3.bulkRecategorizePrompt
+                            .replace("{category}", catName)
+                            .replace("{count}", prompt.matchingCount.toString())
+                            .replace("{merchant}", prompt.merchantDisplay),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CompactPrimaryButton(
+                        text = s.v3.applyToAll,
+                        compact = true,
+                        squared = true,
+                        onClick = onApplyBulkRecategorization,
+                    )
+                    CompactPrimaryButton(
+                        text = s.v3.onlyThisOne,
+                        compact = true,
+                        subtle = true,
+                        onClick = onDismissBulkRecategorization,
+                    )
+                }
+            }
+        }
+
+        if (detectedInstallments.isNotEmpty()) {
+            val topDetected = detectedInstallments.first()
+            PanelCard(
+                title = s.v3.detectedInstallmentsTitle,
+                borderColor = LocalGystPalette.current.warning.copy(alpha = 0.45f),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "${topDetected.name} • ${formatBrl(topDetected.monthlyAmountCents)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text =
+                                s.v3.detectedInstallmentMeta
+                                    .replace("{cur}", topDetected.currentInstallment.toString())
+                                    .replace("{tot}", topDetected.totalInstallments.toString())
+                                    .replace("{rem}", topDetected.remainingInstallments.toString()),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        CompactPrimaryButton(
+                            text = s.v3.addToForecast,
+                            compact = true,
+                            squared = true,
+                            onClick = { onAcceptDetectedInstallment(topDetected) },
+                        )
+                        CompactPrimaryButton(
+                            text = s.close,
+                            compact = true,
+                            subtle = true,
+                            onClick = { onDismissDetectedInstallment(topDetected.key) },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (activeCategoryIds.size > 1 || selectedCategoryFilter != null || activeCardIds.isNotEmpty() || selectedCardFilter != null) {
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 AppToggleChip(
-                    selected = selectedCategoryFilter == null,
-                    onClick = { onSelectCategoryFilter(null) },
+                    selected = selectedCategoryFilter == null && selectedCardFilter == null,
+                    onClick = {
+                        onSelectCategoryFilter(null)
+                        onSelectCardFilter(null)
+                    },
                     text = s.ledger.allCategories,
                 )
+                creditCards.filter { it.id in activeCardIds || it.id == selectedCardFilter }.forEach { card ->
+                    AppToggleChip(
+                        selected = selectedCardFilter == card.id,
+                        onClick = {
+                            onSelectCardFilter(if (selectedCardFilter == card.id) null else card.id)
+                        },
+                        text = card.name,
+                    )
+                }
                 activeCategoryIds.forEach { categoryId ->
                     val name = categoryById[categoryId]?.name ?: return@forEach
                     AppToggleChip(
@@ -435,16 +561,25 @@ private fun ExpensesSectionList(
                             onRowMenuChange(null)
                             onDuplicate(item.id)
                         },
+                        onIgnore =
+                            if (isOpenFinanceMode) {
+                                {
+                                    onRowMenuChange(null)
+                                    onIgnore(item.id)
+                                }
+                            } else {
+                                null
+                            },
                         onDelete = {
                             onRowMenuChange(null)
                             onDelete(item.id)
                         },
                     )
                     if (index < filteredExpenses.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                        HairlineDivider()
                     }
                 }
-                if (hasMoreExpenses && selectedCategoryFilter == null) {
+                if (hasMoreExpenses && selectedCategoryFilter == null && selectedCardFilter == null) {
                     item {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                             CompactPrimaryButton(
@@ -644,6 +779,7 @@ private fun LedgerRow(
     onEdit: () -> Unit,
     onDuplicate: (() -> Unit)?,
     onDelete: () -> Unit,
+    onIgnore: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -682,6 +818,9 @@ private fun LedgerRow(
                 DropdownMenuItem(text = { Text(s.edit) }, onClick = onEdit)
                 if (onDuplicate != null) {
                     DropdownMenuItem(text = { Text(s.duplicate) }, onClick = onDuplicate)
+                }
+                if (onIgnore != null) {
+                    DropdownMenuItem(text = { Text(s.v3.ignoreTransaction) }, onClick = onIgnore)
                 }
                 DropdownMenuItem(text = { Text(s.delete) }, onClick = onDelete)
             }

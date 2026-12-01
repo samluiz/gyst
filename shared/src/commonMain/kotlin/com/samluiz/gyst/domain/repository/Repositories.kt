@@ -75,6 +75,16 @@ interface ExpenseRepository {
     suspend fun monthlySpentByCategory(yearMonth: YearMonth): Map<String, Long>
 
     suspend fun monthlyTotal(yearMonth: YearMonth): Long
+
+    suspend fun countByNormalizedMerchant(
+        normalizedMerchant: String,
+        excludingExpenseId: String? = null,
+    ): Int = 0
+
+    suspend fun updateCategoryForNormalizedMerchant(
+        normalizedMerchant: String,
+        categoryId: String,
+    ): Int = 0
 }
 
 interface RecurringExpenseRepository {

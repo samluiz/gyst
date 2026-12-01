@@ -12,6 +12,8 @@ import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
+import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
+import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import kotlinx.datetime.LocalDate
 import kotlin.math.abs
 
@@ -75,6 +77,8 @@ data class ManagedSheetTab(
     val headerRowIndex: Int,
     val rows: List<List<SheetCell>>,
     val totalRowIndex: Int? = null,
+    val secondaryHeaderRowIndex: Int? = null,
+    val secondaryCurrencyColumnIndices: Set<Int> = emptySet(),
     val currencyColumnIndices: Set<Int> = emptySet(),
     val percentColumnIndices: Set<Int> = emptySet(),
     val fullDateColumnIndices: Set<Int> = emptySet(),
@@ -109,12 +113,13 @@ object GoogleSheetsSnapshotBuilder {
         currentMonth: YearMonth,
         generatedAtLabel: String,
         languageCode: String,
+        openFinanceAccounts: List<OpenFinanceAccount> = emptyList(),
     ): GoogleSheetsWorkbookSnapshot {
         val pt = languageCode.lowercase().startsWith("pt")
         val categoryById = categories.associateBy { it.id }
         val cardById = creditCards.associateBy { it.id }
 
-        val summaryTab = buildSummaryTab(monthlySummaries, currentMonth, generatedAtLabel, pt)
+        val summaryTab = buildSummaryTab(monthlySummaries, currentMonth, generatedAtLabel, pt, openFinanceAccounts)
         val transactionsTab = buildTransactionsTab(expenses, incomes, categoryById, cardById, pt)
         val categoriesTab = buildCategoriesTab(expenses, categories, currentMonth, pt)
         val commitmentsTab = buildCommitmentsTab(subscriptions, installments, categoryById, currentMonth, pt)
@@ -133,6 +138,7 @@ object GoogleSheetsSnapshotBuilder {
         currentMonth: YearMonth,
         generatedAtLabel: String,
         pt: Boolean,
+        openFinanceAccounts: List<OpenFinanceAccount> = emptyList(),
     ): ManagedSheetTab {
         val nonEmpty =
             summaries
@@ -230,7 +236,7 @@ object GoogleSheetsSnapshotBuilder {
                 header,
             )
 
-        val allRows =
+        val mainRows =
             if (dataRows.isNotEmpty()) {
                 val lastDataRowNum = firstDataRowNum + dataRows.lastIndex
                 val totalRowNum = lastDataRowNum + 1
@@ -248,13 +254,61 @@ object GoogleSheetsSnapshotBuilder {
                 topRows
             }
 
+        val totalRowIdx = if (dataRows.isNotEmpty()) mainRows.lastIndex else null
+        val activeBalanceAccounts =
+            openFinanceAccounts
+                .filter { it.enabled && it.balanceCents != null }
+                .sortedWith(compareBy<OpenFinanceAccount> { it.type == OpenFinanceAccountType.CREDIT }.thenBy { it.name.lowercase() })
+
+        val secondaryHeaderIdx: Int?
+        val allRows: List<List<SheetCell>>
+        if (activeBalanceAccounts.isNotEmpty()) {
+            secondaryHeaderIdx = mainRows.size + 1
+            val accountsHeader =
+                if (pt) {
+                    listOf("Contas & Cartões", "Banco", "Tipo", "Saldo / Fatura", "Final", "Status")
+                } else {
+                    listOf("Accounts & Cards", "Bank", "Type", "Balance / Bill", "Ending", "Status")
+                }.map(SheetCell::Text)
+            val accountRows =
+                activeBalanceAccounts.map { account ->
+                    val typeLabel =
+                        when (account.type) {
+                            OpenFinanceAccountType.CREDIT -> if (pt) "Cartão" else "Credit Card"
+                            OpenFinanceAccountType.BANK -> if (pt) "Conta" else "Bank"
+                            OpenFinanceAccountType.OTHER -> if (pt) "Outro" else "Other"
+                        }
+                    val ending =
+                        account.number
+                            ?.filter(Char::isDigit)
+                            ?.takeIf(String::isNotBlank)
+                            ?.takeLast(4)
+                            ?.let { "•••• $it" }
+                            ?: "—"
+                    listOf(
+                        SheetCell.Text(account.name),
+                        SheetCell.Text(account.institutionName.ifBlank { "Open Finance" }),
+                        SheetCell.Text(typeLabel),
+                        SheetCell.CurrencyCents(account.balanceCents ?: 0L),
+                        SheetCell.Text(ending),
+                        SheetCell.Text(if (pt) "Conectado" else "Connected"),
+                    )
+                }
+            allRows = mainRows + listOf(emptyRow, accountsHeader) + accountRows
+        } else {
+            secondaryHeaderIdx = null
+            allRows = mainRows
+        }
+
         return ManagedSheetTab(
             role = SheetTabRole.SUMMARY,
             title = if (pt) "Resumo" else "Summary",
             tabColor = SheetRgbColor(0.09, 0.09, 0.11),
             headerRowIndex = headerRowIdx,
             rows = allRows,
-            totalRowIndex = if (dataRows.isNotEmpty()) allRows.lastIndex else null,
+            totalRowIndex = totalRowIdx,
+            secondaryHeaderRowIndex = secondaryHeaderIdx,
+            secondaryCurrencyColumnIndices = if (secondaryHeaderIdx != null) setOf(3) else emptySet(),
             currencyColumnIndices = setOf(1, 2, 3, 4),
             percentColumnIndices = setOf(5),
             monthDateColumnIndices = setOf(0),

@@ -225,4 +225,61 @@ class SqlExpenseRepository(private val holder: DatabaseHolder) : ExpenseReposito
             val (from, to) = monthBounds(yearMonth)
             db.financeQueries.sumExpensesByMonth(fromDate = from.toString(), toDate = to.toString()).executeAsOne()
         }
+
+    override suspend fun countByNormalizedMerchant(
+        normalizedMerchant: String,
+        excludingExpenseId: String?,
+    ): Int {
+        if (normalizedMerchant.isBlank()) return 0
+        return listAll().count { exp ->
+            exp.id != excludingExpenseId &&
+                normalizeTransactionText(exp.displayDescription().orEmpty()) == normalizedMerchant
+        }
+    }
+
+    override suspend fun updateCategoryForNormalizedMerchant(
+        normalizedMerchant: String,
+        categoryId: String,
+    ): Int {
+        if (normalizedMerchant.isBlank()) return 0
+        val matches =
+            listAll().filter { exp ->
+                exp.categoryId != categoryId &&
+                    normalizeTransactionText(exp.displayDescription().orEmpty()) == normalizedMerchant
+            }
+        if (matches.isEmpty()) return 0
+        holder.withDatabase { db ->
+            db.transaction {
+                matches.forEach { expense ->
+                    db.financeQueries.upsertExpense(
+                        occurred_at = expense.occurredAt.toString(),
+                        amount_cents = expense.amountCents,
+                        category_id = categoryId,
+                        note = expense.note,
+                        merchant = expense.merchant,
+                        payment_method = expense.paymentMethod.name,
+                        recurrence_type = expense.recurrenceType.name,
+                        created_at = expense.createdAt.toString(),
+                        schedule_item_id = expense.scheduleItemId,
+                        recurrence_series_id = expense.recurrenceSeriesId,
+                        credit_card_id = expense.creditCardId,
+                        id = expense.id,
+                        id_ = expense.id,
+                        occurred_at_ = expense.occurredAt.toString(),
+                        amount_cents_ = expense.amountCents,
+                        category_id_ = categoryId,
+                        note_ = expense.note,
+                        merchant_ = expense.merchant,
+                        payment_method_ = expense.paymentMethod.name,
+                        recurrence_type_ = expense.recurrenceType.name,
+                        created_at_ = expense.createdAt.toString(),
+                        schedule_item_id_ = expense.scheduleItemId,
+                        recurrence_series_id_ = expense.recurrenceSeriesId,
+                        credit_card_id_ = expense.creditCardId,
+                    )
+                }
+            }
+        }
+        return matches.size
+    }
 }

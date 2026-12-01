@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -30,7 +31,6 @@ import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -181,111 +181,205 @@ private fun FuturePlanningTab(
             .map { (month, items) -> PlanningEvent(month, items.sumOf { it.monthlyAmountCents }) }
             .sortedBy { it.month.year * 100 + it.month.month }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
-        item {
-            PanelCard(title = s.monthlyControl, icon = Icons.Default.Savings) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    MiniMetric(s.monthlyBudget, formatBrl(budgetCents))
-                    MiniMetric(s.projectedSpend, formatBrl(committedCents))
-                    MiniMetric(s.remaining, formatBrl(remainingCents))
+    val cashFlowPoints =
+        remember(state.recentHistorySummaries, state.forecast, simulatedByMonth, scenario.isActive, s.languageCode) {
+            val historical =
+                state.recentHistorySummaries
+                    .filter { it.totalIncomeCents > 0L || it.spentTotalCents > 0L || it.commitmentsCents > 0L }
+                    .map { hist ->
+                        CashFlowBarPoint(
+                            label = formatYearMonthHuman(hist.yearMonth, s.languageCode),
+                            incomeCents = hist.totalIncomeCents,
+                            outflowCents = hist.spentTotalCents + hist.commitmentsCents,
+                            freeBalanceCents = hist.remainingTotalCents,
+                            isHistorical = true,
+                        )
+                    }
+            val projected =
+                state.forecast.take(9).map { month ->
+                    CashFlowBarPoint(
+                        label = formatYearMonthHuman(month.yearMonth, s.languageCode),
+                        incomeCents = month.incomeCents,
+                        outflowCents = month.expectedSpendCents,
+                        freeBalanceCents = month.expectedFreeBalanceCents,
+                        simulatedFreeBalanceCents =
+                            if (scenario.isActive) simulatedByMonth[month.yearMonth]?.simulatedFreeCents else null,
+                        isHistorical = false,
+                    )
                 }
-                LinearProgressIndicator(
-                    progress = { pressureProgress },
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .height(8.dp),
-                )
-                Text(
-                    pressureLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color =
-                        when {
-                            pressureProgress >= 0.9f -> MaterialTheme.colorScheme.error
-                            pressureProgress >= 0.7f -> gystWarningColor()
-                            else -> gystPositiveColor()
-                        },
+            historical + projected
+        }
+
+    val commitmentStepPoints =
+        remember(state.forecast, installmentEndEvents, s.languageCode) {
+            val freedByMonth = installmentEndEvents.associate { it.month to it.freedCents }
+            state.forecast.take(8).map { month ->
+                CommitmentStepPoint(
+                    label = formatYearMonthHuman(month.yearMonth, s.languageCode),
+                    commitmentsCents = month.commitmentsCents,
+                    freedDeltaCents = freedByMonth[month.yearMonth] ?: 0L,
                 )
             }
         }
-        item {
-            MidMonthReplanCard(
-                s = s,
-                expanded = replanExpanded,
-                onToggleExpanded = { replanExpanded = !replanExpanded },
-                extraExpenseDigits = extraExpenseDigits,
-                onExtraExpenseChange = { extraExpenseDigits = it.filter(Char::isDigit) },
-                installments = extraInstallments,
-                onInstallmentsChange = { extraInstallments = it },
-                monthlyCutDigits = monthlyCutDigits,
-                onMonthlyCutChange = { monthlyCutDigits = it.filter(Char::isDigit) },
-                extraIncomeDigits = extraIncomeDigits,
-                onExtraIncomeChange = { extraIncomeDigits = it.filter(Char::isDigit) },
-                scenarioActive = scenario.isActive,
-                result = replanResult,
-                onReset = {
-                    extraExpenseDigits = ""
-                    extraInstallments = 1
-                    monthlyCutDigits = ""
-                    extraIncomeDigits = ""
-                },
+
+    val forecastCardContent: @Composable () -> Unit = {
+        PanelCard(title = s.longTermForecast, icon = Icons.Default.AutoGraph) {
+            if (state.forecast.isEmpty()) {
+                Text(s.noRecords, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                val visibleMonths = state.forecast.take(6)
+                visibleMonths.forEachIndexed { index, month ->
+                    val simulatedFree =
+                        if (scenario.isActive) {
+                            simulatedByMonth[month.yearMonth]?.simulatedFreeCents
+                        } else {
+                            null
+                        }
+                    ForecastLine(
+                        month = formatYearMonthHuman(month.yearMonth, s.languageCode),
+                        commitmentsCents = month.commitmentsCents,
+                        freeCents = simulatedFree ?: month.expectedFreeBalanceCents,
+                        baselineFreeCents = month.expectedFreeBalanceCents.takeIf { simulatedFree != null },
+                        s = s,
+                    )
+                    if (index < visibleMonths.lastIndex) {
+                        HairlineDivider()
+                    }
+                }
+            }
+        }
+    }
+
+    val monthlyControlCardContent: @Composable () -> Unit = {
+        PanelCard(title = s.monthlyControl, icon = Icons.Default.Savings) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                MiniMetric(s.monthlyBudget, formatBrl(budgetCents))
+                MiniMetric(s.projectedSpend, formatBrl(committedCents))
+                MiniMetric(s.remaining, formatBrl(remainingCents))
+            }
+            LinearProgressIndicator(
+                progress = { pressureProgress },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(8.dp),
+            )
+            Text(
+                pressureLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color =
+                    when {
+                        pressureProgress >= 0.9f -> MaterialTheme.colorScheme.error
+                        pressureProgress >= 0.7f -> gystWarningColor()
+                        else -> gystPositiveColor()
+                    },
             )
         }
-        item {
-            PanelCard(title = s.longTermForecast, icon = Icons.Default.AutoGraph) {
-                if (state.forecast.isEmpty()) {
-                    Text(s.noRecords, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    val visibleMonths = state.forecast.take(6)
-                    visibleMonths.forEachIndexed { index, month ->
-                        val simulatedFree =
-                            if (scenario.isActive) {
-                                simulatedByMonth[month.yearMonth]?.simulatedFreeCents
-                            } else {
-                                null
-                            }
-                        ForecastLine(
-                            month = formatYearMonthHuman(month.yearMonth, s.languageCode),
-                            commitmentsCents = month.commitmentsCents,
-                            freeCents = simulatedFree ?: month.expectedFreeBalanceCents,
-                            baselineFreeCents = month.expectedFreeBalanceCents.takeIf { simulatedFree != null },
-                            s = s,
-                        )
-                        if (index < visibleMonths.lastIndex) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-                        }
+    }
+
+    val replanCardContent: @Composable () -> Unit = {
+        MidMonthReplanCard(
+            s = s,
+            expanded = replanExpanded,
+            onToggleExpanded = { replanExpanded = !replanExpanded },
+            extraExpenseDigits = extraExpenseDigits,
+            onExtraExpenseChange = { extraExpenseDigits = it.filter(Char::isDigit) },
+            installments = extraInstallments,
+            onInstallmentsChange = { extraInstallments = it },
+            monthlyCutDigits = monthlyCutDigits,
+            onMonthlyCutChange = { monthlyCutDigits = it.filter(Char::isDigit) },
+            extraIncomeDigits = extraIncomeDigits,
+            onExtraIncomeChange = { extraIncomeDigits = it.filter(Char::isDigit) },
+            scenarioActive = scenario.isActive,
+            result = replanResult,
+            onReset = {
+                extraExpenseDigits = ""
+                extraInstallments = 1
+                monthlyCutDigits = ""
+                extraIncomeDigits = ""
+            },
+        )
+    }
+
+    val freedCashCardContent: @Composable () -> Unit = {
+        PanelCard(
+            title = s.freedCashEvents,
+            icon = Icons.Default.CreditCardOff,
+            headerTrailing = {
+                IconCompactButton(
+                    onClick = { showFreedCashDialog = true },
+                    icon = Icons.Default.Info,
+                    contentDescription = s.freedCashHowItWorks,
+                    compact = true,
+                    subtle = true,
+                )
+            },
+        ) {
+            if (commitmentStepPoints.any { it.commitmentsCents > 0L }) {
+                CommitmentStepDownChart(points = commitmentStepPoints)
+                HairlineDivider()
+            }
+            if (installmentEndEvents.isEmpty()) {
+                Text(s.noEvents, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                installmentEndEvents.take(6).forEachIndexed { index, event ->
+                    ScenarioLine("${s.commitmentEnd}: ${formatYearMonthHuman(event.month, s.languageCode)}", event.freedCents)
+                    if (index < installmentEndEvents.take(6).lastIndex) {
+                        HairlineDivider()
                     }
                 }
             }
         }
-        item {
-            PanelCard(
-                title = s.freedCashEvents,
-                icon = Icons.Default.CreditCardOff,
-                headerTrailing = {
-                    IconCompactButton(
-                        onClick = { showFreedCashDialog = true },
-                        icon = Icons.Default.Info,
-                        contentDescription = s.freedCashHowItWorks,
-                        compact = true,
-                        subtle = true,
-                    )
-                },
-            ) {
-                if (installmentEndEvents.isEmpty()) {
-                    Text(s.noEvents, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    installmentEndEvents.take(6).forEachIndexed { index, event ->
-                        ScenarioLine("${s.commitmentEnd}: ${formatYearMonthHuman(event.month, s.languageCode)}", event.freedCents)
-                        if (index < installmentEndEvents.take(6).lastIndex) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val wideLayout = maxWidth >= 760.dp
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize()) {
+            if (cashFlowPoints.size >= 2) {
+                item {
+                    EditorialSection(eyebrow = s.v3.cashFlowTitle) {
+                        CashFlowTimelineChart(
+                            points = cashFlowPoints,
+                            incomeLabel = s.v3.chartIncome,
+                            outflowLabel = s.v3.chartOutflow,
+                            freeLabel = s.v3.chartFree,
+                            simulatedLabel = s.v3.chartSimulated,
+                        )
+                    }
+                }
+            }
+            if (wideLayout) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(0.56f),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            forecastCardContent()
+                            freedCashCardContent()
+                        }
+                        Column(
+                            modifier = Modifier.weight(0.44f),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            monthlyControlCardContent()
+                            replanCardContent()
                         }
                     }
                 }
+            } else {
+                item { monthlyControlCardContent() }
+                item { replanCardContent() }
+                item { forecastCardContent() }
+                item { freedCashCardContent() }
             }
         }
     }
@@ -417,7 +511,7 @@ private fun MidMonthReplanCard(
             )
         }
         if (scenarioActive) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            HairlineDivider()
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),

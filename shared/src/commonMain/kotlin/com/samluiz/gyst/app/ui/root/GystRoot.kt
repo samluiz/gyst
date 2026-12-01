@@ -63,8 +63,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -86,6 +84,7 @@ import com.samluiz.gyst.presentation.AppDestination
 import com.samluiz.gyst.presentation.AppNavigator
 import com.samluiz.gyst.presentation.MainStore
 import com.samluiz.gyst.presentation.MainTab
+import com.samluiz.gyst.presentation.PlanningSection
 import gyst.shared.generated.resources.OpenspaceRegular
 import gyst.shared.generated.resources.Res
 import kotlinx.coroutines.delay
@@ -121,27 +120,22 @@ fun GystRoot() {
             navigation.destination is AppDestination.PendingSuggestions ||
             navigation.destination is AppDestination.SuggestionReview
     var despesasSectionIndex by rememberSaveable { mutableStateOf(0) }
+    var pendingExpensesCardFilter by rememberSaveable { mutableStateOf<String?>(null) }
     val density = LocalDensity.current
     val isKeyboardVisible = WindowInsets.ime.getBottom(density) > 0
 
     GystTheme(themeMode = state.themeMode) {
-        Surface(modifier = Modifier.fillMaxSize()) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
             LaunchedEffect(Unit) { store.bootstrap() }
 
             BoxWithConstraints(
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors =
-                                    listOf(
-                                        MaterialTheme.colorScheme.background,
-                                        MaterialTheme.colorScheme.surface,
-                                        MaterialTheme.colorScheme.background,
-                                    ),
-                            ),
-                        ),
+                        .background(MaterialTheme.colorScheme.background),
             ) {
                 val useSideRail = maxWidth >= 840.dp
                 Scaffold(
@@ -179,8 +173,8 @@ fun GystRoot() {
                                 modifier =
                                     Modifier
                                         .fillMaxSize()
-                                        .widthIn(max = 960.dp)
-                                        .padding(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 10.dp),
+                                        .widthIn(max = 1120.dp)
+                                        .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 state.errorMessage?.let { error ->
@@ -352,6 +346,15 @@ fun GystRoot() {
                                                         onOpenOpenFinance = {
                                                             navigator.navigate(AppDestination.OpenFinance)
                                                         },
+                                                        onOpenReplan = {
+                                                            navigator.selectTab(MainTab.PLANNING)
+                                                            navigator.selectPlanningSection(PlanningSection.FUTURE)
+                                                        },
+                                                        onOpenCardExpenses = { cardId ->
+                                                            pendingExpensesCardFilter = cardId
+                                                            despesasSectionIndex = 0
+                                                            navigator.selectTab(MainTab.EXPENSES)
+                                                        },
                                                     )
                                                 MainTab.EXPENSES ->
                                                     DespesasTab(
@@ -381,6 +384,8 @@ fun GystRoot() {
                                                         onDuplicateInstallment = store::duplicateInstallment,
                                                         canImportFromImages = imageImportState.canSelectImages,
                                                         canImportStatements = statementImportState.isAvailable,
+                                                        initialCardFilter = pendingExpensesCardFilter,
+                                                        onConsumeInitialCardFilter = { pendingExpensesCardFilter = null },
                                                         onOpenImageImport = {
                                                             navigator.navigate(AppDestination.ImageImport())
                                                         },
@@ -397,6 +402,20 @@ fun GystRoot() {
                                                                 navigator.navigate(AppDestination.OpenFinance)
                                                                 store.syncOpenFinance(forceRefreshUpstream = true)
                                                             }
+                                                        },
+                                                        onApplyBulkRecategorization = {
+                                                            store.applyBulkRecategorization(s.v3.bulkRecategorizeDone)
+                                                        },
+                                                        onDismissBulkRecategorization = store::dismissBulkRecategorization,
+                                                        onAcceptDetectedInstallment = { candidate ->
+                                                            store.acceptDetectedInstallment(
+                                                                candidate,
+                                                                s.v3.installmentAddedDone,
+                                                            )
+                                                        },
+                                                        onDismissDetectedInstallment = store::dismissDetectedInstallment,
+                                                        onIgnoreExpense = { expenseId ->
+                                                            store.ignoreExpense(expenseId, s.v3.ignoreTransactionDone)
                                                         },
                                                     )
                                                 MainTab.PLANNING ->
@@ -524,12 +543,12 @@ private fun Header(
     showMonthSelector: Boolean,
 ) {
     val logoFont = FontFamily(Font(Res.font.OpenspaceRegular))
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 32.dp),
+                    .heightIn(min = 38.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -553,8 +572,14 @@ private fun Header(
                     contentDescription = "previous",
                     enabled = showMonthSelector,
                     compact = true,
+                    subtle = true,
                 )
-                Text(month, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 2.dp))
+                Text(
+                    month,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
                 CompactPrimaryButton(
                     text = s.currentMonth,
                     compact = true,
@@ -569,9 +594,11 @@ private fun Header(
                     contentDescription = "next",
                     enabled = showMonthSelector,
                     compact = true,
+                    subtle = true,
                 )
             }
         }
+        HairlineDivider()
     }
 }
 
@@ -635,6 +662,7 @@ private fun SideNavRail(
     onSelect: (MainTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalGystPalette.current
     val destinations =
         listOf(
             NavDestination(MainTab.SUMMARY, s.tabSummary, Icons.Default.AutoGraph),
@@ -642,35 +670,44 @@ private fun SideNavRail(
             NavDestination(MainTab.PLANNING, s.tabPlanning, Icons.Default.Savings),
             NavDestination(MainTab.PROFILE, s.profile, Icons.Default.Person),
         )
-    NavigationRail(
-        modifier = modifier.fillMaxHeight().padding(vertical = 8.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-    ) {
-        destinations.forEach { destination ->
-            val isSelected = selected == destination.screen
-            NavigationRailItem(
-                selected = isSelected,
-                onClick = { onSelect(destination.screen) },
-                colors =
-                    NavigationRailItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                    ),
-                icon = { Icon(destination.icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                label = {
-                    Text(
-                        destination.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-            )
+    Row(modifier = modifier.fillMaxHeight()) {
+        NavigationRail(
+            modifier = Modifier.fillMaxHeight().padding(vertical = 8.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            destinations.forEach { destination ->
+                val isSelected = selected == destination.screen
+                NavigationRailItem(
+                    selected = isSelected,
+                    onClick = { onSelect(destination.screen) },
+                    colors =
+                        NavigationRailItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        ),
+                    icon = { Icon(destination.icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    label = {
+                        Text(
+                            destination.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            }
         }
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxHeight()
+                    .width(1.dp)
+                    .background(palette.hairline),
+        )
     }
 }
 
@@ -681,6 +718,7 @@ private fun BottomNav(
     onSelect: (MainTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalGystPalette.current
     val destinations =
         listOf(
             NavDestination(MainTab.SUMMARY, s.tabSummary, Icons.Default.AutoGraph),
@@ -689,79 +727,84 @@ private fun BottomNav(
             NavDestination(MainTab.PROFILE, s.profile, Icons.Default.Person),
         )
 
-    NavigationBar(
+    Column(
         modifier =
             modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp)
-                .shadow(
-                    elevation = 10.dp,
-                    shape = RoundedCornerShape(8.dp),
-                    spotColor = Color.Black.copy(alpha = 0.14f),
-                    ambientColor = Color.Black.copy(alpha = 0.12f),
-                )
+                .background(MaterialTheme.colorScheme.surface)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
-        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
-        tonalElevation = 0.dp,
     ) {
-        destinations.forEach { destination ->
-            val isSelected = selected == destination.screen
-            val activeProgress by
-                animateFloatAsState(
-                    targetValue = if (isSelected) 1f else 0f,
-                    animationSpec = tween(durationMillis = 220),
-                    label = "nav-active-${destination.screen}",
-                )
-            NavigationBarItem(
-                selected = isSelected,
-                onClick = { onSelect(destination.screen) },
-                colors =
-                    NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                        indicatorColor = Color.Transparent,
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                    ),
-                icon = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .width(28.dp)
-                                    .height(3.dp)
-                                    .graphicsLayer {
-                                        scaleX = activeProgress
-                                        alpha = activeProgress
-                                    }.background(
-                                        MaterialTheme.colorScheme.primary,
-                                        RoundedCornerShape(3.dp),
-                                    ),
-                        )
-                        Icon(
-                            destination.icon,
-                            contentDescription = null,
-                            modifier =
-                                Modifier
-                                    .padding(top = 6.dp)
-                                    .size(18.dp)
-                                    .graphicsLayer {
-                                        scaleX = 1f + (activeProgress * 0.08f)
-                                        scaleY = 1f + (activeProgress * 0.08f)
-                                    },
-                        )
-                    }
-                },
-                label = {
-                    Text(
-                        destination.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(palette.hairline),
+        )
+        NavigationBar(
+            modifier = Modifier.fillMaxWidth(),
+            containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
+        ) {
+            destinations.forEach { destination ->
+                val isSelected = selected == destination.screen
+                val activeProgress by
+                    animateFloatAsState(
+                        targetValue = if (isSelected) 1f else 0f,
+                        animationSpec = tween(durationMillis = 220),
+                        label = "nav-active-${destination.screen}",
                     )
-                },
-            )
+                NavigationBarItem(
+                    selected = isSelected,
+                    onClick = { onSelect(destination.screen) },
+                    colors =
+                        NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            indicatorColor = Color.Transparent,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        ),
+                    icon = {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .width(24.dp)
+                                        .height(2.dp)
+                                        .graphicsLayer {
+                                            scaleX = activeProgress
+                                            alpha = activeProgress
+                                        }.background(
+                                            MaterialTheme.colorScheme.primary,
+                                            RoundedCornerShape(2.dp),
+                                        ),
+                            )
+                            Icon(
+                                destination.icon,
+                                contentDescription = null,
+                                modifier =
+                                    Modifier
+                                        .padding(top = 6.dp)
+                                        .size(18.dp)
+                                        .graphicsLayer {
+                                            scaleX = 1f + (activeProgress * 0.06f)
+                                            scaleY = 1f + (activeProgress * 0.06f)
+                                        },
+                            )
+                        }
+                    },
+                    label = {
+                        Text(
+                            destination.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            }
         }
     }
 }

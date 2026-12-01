@@ -250,11 +250,11 @@ internal fun ProfileTab(
         }
         item {
             PanelCard(title = s.theme, icon = Icons.Default.Settings) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AppToggleChip(selected = state.themeMode == "light", onClick = { onSetTheme("light") }, text = s.light)
-                    AppToggleChip(selected = state.themeMode == "dark", onClick = { onSetTheme("dark") }, text = s.dark)
-                    AppToggleChip(selected = state.themeMode == "amoled", onClick = { onSetTheme("amoled") }, text = s.amoled)
-                }
+                ThemeSwatchGrid(
+                    selectedThemeId = state.themeMode,
+                    onSelectTheme = onSetTheme,
+                    labelForPreset = { preset -> themePresetLabel(preset, s) },
+                )
             }
         }
         item {
@@ -592,6 +592,16 @@ private fun OpenFinanceCard(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (ofState.items.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ofState.items.forEach { item ->
+                    BankHealthPill(s = s, item = item)
+                }
+            }
+        }
         ofState.lastSyncedAtIso?.let { iso ->
             Text(
                 "${of.lastSynced}: ${formatInstantHuman(iso, s.languageCode)}",
@@ -669,3 +679,16 @@ private fun OpenFinanceCard(
         }
     }
 }
+
+private fun themePresetLabel(
+    preset: GystThemePreset,
+    s: AppStrings,
+): String =
+    when (preset) {
+        GystThemePreset.OBSIDIAN_BRASS -> s.v3.themeObsidianBrass
+        GystThemePreset.PAPER_EDITORIAL -> s.v3.themePaperEditorial
+        GystThemePreset.MIDNIGHT_SLATE -> s.v3.themeMidnightSlate
+        GystThemePreset.MATCHA_SAGE -> s.v3.themeMatchaSage
+        GystThemePreset.NORDIC_ESPRESSO -> s.v3.themeNordicEspresso
+        GystThemePreset.OLED_PITCH -> s.v3.themeOledPitch
+    }

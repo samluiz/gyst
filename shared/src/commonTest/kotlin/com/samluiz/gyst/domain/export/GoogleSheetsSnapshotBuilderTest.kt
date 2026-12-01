@@ -13,6 +13,8 @@ import com.samluiz.gyst.domain.model.MonthlySummary
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.YearMonth
+import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
+import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
@@ -315,5 +317,94 @@ class GoogleSheetsSnapshotBuilderTest {
             charts[1]["spec"]!!.jsonObject["basicChart"]!!.jsonObject["series"]!!.jsonArray[0]
                 .jsonObject["targetAxis"]!!.jsonPrimitive.content
         assertEquals("BOTTOM_AXIS", barSeriesAxis)
+    }
+
+    @Test
+    fun appendsLiveOpenFinanceAccountsBlockBelowSummaryTotalWhenBalancesPresent() {
+        val summaries =
+            listOf(
+                MonthlySummary(
+                    yearMonth = YearMonth(2026, 7),
+                    totalIncomeCents = 500_000L,
+                    plannedTotalCents = 0L,
+                    spentTotalCents = 100_000L,
+                    remainingTotalCents = 400_000L,
+                    commitmentsCents = 0L,
+                    perCategory = emptyList(),
+                ),
+            )
+        val accounts =
+            listOf(
+                OpenFinanceAccount(
+                    id = "acc-bank",
+                    itemId = "item-1",
+                    institutionName = "Itaú",
+                    name = "Conta Corrente",
+                    number = "0001-98765",
+                    type = OpenFinanceAccountType.BANK,
+                    balanceCents = 345_000L,
+                    enabled = true,
+                ),
+                OpenFinanceAccount(
+                    id = "acc-card",
+                    itemId = "item-2",
+                    institutionName = "Nubank",
+                    name = "Cartão Ultravioleta",
+                    number = "453200001234",
+                    type = OpenFinanceAccountType.CREDIT,
+                    balanceCents = 128_500L,
+                    enabled = true,
+                ),
+                OpenFinanceAccount(
+                    id = "acc-disabled",
+                    itemId = "item-3",
+                    institutionName = "Caixa",
+                    name = "Poupança Oculta",
+                    type = OpenFinanceAccountType.BANK,
+                    balanceCents = 50_000L,
+                    enabled = false,
+                ),
+            )
+
+        val workbook =
+            GoogleSheetsSnapshotBuilder.build(
+                expenses = emptyList(),
+                incomes = emptyList(),
+                categories = emptyList(),
+                creditCards = emptyList(),
+                subscriptions = emptyList(),
+                installments = emptyList(),
+                monthlySummaries = summaries,
+                forecast = emptyList(),
+                currentMonth = YearMonth(2026, 7),
+                generatedAtLabel = "2026-07-15 12:00",
+                languageCode = "pt",
+                openFinanceAccounts = accounts,
+            )
+
+        val summaryTab = workbook.tabs.first()
+        assertEquals(8, summaryTab.totalRowIndex)
+        assertEquals(10, summaryTab.secondaryHeaderRowIndex)
+        // 9 base rows + 1 spacer + 1 secondary header + 2 enabled accounts = 13
+        assertEquals(13, summaryTab.rows.size)
+        assertEquals(SheetCell.Text("Contas & Cartões"), summaryTab.rows[10][0])
+        assertEquals(SheetCell.Text("Conta Corrente"), summaryTab.rows[11][0])
+        assertEquals(SheetCell.CurrencyCents(345_000L), summaryTab.rows[11][3])
+        assertEquals(SheetCell.Text("•••• 8765"), summaryTab.rows[11][4])
+        assertEquals(SheetCell.Text("Cartão Ultravioleta"), summaryTab.rows[12][0])
+        assertEquals(SheetCell.CurrencyCents(128_500L), summaryTab.rows[12][3])
+        assertEquals(SheetCell.Text("•••• 1234"), summaryTab.rows[12][4])
+
+        val payloads =
+            buildJsonArray {
+                GoogleSheetsFormatting.appendTabDataAndStyleRequests(
+                    requests = this,
+                    sheetId = 1,
+                    tab = summaryTab,
+                    formulaArgSeparator = ";",
+                )
+            }
+        assertTrue(payloads.toString().contains("3450.00"))
+        assertTrue(payloads.toString().contains("1285.00"))
     }
 }

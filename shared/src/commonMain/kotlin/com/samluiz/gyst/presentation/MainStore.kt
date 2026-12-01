@@ -127,6 +127,16 @@ class MainStore(
             refresh = { showSkeleton -> refreshInternal(showSkeleton) },
         )
     private val advisorActions = StoreAdvisorActions(advisorService, getState = { _state.value })
+    private val openFinanceActions =
+        StoreOpenFinanceActions(
+            openFinanceSyncService = openFinanceSyncService,
+            settingsRepository = settingsRepository,
+            expenseRepository = expenseRepository,
+            createInstallmentPlanUseCase = createInstallmentPlanUseCase,
+            updateState = { transform -> _state.update(transform) },
+            refresh = { showSkeleton -> refreshInternal(showSkeleton) },
+        )
+    private val dismissedInstallmentKeys = mutableSetOf<String>()
 
     init {
         scope.launch {
@@ -407,30 +417,13 @@ class MainStore(
 
     fun setLedgerMode(mode: LedgerMode) {
         scope.launchSafely(serialized = false) {
-            settingsRepository.setString(KEY_LEDGER_MODE, mode.name)
-            _state.update { it.copy(ledgerMode = mode) }
-            if (mode == LedgerMode.OPEN_FINANCE) {
-                val service = openFinanceSyncService ?: return@launchSafely
-                service.setAutoImportWithoutReview(true)
-                service.setLiveAutoSyncEnabled(true)
-                if (service.state.value.config.isConfigured) {
-                    val isFirstSync = service.state.value.lastSyncedAtIso == null
-                    service.syncNow(forceRefreshUpstream = false, fullHistory = isFirstSync, silent = false)
-                }
-            }
+            openFinanceActions.setLedgerMode(mode)
         }
     }
 
     fun rebuildLedgerFromOpenFinance(successMessage: String) {
         scope.launchSafely(serialized = false) {
-            val service = openFinanceSyncService ?: return@launchSafely
-            settingsRepository.setString(KEY_LEDGER_MODE, LedgerMode.OPEN_FINANCE.name)
-            _state.update { it.copy(ledgerMode = LedgerMode.OPEN_FINANCE) }
-            val ok = service.rebuildLedgerFromOpenFinance()
-            if (ok) {
-                refreshInternal(showSkeleton = false)
-                _state.update { it.copy(infoMessage = successMessage) }
-            }
+            openFinanceActions.rebuildLedgerFromOpenFinance(successMessage)
         }
     }
 
@@ -440,32 +433,61 @@ class MainStore(
         successMessage: String? = null,
     ) {
         scope.launchSafely(serialized = false) {
-            val service = openFinanceSyncService ?: return@launchSafely
-            val ok =
-                service.syncNow(
-                    forceRefreshUpstream = forceRefreshUpstream,
-                    fullHistory = fullHistory,
-                    silent = false,
-                )
-            if (ok && successMessage != null && service.state.value.pendingReview.isEmpty()) {
-                _state.update { it.copy(infoMessage = successMessage) }
-            }
+            openFinanceActions.syncOpenFinance(
+                forceRefreshUpstream = forceRefreshUpstream,
+                fullHistory = fullHistory,
+                successMessage = successMessage,
+            )
         }
     }
 
     fun setOpenFinanceAutoImport(enabled: Boolean) {
         scope.launchSafely(serialized = false) {
-            openFinanceSyncService?.setAutoImportWithoutReview(enabled)
+            openFinanceActions.setAutoImport(enabled)
         }
     }
 
     fun setOpenFinanceLiveAutoSync(enabled: Boolean) {
         scope.launchSafely(serialized = false) {
-            val service = openFinanceSyncService ?: return@launchSafely
-            service.setLiveAutoSyncEnabled(enabled)
-            if (enabled) {
-                service.syncIfLiveEnabled(minIntervalSeconds = 0L)
-            }
+            openFinanceActions.setLiveAutoSync(enabled)
+        }
+    }
+
+    fun applyBulkRecategorization(successTemplate: String) {
+        val prompt = _state.value.bulkRecategorizePrompt ?: return
+        scope.launchSafely {
+            openFinanceActions.applyBulkRecategorization(prompt, successTemplate)
+        }
+    }
+
+    fun dismissBulkRecategorization() {
+        _state.update { it.copy(bulkRecategorizePrompt = null) }
+    }
+
+    fun acceptDetectedInstallment(
+        detected: DetectedOpenFinanceInstallment,
+        successMessage: String,
+    ) {
+        scope.launchSafely {
+            dismissedInstallmentKeys += detected.key
+            openFinanceActions.acceptDetectedInstallment(detected, successMessage)
+        }
+    }
+
+    fun dismissDetectedInstallment(key: String) {
+        dismissedInstallmentKeys += key
+        _state.update { current ->
+            current.copy(detectedInstallments = current.detectedInstallments.filterNot { it.key == key })
+        }
+    }
+
+    fun ignoreExpense(
+        expenseId: String,
+        infoMessage: String,
+    ) {
+        scope.launchSafely {
+            expenseActions.deleteExpense(expenseId)
+            _state.update { it.copy(infoMessage = infoMessage) }
         }
     }
 
@@ -760,6 +782,7 @@ class MainStore(
         creditCardId: String? = null,
     ) {
         scope.launchSafely {
+            val before = expenseRepository.getById(expenseId)
             expenseActions.updateExpense(
                 expenseId = expenseId,
                 amountCents = amountCents,
@@ -770,6 +793,29 @@ class MainStore(
                 paymentMethod = paymentMethod,
                 creditCardId = creditCardId,
             )
+            val categoryChanged = before != null && before.categoryId != categoryId
+            val displayDesc = (description?.takeIf(String::isNotBlank) ?: before?.displayDescription()).orEmpty()
+            val normalizedMerchant = normalizeTransactionText(displayDesc)
+            if (categoryChanged && normalizedMerchant.length >= 3) {
+                val otherCount =
+                    expenseRepository.countByNormalizedMerchant(
+                        normalizedMerchant = normalizedMerchant,
+                        excludingExpenseId = expenseId,
+                    )
+                if (otherCount > 0) {
+                    _state.update {
+                        it.copy(
+                            bulkRecategorizePrompt =
+                                BulkRecategorizePrompt(
+                                    merchantDisplay = displayDesc,
+                                    normalizedMerchant = normalizedMerchant,
+                                    newCategoryId = categoryId,
+                                    matchingCount = otherCount,
+                                ),
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -936,12 +982,55 @@ class MainStore(
         val history = data.history
         val allocations = profiled("list_allocations") { monthBudget?.let { budgetRepository.allocationsByBudgetMonth(it.id) }.orEmpty() }
         val previousMonth = currentMonth.plusMonths(-1)
-        val previousSummary = profiled("compute_previous_summary") { computeMonthlySummaryUseCase(previousMonth) }
+        val trailingMonths = listOf(currentMonth.plusMonths(-1), currentMonth.plusMonths(-2), currentMonth.plusMonths(-3))
+        val trailingData =
+            coroutineScope {
+                val currentMonthAllDeferred = async { expenseRepository.byMonth(currentMonth) }
+                val trailingExpensesDeferred = trailingMonths.map { ym -> async { expenseRepository.byMonth(ym) } }
+                val trailingSummariesDeferred = trailingMonths.map { ym -> async { computeMonthlySummaryUseCase(ym) } }
+                Triple(
+                    currentMonthAllDeferred.await(),
+                    trailingExpensesDeferred.map { it.await() },
+                    trailingSummariesDeferred.map { it.await() },
+                )
+            }
+        val currentMonthAllExpenses = trailingData.first
+        val trailingExpensesList = trailingData.second
+        val trailingSummariesList = trailingData.third
+        val previousSummary = trailingSummariesList.first()
         val comparison =
             MonthComparison(
                 previousMonth = previousMonth,
                 spentDeltaCents = summary.spentTotalCents - previousSummary.spentTotalCents,
                 commitmentsDeltaCents = summary.commitmentsCents - previousSummary.commitmentsCents,
+            )
+        val categoryDrifts = FinancialAnalytics.computeCategoryDrift(currentMonthAllExpenses, trailingExpensesList)
+        val dailyBurnSeries =
+            FinancialAnalytics.computeDailyBurnSeries(
+                yearMonth = currentMonth,
+                today = now,
+                monthlyTargetCents = (summary.totalIncomeCents - summary.commitmentsCents).coerceAtLeast(0L),
+                currentMonthExpenses = currentMonthAllExpenses,
+                trailingMonthsExpenses = trailingExpensesList,
+            )
+        val recentExpensesForCards = currentMonthAllExpenses + trailingExpensesList.firstOrNull().orEmpty()
+        val openFinanceSnapshot = openFinanceSyncService?.state?.value ?: _state.value.openFinance
+        val openCardBills =
+            FinancialAnalytics.computeOpenCardBills(
+                cards = data.creditCards,
+                expenses = recentExpensesForCards,
+                openFinanceAccounts = openFinanceSnapshot.accounts,
+                today = now,
+            )
+        val detectedInstallments =
+            FinancialAnalytics.detectOpenFinanceInstallments(
+                recentExpenses = recentExpensesForCards,
+                existingPlans = installments,
+                currentMonth = currentMonth,
+            ).filterNot { it.key in dismissedInstallmentKeys }
+        val persistedLedgerMode =
+            StoreOpenFinanceActions.parseLedgerMode(
+                settingsRepository.getString(StoreOpenFinanceActions.KEY_LEDGER_MODE),
             )
         val slowQueries =
             perf
@@ -967,13 +1056,21 @@ class MainStore(
                 installments = installments,
                 monthHistory = history,
                 comparison = comparison,
+                categoryDrifts = categoryDrifts,
+                dailyBurnSeries = dailyBurnSeries,
+                detectedInstallments = detectedInstallments,
+                openCardBills = openCardBills,
+                recentHistorySummaries = trailingSummariesList.reversed(),
+                bulkRecategorizePrompt = previous.bulkRecategorizePrompt,
                 expensesPage = 0,
                 hasMoreExpenses = expenses.size.toLong() == EXPENSES_PAGE_SIZE,
                 isLoadingMoreExpenses = false,
                 language = language,
                 themeMode = themeMode,
+                ledgerMode = persistedLedgerMode,
                 googleSync = googleAuthSyncService.state.value,
                 googleSheets = googleSheetsSyncService?.state?.value ?: GoogleSheetsSyncState(),
+                openFinance = openFinanceSnapshot,
                 appUpdate = appUpdateService.state.value,
                 advisor = advisorService.state.value,
                 errorMessage = previous.errorMessage,

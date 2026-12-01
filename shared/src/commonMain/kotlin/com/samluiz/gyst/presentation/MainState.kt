@@ -7,12 +7,27 @@ import com.samluiz.gyst.domain.service.AdvisorState
 import com.samluiz.gyst.domain.service.AppUpdateState
 import com.samluiz.gyst.domain.service.GoogleSheetsSyncState
 import com.samluiz.gyst.domain.service.GoogleSyncState
+import com.samluiz.gyst.domain.usecase.CategoryDrift
+import com.samluiz.gyst.domain.usecase.DailyBurnSample
+import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
+import com.samluiz.gyst.domain.usecase.OpenCardBillSummary
+
+data class BulkRecategorizePrompt(
+    val merchantDisplay: String,
+    val normalizedMerchant: String,
+    val newCategoryId: String,
+    val matchingCount: Int,
+)
 
 internal fun normalizeThemeMode(mode: String?): String =
-    when (mode) {
-        "light", "dark", "amoled" -> mode
-        "system" -> "dark"
-        else -> "dark"
+    when (mode?.lowercase()) {
+        "obsidian_brass", "dark", "system" -> "obsidian_brass"
+        "paper_editorial", "light" -> "paper_editorial"
+        "midnight_slate" -> "midnight_slate"
+        "matcha_sage" -> "matcha_sage"
+        "nordic_espresso" -> "nordic_espresso"
+        "oled_pitch", "amoled" -> "oled_pitch"
+        else -> "obsidian_brass"
     }
 
 data class MainState(
@@ -29,11 +44,17 @@ data class MainState(
     val installments: List<InstallmentPlan> = emptyList(),
     val monthHistory: List<YearMonth> = emptyList(),
     val comparison: MonthComparison? = null,
+    val categoryDrifts: Map<String, CategoryDrift> = emptyMap(),
+    val dailyBurnSeries: List<DailyBurnSample> = emptyList(),
+    val detectedInstallments: List<DetectedOpenFinanceInstallment> = emptyList(),
+    val openCardBills: List<OpenCardBillSummary> = emptyList(),
+    val recentHistorySummaries: List<MonthlySummary> = emptyList(),
+    val bulkRecategorizePrompt: BulkRecategorizePrompt? = null,
     val expensesPage: Long = 0,
     val hasMoreExpenses: Boolean = false,
     val isLoadingMoreExpenses: Boolean = false,
     val language: String = "system",
-    val themeMode: String = "dark",
+    val themeMode: String = "obsidian_brass",
     val ledgerMode: LedgerMode = LedgerMode.MANUAL,
     val googleSync: GoogleSyncState =
         GoogleSyncState(

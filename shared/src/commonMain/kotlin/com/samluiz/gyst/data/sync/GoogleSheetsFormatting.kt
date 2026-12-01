@@ -292,7 +292,10 @@ internal object GoogleSheetsFormatting {
         val isSummaryKpiValue = tab.role == SheetTabRole.SUMMARY && rowIdx == 4
         val isHeader = rowIdx == tab.headerRowIndex
         val isTotal = tab.totalRowIndex == rowIdx
-        val isDataRow = rowIdx >= dataStart && !isTotal
+        val secondaryHeader = tab.secondaryHeaderRowIndex
+        val isSecondaryHeader = secondaryHeader != null && rowIdx == secondaryHeader
+        val isSecondaryDataRow = secondaryHeader != null && rowIdx > secondaryHeader
+        val isDataRow = rowIdx >= dataStart && !isTotal && (secondaryHeader == null || rowIdx < secondaryHeader - 1)
 
         return buildJsonObject {
             put("verticalAlignment", "MIDDLE")
@@ -323,11 +326,25 @@ internal object GoogleSheetsFormatting {
                     put("horizontalAlignment", columnAlignment(tab, colIdx))
                     putTextFormat(fontSize = 10, bold = true, color = COLOR_WHITE)
                 }
+                isSecondaryHeader -> {
+                    putRgbColor("backgroundColor", COLOR_SUBHEADER)
+                    put("horizontalAlignment", if (colIdx in tab.secondaryCurrencyColumnIndices) "RIGHT" else "LEFT")
+                    putTextFormat(fontSize = 10, bold = true, color = COLOR_WHITE)
+                }
                 isTotal -> {
                     putRgbColor("backgroundColor", COLOR_SURFACE)
                     put("horizontalAlignment", columnAlignment(tab, colIdx))
                     putTextFormat(fontSize = 10, bold = true, color = COLOR_TEXT_DARK)
                     putColumnNumberFormat(tab, colIdx)
+                }
+                isSecondaryDataRow -> {
+                    val bg = if ((rowIdx - (secondaryHeader + 1)) % 2 == 1) COLOR_ZEBRA else COLOR_WHITE
+                    putRgbColor("backgroundColor", bg)
+                    put("horizontalAlignment", if (colIdx in tab.secondaryCurrencyColumnIndices) "RIGHT" else "LEFT")
+                    putTextFormat(fontSize = 10, bold = false, color = COLOR_TEXT_DARK)
+                    if (colIdx in tab.secondaryCurrencyColumnIndices) {
+                        putNumberFormat("CURRENCY", "R$ #,##0.00")
+                    }
                 }
                 isDataRow -> {
                     val bg = if ((rowIdx - dataStart) % 2 == 1) COLOR_ZEBRA else COLOR_WHITE
@@ -417,6 +434,12 @@ internal object GoogleSheetsFormatting {
         tab.totalRowIndex?.let { totalIdx ->
             requests.add(rowHeightRequest(sheetId, totalIdx, totalIdx + 1, 30))
         }
+        tab.secondaryHeaderRowIndex?.let { secHeaderIdx ->
+            requests.add(rowHeightRequest(sheetId, secHeaderIdx, secHeaderIdx + 1, 30))
+            if (rowCount > secHeaderIdx + 1) {
+                requests.add(rowHeightRequest(sheetId, secHeaderIdx + 1, rowCount, 26))
+            }
+        }
     }
 
     private fun appendBordersRequests(
@@ -449,6 +472,19 @@ internal object GoogleSheetsFormatting {
                     }
                 },
             )
+        }
+        tab.secondaryHeaderRowIndex?.let { secHeaderIdx ->
+            if (rowCount > secHeaderIdx + 1) {
+                requests.add(
+                    buildJsonObject {
+                        putJsonObject("updateBorders") {
+                            put("range", gridRange(sheetId, secHeaderIdx + 1, rowCount, 0, colCount))
+                            putBorder("innerHorizontal", COLOR_BORDER)
+                            putBorder("bottom", COLOR_BORDER)
+                        }
+                    },
+                )
+            }
         }
     }
 

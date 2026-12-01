@@ -84,6 +84,7 @@ dependencies {
     implementation(libs.sqldelight.android.driver)
     implementation(libs.androidx.sqlite.framework)
     implementation(libs.androidx.exifinterface)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.google.play.services.auth)
     implementation(libs.androidx.core.splashscreen)
     testImplementation(libs.kotlin.test)

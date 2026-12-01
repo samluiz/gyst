@@ -3,6 +3,7 @@ package com.samluiz.gyst.app
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -367,7 +369,36 @@ private fun OpenFinanceScreen(
 
             if (state.accounts.isNotEmpty()) {
                 item {
-                    PanelCard(title = of.connectedAccounts, icon = Icons.Default.CreditCard) {
+                    val uriHandler = LocalUriHandler.current
+                    val anyNeedsRenewal =
+                        state.items.any {
+                            it.status.equals("CONSENT_EXPIRED", ignoreCase = true) ||
+                                it.status.equals("LOGIN_ERROR", ignoreCase = true)
+                        }
+                    PanelCard(
+                        title = of.connectedAccounts,
+                        icon = Icons.Default.CreditCard,
+                        headerTrailing = {
+                            if (anyNeedsRenewal) {
+                                CompactPrimaryButton(
+                                    text = s.v3.renewInPluggy,
+                                    compact = true,
+                                    subtle = true,
+                                    squared = true,
+                                    onClick = { runCatching { uriHandler.openUri("https://meu.pluggy.ai") } },
+                                )
+                            }
+                        },
+                    ) {
+                        if (state.items.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                state.items.forEach { item -> BankHealthPill(s = s, item = item) }
+                            }
+                            HairlineDivider()
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             state.accounts.forEachIndexed { idx, account ->
                                 OpenFinanceAccountRow(
