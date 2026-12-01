@@ -38,6 +38,8 @@ interface ExpenseRepository {
 
     suspend fun getById(id: String): Expense?
 
+    suspend fun listAll(): List<Expense> = emptyList()
+
     suspend fun byMonth(yearMonth: YearMonth): List<Expense>
 
     suspend fun byMonthPaged(
@@ -166,6 +168,8 @@ interface IncomeRepository {
     suspend fun delete(id: String)
 
     suspend fun getById(id: String): IncomeEntry?
+
+    suspend fun listAll(): List<IncomeEntry> = emptyList()
 
     suspend fun byMonth(yearMonth: YearMonth): List<IncomeEntry>
 

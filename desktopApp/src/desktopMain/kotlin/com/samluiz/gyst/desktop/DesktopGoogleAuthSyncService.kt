@@ -36,6 +36,7 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 
 private const val DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
+private const val DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 private const val OPENID_SCOPE = "openid"
 private const val EMAIL_SCOPE = "email"
 private const val PROFILE_SCOPE = "profile"
@@ -506,7 +507,7 @@ class DesktopGoogleAuthSyncService(
                 GsonFactory.getDefaultInstance(),
                 config.clientId,
                 config.clientSecret,
-                listOf(DRIVE_APPDATA_SCOPE, OPENID_SCOPE, EMAIL_SCOPE, PROFILE_SCOPE),
+                listOf(DRIVE_APPDATA_SCOPE, DRIVE_FILE_SCOPE, OPENID_SCOPE, EMAIL_SCOPE, PROFILE_SCOPE),
             )
                 .setDataStoreFactory(FileDataStoreFactory(tokenStoreDir.toFile()))
                 .setAccessType("offline")
@@ -514,6 +515,14 @@ class DesktopGoogleAuthSyncService(
         flow = created
         return created
     }
+
+    override suspend fun getAccessToken(interactive: Boolean): String? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val authFlow = ensureFlow()
+                requireAccessToken(authFlow)
+            }.getOrNull()
+        }
 
     private fun requireAccessToken(authFlow: GoogleAuthorizationCodeFlow): String {
         val credential = authFlow.loadCredential(OAUTH_USER_ID) ?: error("Not signed in with Google.")

@@ -19,7 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
@@ -104,7 +103,6 @@ internal fun DespesasTab(
     val section = sections[pagerState.currentPage]
     var rowMenuId by remember { mutableStateOf<String?>(null) }
     var addExpenseMenuExpanded by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
     var selectedCategoryFilter by remember { mutableStateOf<String?>(null) }
     var subscriptionsVisibleCount by remember { mutableStateOf(30) }
     var installmentsVisibleCount by remember { mutableStateOf(30) }
@@ -114,20 +112,16 @@ internal fun DespesasTab(
     val installmentsListState = rememberLazyListState()
 
     val filteredExpenses =
-        remember(state.expenses, searchQuery, selectedCategoryFilter, categoryById) {
-            val query = searchQuery.trim().lowercase()
-            state.expenses.filter { item ->
-                val matchesCategory = selectedCategoryFilter == null || item.categoryId == selectedCategoryFilter
-                val matchesQuery =
-                    query.isEmpty() ||
-                        (item.displayDescription()?.lowercase()?.contains(query) == true) ||
-                        (categoryById[item.categoryId]?.name?.lowercase()?.contains(query) == true)
-                matchesCategory && matchesQuery
+        remember(state.expenses, selectedCategoryFilter) {
+            if (selectedCategoryFilter == null) {
+                state.expenses
+            } else {
+                state.expenses.filter { it.categoryId == selectedCategoryFilter }
             }
         }
 
     val expensesTotal =
-        if (searchQuery.isNotBlank() || selectedCategoryFilter != null) {
+        if (selectedCategoryFilter != null) {
             filteredExpenses.sumOf { it.amountCents }
         } else {
             state.summary?.spentTotalCents ?: state.expenses.sumOf { it.amountCents }
@@ -194,8 +188,6 @@ internal fun DespesasTab(
                             filteredExpenses = filteredExpenses,
                             categoryById = categoryById,
                             cardById = cardById,
-                            searchQuery = searchQuery,
-                            onSearchQueryChange = { searchQuery = it },
                             selectedCategoryFilter = selectedCategoryFilter,
                             onSelectCategoryFilter = { selectedCategoryFilter = it },
                             hasMoreExpenses = state.hasMoreExpenses,
@@ -344,8 +336,6 @@ private fun ExpensesSectionList(
     filteredExpenses: List<Expense>,
     categoryById: Map<String, Category>,
     cardById: Map<String, CreditCard>,
-    searchQuery: String,
-    onSearchQueryChange: (String) -> Unit,
     selectedCategoryFilter: String?,
     onSelectCategoryFilter: (String?) -> Unit,
     hasMoreExpenses: Boolean,
@@ -359,52 +349,27 @@ private fun ExpensesSectionList(
     onDelete: (String) -> Unit,
 ) {
     val activeCategoryIds = remember(allExpenses) { allExpenses.map { it.categoryId }.distinct() }
-    val showFilterControls =
-        allExpenses.isNotEmpty() || searchQuery.isNotBlank() || selectedCategoryFilter != null
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (showFilterControls) {
+        if (activeCategoryIds.size > 1 || selectedCategoryFilter != null) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                CompactInput(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    label = s.ledger.searchExpenses,
-                    modifier = Modifier.weight(1f),
+                AppToggleChip(
+                    selected = selectedCategoryFilter == null,
+                    onClick = { onSelectCategoryFilter(null) },
+                    text = s.ledger.allCategories,
                 )
-                if (searchQuery.isNotBlank()) {
-                    IconCompactButton(
-                        onClick = { onSearchQueryChange("") },
-                        icon = Icons.Default.Close,
-                        contentDescription = s.close,
-                        compact = true,
-                        subtle = true,
-                    )
-                }
-            }
-            if (activeCategoryIds.size > 1) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                activeCategoryIds.forEach { categoryId ->
+                    val name = categoryById[categoryId]?.name ?: return@forEach
                     AppToggleChip(
-                        selected = selectedCategoryFilter == null,
-                        onClick = { onSelectCategoryFilter(null) },
-                        text = s.ledger.allCategories,
+                        selected = selectedCategoryFilter == categoryId,
+                        onClick = {
+                            onSelectCategoryFilter(if (selectedCategoryFilter == categoryId) null else categoryId)
+                        },
+                        text = name,
                     )
-                    activeCategoryIds.forEach { categoryId ->
-                        val name = categoryById[categoryId]?.name ?: return@forEach
-                        AppToggleChip(
-                            selected = selectedCategoryFilter == categoryId,
-                            onClick = {
-                                onSelectCategoryFilter(if (selectedCategoryFilter == categoryId) null else categoryId)
-                            },
-                            text = name,
-                        )
-                    }
                 }
             }
         }
@@ -449,7 +414,7 @@ private fun ExpensesSectionList(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                     }
                 }
-                if (hasMoreExpenses && searchQuery.isBlank() && selectedCategoryFilter == null) {
+                if (hasMoreExpenses && selectedCategoryFilter == null) {
                     item {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                             CompactPrimaryButton(

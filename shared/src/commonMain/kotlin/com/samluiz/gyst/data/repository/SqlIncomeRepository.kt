@@ -48,6 +48,20 @@ class SqlIncomeRepository(private val holder: DatabaseHolder) : IncomeRepository
             }
         }
 
+    override suspend fun listAll(): List<IncomeEntry> =
+        holder.withDatabase { db ->
+            db.financeQueries.selectAllIncomeEntries().executeAsList().map { row ->
+                IncomeEntry(
+                    id = row.id,
+                    receivedAt = LocalDate.parse(row.received_at),
+                    amountCents = row.amount_cents,
+                    description = row.description,
+                    kind = IncomeKind.valueOf(row.kind),
+                    createdAt = Instant.parse(row.created_at),
+                )
+            }
+        }
+
     override suspend fun byMonth(yearMonth: YearMonth): List<IncomeEntry> =
         holder.withDatabase { db ->
             val (from, to) = monthBounds(yearMonth)

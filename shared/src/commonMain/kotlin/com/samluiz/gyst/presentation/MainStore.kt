@@ -7,6 +7,8 @@ import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.service.AdvisorService
 import com.samluiz.gyst.domain.service.AppUpdateService
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
+import com.samluiz.gyst.domain.service.GoogleSheetsSyncService
+import com.samluiz.gyst.domain.service.GoogleSheetsSyncState
 import com.samluiz.gyst.domain.service.LedgerExportResult
 import com.samluiz.gyst.domain.service.LedgerExportService
 import com.samluiz.gyst.domain.service.UnsupportedLedgerExportService
@@ -54,6 +56,7 @@ class MainStore(
     private val scheduleRepository: ScheduleRepository,
     private val settingsRepository: SettingsRepository,
     private val googleAuthSyncService: GoogleAuthSyncService,
+    private val googleSheetsSyncService: GoogleSheetsSyncService? = null,
     private val appUpdateService: AppUpdateService,
     private val advisorService: AdvisorService,
     private val ledgerExportService: LedgerExportService = UnsupportedLedgerExportService(),
@@ -114,6 +117,13 @@ class MainStore(
                 _state.update { it.copy(googleSync = google) }
             }
         }
+        googleSheetsSyncService?.let { sheetsService ->
+            scope.launch {
+                sheetsService.state.collectLatest { sheets ->
+                    _state.update { it.copy(googleSheets = sheets) }
+                }
+            }
+        }
         scope.launch {
             appUpdateService.state.collectLatest { update ->
                 _state.update { it.copy(appUpdate = update) }
@@ -146,6 +156,10 @@ class MainStore(
             scope.launch {
                 runCatching { googleAuthSyncService.initialize() }
                     .onFailure { AppLogger.e(TAG, "Google sync initialization failed", it) }
+            }
+            scope.launch {
+                runCatching { googleSheetsSyncService?.initialize() }
+                    .onFailure { AppLogger.e(TAG, "Google Sheets initialization failed", it) }
             }
             scope.launch {
                 runCatching { appUpdateService.checkForUpdates(silent = true) }
@@ -312,6 +326,31 @@ class MainStore(
     fun syncGoogleDrive() {
         scope.launchSafely(allowDuringBlocking = true) {
             syncActions.syncGoogleDrive()
+            val sheets = googleSheetsSyncService
+            val driveError = googleAuthSyncService.state.value.lastErrorCode
+            if (sheets != null && driveError == null && sheets.state.value.autoSyncEnabled) {
+                val lang = _state.value.language.takeIf { it == "pt" || it == "en" } ?: "pt"
+                sheets.syncNow(languageCode = lang, interactive = false)
+            }
+        }
+    }
+
+    fun syncGoogleSheets(
+        languageCode: String,
+        successMessage: String,
+    ) {
+        scope.launchSafely(serialized = false) {
+            val sheets = googleSheetsSyncService ?: return@launchSafely
+            val ok = sheets.syncNow(languageCode = languageCode, interactive = true)
+            if (ok) {
+                _state.update { it.copy(infoMessage = successMessage) }
+            }
+        }
+    }
+
+    fun setGoogleSheetsAutoSync(enabled: Boolean) {
+        scope.launchSafely(serialized = false) {
+            googleSheetsSyncService?.setAutoSyncEnabled(enabled)
         }
     }
 
@@ -800,6 +839,7 @@ class MainStore(
                 language = language,
                 themeMode = themeMode,
                 googleSync = googleAuthSyncService.state.value,
+                googleSheets = googleSheetsSyncService?.state?.value ?: GoogleSheetsSyncState(),
                 appUpdate = appUpdateService.state.value,
                 advisor = advisorService.state.value,
                 errorMessage = previous.errorMessage,

@@ -6,6 +6,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.text.intl.Locale
 
 @Immutable
+data class GoogleSheetsStrings(
+    val title: String,
+    val subtitle: String,
+    val signInHint: String,
+    val syncNow: String,
+    val syncing: String,
+    val openSheet: String,
+    val autoSyncLabel: String,
+    val lastSynced: String,
+    val syncedDone: String,
+    val errorNotSignedIn: String,
+    val errorScopeRequired: String,
+    val errorSessionExpired: String,
+    val errorApiDisabled: String,
+    val errorGeneric: String,
+)
+
+@Immutable
 data class ReplanStrings(
     val title: String,
     val subtitle: String,
@@ -620,6 +638,7 @@ data class AppStrings(
     val ledger: LedgerStrings,
     val statementImport: StatementImportStrings,
     val replan: ReplanStrings,
+    val googleSheets: GoogleSheetsStrings,
 ) : ImageImportStringValues by imageImportStrings
 
 private val ptBr =
@@ -1122,6 +1141,25 @@ private val ptBr =
                 aiShortcutHint = "Configure sua chave de API usada pelo Consultor e pela importação de imagens.",
                 aiShortcutAction = "Configurar",
             ),
+        googleSheets =
+            GoogleSheetsStrings(
+                title = "Google Sheets (Espelho Vivo)",
+                subtitle =
+                    "Mantém uma planilha no seu Drive com histórico completo (Resumo, Lançamentos, " +
+                        "Compromissos e Projeção 12M). Suas abas próprias ficam intocadas.",
+                signInHint = "Conecte sua conta Google acima para gerar e atualizar sua planilha.",
+                syncNow = "Atualizar planilha",
+                syncing = "Atualizando planilha…",
+                openSheet = "Abrir planilha",
+                autoSyncLabel = "Atualizar ao sincronizar Drive",
+                lastSynced = "Última atualização",
+                syncedDone = "Planilha Google Sheets atualizada.",
+                errorNotSignedIn = "Entre com sua conta Google antes de atualizar a planilha.",
+                errorScopeRequired = "Saia e entre novamente com o Google para liberar permissão de criação de planilha.",
+                errorSessionExpired = "Sessão do Google expirada. Entre novamente.",
+                errorApiDisabled = "Google Sheets API não está ativada no projeto Google Cloud.",
+                errorGeneric = "Não foi possível atualizar a planilha. Tente novamente.",
+            ),
     )
 
 private val enUs =
@@ -1621,6 +1659,25 @@ private val enUs =
                 aiShortcutTitle = "AI Provider (BYOK)",
                 aiShortcutHint = "Manage the API key shared by Advisor and Image Import.",
                 aiShortcutAction = "Configure",
+            ),
+        googleSheets =
+            GoogleSheetsStrings(
+                title = "Google Sheets (Live Mirror)",
+                subtitle =
+                    "Maintains a spreadsheet in your Drive with full history (Summary, Transactions, " +
+                        "Commitments, and 12M Forecast). Your custom tabs stay untouched.",
+                signInHint = "Sign in with Google above to create and update your spreadsheet.",
+                syncNow = "Sync spreadsheet",
+                syncing = "Updating spreadsheet…",
+                openSheet = "Open sheet",
+                autoSyncLabel = "Update on Drive sync",
+                lastSynced = "Last updated",
+                syncedDone = "Google Sheets spreadsheet updated.",
+                errorNotSignedIn = "Sign in with your Google account first.",
+                errorScopeRequired = "Sign out and sign in with Google again to grant spreadsheet permission.",
+                errorSessionExpired = "Google session expired. Please sign in again.",
+                errorApiDisabled = "Google Sheets API is not enabled in the Google Cloud project.",
+                errorGeneric = "Could not update the spreadsheet. Please try again.",
             ),
     )
 

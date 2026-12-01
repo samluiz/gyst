@@ -64,6 +64,26 @@ class SqlExpenseRepository(private val holder: DatabaseHolder) : ExpenseReposito
             }
         }
 
+    override suspend fun listAll(): List<Expense> =
+        holder.withDatabase { db ->
+            db.financeQueries.selectAllExpenses().executeAsList().map {
+                Expense(
+                    id = it.id,
+                    occurredAt = LocalDate.parse(it.occurred_at),
+                    amountCents = it.amount_cents,
+                    categoryId = it.category_id,
+                    note = it.note,
+                    merchant = it.merchant,
+                    paymentMethod = PaymentMethod.valueOf(it.payment_method),
+                    recurrenceType = RecurrenceType.valueOf(it.recurrence_type),
+                    createdAt = Instant.parse(it.created_at),
+                    scheduleItemId = it.schedule_item_id,
+                    recurrenceSeriesId = it.recurrence_series_id,
+                    creditCardId = it.credit_card_id,
+                )
+            }
+        }
+
     override suspend fun byMonth(yearMonth: YearMonth): List<Expense> =
         holder.withDatabase { db ->
             val (from, to) = monthBounds(yearMonth)

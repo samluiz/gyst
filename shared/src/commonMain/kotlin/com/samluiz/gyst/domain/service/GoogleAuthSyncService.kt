@@ -64,6 +64,8 @@ interface GoogleAuthSyncService {
     suspend fun syncNow()
 
     suspend fun restoreFromCloud(overwriteLocal: Boolean = true)
+
+    suspend fun getAccessToken(interactive: Boolean = false): String? = null
 }
 
 class NoOpGoogleAuthSyncService : GoogleAuthSyncService {

@@ -20,12 +20,14 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,10 +37,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionState
+import com.samluiz.gyst.domain.service.GoogleSheetsErrorCode
 import com.samluiz.gyst.presentation.MainState
 
 @Composable
@@ -54,6 +59,8 @@ internal fun ProfileTab(
     onSignOutGoogle: () -> Unit,
     onSyncGoogleDrive: () -> Unit,
     onRestoreGoogleDrive: (Boolean) -> Unit,
+    onSyncGoogleSheets: () -> Unit,
+    onSetGoogleSheetsAutoSync: (Boolean) -> Unit,
     onResetLocalData: () -> Unit,
     onExportCsv: () -> Unit,
     onOpenAdvisor: () -> Unit,
@@ -179,6 +186,16 @@ internal fun ProfileTab(
                         }
                     }
                 }
+            }
+        }
+        if (google.isAvailable) {
+            item {
+                GoogleSheetsCard(
+                    s = s,
+                    state = state,
+                    onSyncGoogleSheets = onSyncGoogleSheets,
+                    onSetAutoSync = onSetGoogleSheetsAutoSync,
+                )
             }
         }
         item {
@@ -419,6 +436,91 @@ internal fun ProfileTab(
                     onResetLocalData()
                 },
             )
+        }
+    }
+}
+
+@Composable
+private fun GoogleSheetsCard(
+    s: AppStrings,
+    state: MainState,
+    onSyncGoogleSheets: () -> Unit,
+    onSetAutoSync: (Boolean) -> Unit,
+) {
+    val sheets = state.googleSheets
+    val gs = s.googleSheets
+    val uriHandler = LocalUriHandler.current
+    val errorLabel =
+        when (sheets.lastErrorCode) {
+            GoogleSheetsErrorCode.NOT_SIGNED_IN -> gs.errorNotSignedIn
+            GoogleSheetsErrorCode.SCOPE_REQUIRED -> gs.errorScopeRequired
+            GoogleSheetsErrorCode.SESSION_EXPIRED -> gs.errorSessionExpired
+            GoogleSheetsErrorCode.API_NOT_ENABLED -> gs.errorApiDisabled
+            GoogleSheetsErrorCode.NETWORK, GoogleSheetsErrorCode.API_ERROR -> gs.errorGeneric
+            null -> null
+        }
+
+    PanelCard(title = gs.title, icon = Icons.Default.TableChart) {
+        Text(
+            if (state.googleSync.isSignedIn) gs.subtitle else gs.signInHint,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        sheets.lastSyncedAtIso?.let { iso ->
+            Text(
+                "${gs.lastSynced}: ${formatInstantHuman(iso, s.languageCode)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        errorLabel?.let { message ->
+            Text(
+                message,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        if (state.googleSync.isSignedIn) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CompactPrimaryButton(
+                    text = if (sheets.isSyncing) gs.syncing else gs.syncNow,
+                    loading = sheets.isSyncing,
+                    enabled = !sheets.isSyncing,
+                    compact = true,
+                    squared = true,
+                    onClick = onSyncGoogleSheets,
+                )
+                sheets.spreadsheetUrl?.let { url ->
+                    CompactPrimaryButton(
+                        text = gs.openSheet,
+                        compact = true,
+                        subtle = true,
+                        squared = true,
+                        onClick = { runCatching { uriHandler.openUri(url) } },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    gs.autoSyncLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Switch(
+                    checked = sheets.autoSyncEnabled,
+                    onCheckedChange = onSetAutoSync,
+                    modifier = Modifier.scale(0.82f),
+                    colors = appSwitchColors(),
+                )
+            }
         }
     }
 }

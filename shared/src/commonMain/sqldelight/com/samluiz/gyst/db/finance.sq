@@ -591,6 +591,9 @@ WHERE id = :id;
 selectExpenseById:
 SELECT * FROM expense WHERE id = ? LIMIT 1;
 
+selectAllExpenses:
+SELECT * FROM expense ORDER BY occurred_at DESC, created_at DESC;
+
 selectExpensesByMonth:
 SELECT * FROM expense WHERE occurred_at >= :fromDate AND occurred_at <= :toDate ORDER BY occurred_at DESC;
 
@@ -1237,6 +1240,9 @@ DELETE FROM income_entry WHERE id = ?;
 
 selectIncomeEntryById:
 SELECT * FROM income_entry WHERE id = ? LIMIT 1;
+
+selectAllIncomeEntries:
+SELECT * FROM income_entry ORDER BY received_at DESC, created_at DESC;
 
 selectIncomeEntriesByMonth:
 SELECT * FROM income_entry

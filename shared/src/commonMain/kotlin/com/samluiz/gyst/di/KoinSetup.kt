@@ -5,9 +5,11 @@ import com.samluiz.gyst.data.advisor.OpenAiCompatibleProviderClient
 import com.samluiz.gyst.data.importer.DefaultImageImportService
 import com.samluiz.gyst.data.importer.DefaultStatementImportService
 import com.samluiz.gyst.data.repository.*
+import com.samluiz.gyst.data.sync.DefaultGoogleSheetsSyncService
 import com.samluiz.gyst.domain.repository.*
 import com.samluiz.gyst.domain.service.AdvisorService
 import com.samluiz.gyst.domain.service.AiProviderClient
+import com.samluiz.gyst.domain.service.GoogleSheetsSyncService
 import com.samluiz.gyst.domain.service.ImageImportService
 import com.samluiz.gyst.domain.service.StatementImportService
 import com.samluiz.gyst.domain.usecase.*
@@ -98,6 +100,21 @@ private val sharedModule =
         single { CreateInstallmentPlanUseCase(get(), get()) }
         single { MarkSchedulePaidUseCase(get()) }
         single { SeedDataInitializer(get(), get(), get()) }
+        single<GoogleSheetsSyncService> {
+            DefaultGoogleSheetsSyncService(
+                googleAuthSyncService = get(),
+                settingsRepository = get(),
+                expenseRepository = get(),
+                incomeRepository = get(),
+                categoryRepository = get(),
+                creditCardRepository = get(),
+                subscriptionRepository = get(),
+                installmentRepository = get(),
+                budgetRepository = get(),
+                computeMonthlySummaryUseCase = get(),
+                computeCashFlowForecastUseCase = get(),
+            )
+        }
         single {
             MainStore(
                 seedDataInitializer = get(),
@@ -112,6 +129,7 @@ private val sharedModule =
                 scheduleRepository = get(),
                 settingsRepository = get(),
                 googleAuthSyncService = get(),
+                googleSheetsSyncService = get(),
                 appUpdateService = get(),
                 advisorService = get(),
                 ledgerExportService = get(),

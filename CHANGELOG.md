@@ -2,6 +2,13 @@
 
 All notable changes are documented here. Versions follow Semantic Versioning.
 
+## [2.1.0] - 2026-12-01
+
+### Added
+
+- **Google Sheets Live Mirror (`drive.file` + Sheets API v4):** creates and maintains a 4-tab spreadsheet in Google Drive with full historical data (`Resumo`/`Summary`, `Lançamentos`/`Transactions`, `Compromissos`/`Commitments`, and `Projeção 12M`/`Forecast 12M`), native BRL formatting, savings-rate formulas, and frozen headers while leaving user-created custom tabs untouched.
+- Optional **Update on Drive sync** toggle and 1-tap **Open sheet** link in `Profile`.
+
 ## [2.0.0] - 2026-12-01
 
 ### Added

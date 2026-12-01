@@ -40,6 +40,7 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 
 private const val DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
+private const val DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 private const val OPENID_SCOPE = "openid"
 private const val USERINFO_EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email"
 private const val USERINFO_PROFILE_SCOPE = "https://www.googleapis.com/auth/userinfo.profile"
@@ -66,6 +67,7 @@ class AndroidGoogleAuthSyncService(
     private val requestedScopes =
         listOf(
             Scope(DRIVE_APPDATA_SCOPE),
+            Scope(DRIVE_FILE_SCOPE),
             Scope(OPENID_SCOPE),
             Scope(USERINFO_EMAIL_SCOPE),
             Scope(USERINFO_PROFILE_SCOPE),
@@ -376,6 +378,18 @@ class AndroidGoogleAuthSyncService(
             )
         }
     }
+
+    override suspend fun getAccessToken(interactive: Boolean): String? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val result = requestAuthorization(interactive = interactive)
+                val token = result.accessToken?.takeIf(String::isNotBlank)
+                if (token != null && !internal.value.isSignedIn) {
+                    activateAuthorization(result)
+                }
+                token
+            }.getOrNull()
+        }
 
     private suspend fun requireAccessToken(): String {
         val result = requestAuthorization(interactive = false)

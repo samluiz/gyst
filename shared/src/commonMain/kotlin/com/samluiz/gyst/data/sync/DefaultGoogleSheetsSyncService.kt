@@ -1,0 +1,179 @@
+package com.samluiz.gyst.data.sync
+
+import com.samluiz.gyst.domain.export.GoogleSheetsSnapshotBuilder
+import com.samluiz.gyst.domain.model.YearMonth
+import com.samluiz.gyst.domain.repository.BudgetRepository
+import com.samluiz.gyst.domain.repository.CategoryRepository
+import com.samluiz.gyst.domain.repository.CreditCardRepository
+import com.samluiz.gyst.domain.repository.ExpenseRepository
+import com.samluiz.gyst.domain.repository.IncomeRepository
+import com.samluiz.gyst.domain.repository.InstallmentRepository
+import com.samluiz.gyst.domain.repository.SettingsRepository
+import com.samluiz.gyst.domain.repository.SubscriptionRepository
+import com.samluiz.gyst.domain.service.GoogleAuthSyncService
+import com.samluiz.gyst.domain.service.GoogleSheetsErrorCode
+import com.samluiz.gyst.domain.service.GoogleSheetsSyncService
+import com.samluiz.gyst.domain.service.GoogleSheetsSyncState
+import com.samluiz.gyst.domain.usecase.ComputeCashFlowForecastUseCase
+import com.samluiz.gyst.domain.usecase.ComputeMonthlySummaryUseCase
+import com.samluiz.gyst.logging.AppLogger
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
+
+class DefaultGoogleSheetsSyncService(
+    private val googleAuthSyncService: GoogleAuthSyncService,
+    private val settingsRepository: SettingsRepository,
+    private val expenseRepository: ExpenseRepository,
+    private val incomeRepository: IncomeRepository,
+    private val categoryRepository: CategoryRepository,
+    private val creditCardRepository: CreditCardRepository,
+    private val subscriptionRepository: SubscriptionRepository,
+    private val installmentRepository: InstallmentRepository,
+    private val budgetRepository: BudgetRepository,
+    private val computeMonthlySummaryUseCase: ComputeMonthlySummaryUseCase,
+    private val computeCashFlowForecastUseCase: ComputeCashFlowForecastUseCase,
+    private val sheetsClient: GoogleSheetsClient = GoogleSheetsClient(),
+) : GoogleSheetsSyncService {
+    private val mutex = Mutex()
+    private val mutableState = MutableStateFlow(GoogleSheetsSyncState())
+    override val state: StateFlow<GoogleSheetsSyncState> = mutableState.asStateFlow()
+
+    override suspend fun initialize() {
+        mutex.withLock {
+            val spreadsheetId = settingsRepository.getString(KEY_SPREADSHEET_ID)?.takeIf(String::isNotBlank)
+            val spreadsheetUrl = settingsRepository.getString(KEY_SPREADSHEET_URL)?.takeIf(String::isNotBlank)
+            val lastSyncedAt = settingsRepository.getString(KEY_LAST_SYNCED_AT)?.takeIf(String::isNotBlank)
+            val autoSync = settingsRepository.getString(KEY_AUTO_SYNC) == "true"
+            mutableState.value =
+                GoogleSheetsSyncState(
+                    isSyncing = false,
+                    spreadsheetId = spreadsheetId,
+                    spreadsheetUrl = spreadsheetUrl,
+                    lastSyncedAtIso = lastSyncedAt,
+                    autoSyncEnabled = autoSync,
+                )
+        }
+    }
+
+    override suspend fun setAutoSyncEnabled(enabled: Boolean) {
+        mutex.withLock {
+            settingsRepository.setString(KEY_AUTO_SYNC, enabled.toString())
+            mutableState.update { it.copy(autoSyncEnabled = enabled) }
+        }
+    }
+
+    override suspend fun syncNow(
+        languageCode: String,
+        interactive: Boolean,
+    ): Boolean =
+        mutex.withLock {
+            val token = googleAuthSyncService.getAccessToken(interactive = interactive)
+            if (token.isNullOrBlank()) {
+                mutableState.update {
+                    it.copy(
+                        isSyncing = false,
+                        lastErrorCode = GoogleSheetsErrorCode.NOT_SIGNED_IN,
+                        lastError = null,
+                    )
+                }
+                return@withLock false
+            }
+
+            mutableState.update { it.copy(isSyncing = true, lastErrorCode = null, lastError = null) }
+            try {
+                val expenses = expenseRepository.listAll()
+                val incomes = incomeRepository.listAll()
+                val categories = categoryRepository.list()
+                val cards = creditCardRepository.list()
+                val subscriptions = subscriptionRepository.list()
+                val installments = installmentRepository.list()
+                val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+                val currentMonth = YearMonth.fromDate(today)
+
+                val allMonths =
+                    buildSet {
+                        add(currentMonth)
+                        addAll(budgetRepository.listMonths())
+                        expenses.forEach { add(YearMonth.fromDate(it.occurredAt)) }
+                        incomes.forEach { add(YearMonth.fromDate(it.receivedAt)) }
+                    }.sortedByDescending { it.year * 100 + it.month }
+
+                val summaries = allMonths.map { month -> computeMonthlySummaryUseCase(month) }
+                val forecast =
+                    computeCashFlowForecastUseCase(
+                        fromDate = LocalDate(currentMonth.year, currentMonth.month, 1),
+                        monthsAhead = 12,
+                    )
+                val workbook =
+                    GoogleSheetsSnapshotBuilder.build(
+                        expenses = expenses,
+                        incomes = incomes,
+                        categories = categories,
+                        creditCards = cards,
+                        subscriptions = subscriptions,
+                        installments = installments,
+                        monthlySummaries = summaries,
+                        forecast = forecast,
+                        languageCode = languageCode,
+                    )
+
+                val existingId =
+                    mutableState.value.spreadsheetId
+                        ?: settingsRepository.getString(KEY_SPREADSHEET_ID)?.takeIf(String::isNotBlank)
+                val synced =
+                    sheetsClient.syncWorkbook(
+                        accessToken = token,
+                        existingSpreadsheetId = existingId,
+                        workbook = workbook,
+                    )
+                val syncedAt = Clock.System.now().toString()
+                settingsRepository.setString(KEY_SPREADSHEET_ID, synced.spreadsheetId)
+                settingsRepository.setString(KEY_SPREADSHEET_URL, synced.spreadsheetUrl)
+                settingsRepository.setString(KEY_LAST_SYNCED_AT, syncedAt)
+
+                mutableState.update {
+                    it.copy(
+                        isSyncing = false,
+                        spreadsheetId = synced.spreadsheetId,
+                        spreadsheetUrl = synced.spreadsheetUrl,
+                        lastSyncedAtIso = syncedAt,
+                        lastErrorCode = null,
+                        lastError = null,
+                    )
+                }
+                true
+            } catch (error: GoogleSheetsApiException) {
+                AppLogger.e(TAG, "Google Sheets sync failed (${error.code})", error)
+                mutableState.update {
+                    it.copy(isSyncing = false, lastErrorCode = error.code, lastError = error.message)
+                }
+                false
+            } catch (error: Throwable) {
+                AppLogger.e(TAG, "Google Sheets sync unexpected failure", error)
+                mutableState.update {
+                    it.copy(
+                        isSyncing = false,
+                        lastErrorCode = GoogleSheetsErrorCode.NETWORK,
+                        lastError = error.message,
+                    )
+                }
+                false
+            }
+        }
+
+    private companion object {
+        const val TAG = "GoogleSheetsSync"
+        const val KEY_SPREADSHEET_ID = "sheets.spreadsheet_id"
+        const val KEY_SPREADSHEET_URL = "sheets.spreadsheet_url"
+        const val KEY_LAST_SYNCED_AT = "sheets.last_synced_at"
+        const val KEY_AUTO_SYNC = "sheets.auto_sync"
+    }
+}

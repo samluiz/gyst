@@ -376,6 +376,13 @@ fun GystRoot() {
                                                         onSignOutGoogle = store::signOutGoogle,
                                                         onSyncGoogleDrive = store::syncGoogleDrive,
                                                         onRestoreGoogleDrive = store::restoreFromGoogleDrive,
+                                                        onSyncGoogleSheets = {
+                                                            store.syncGoogleSheets(
+                                                                languageCode = s.languageCode,
+                                                                successMessage = s.googleSheets.syncedDone,
+                                                            )
+                                                        },
+                                                        onSetGoogleSheetsAutoSync = store::setGoogleSheetsAutoSync,
                                                         onResetLocalData = store::resetLocalData,
                                                         onExportCsv = {
                                                             store.exportCurrentMonthCsv(s.replan.exportCsvDone)
