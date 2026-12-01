@@ -149,6 +149,22 @@ private val GystShapes =
     )
 
 @Composable
+internal fun gystPositiveColor(): Color =
+    if (MaterialTheme.colorScheme.background.red < 0.2f) {
+        Color(0xFF7AD9A8)
+    } else {
+        Color(0xFF1F7A4D)
+    }
+
+@Composable
+internal fun gystWarningColor(): Color =
+    if (MaterialTheme.colorScheme.background.red < 0.2f) {
+        Color(0xFFF2C97D)
+    } else {
+        Color(0xFFB36B00)
+    }
+
+@Composable
 fun GystTheme(
     themeMode: String = "system",
     content: @Composable () -> Unit,

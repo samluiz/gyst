@@ -17,6 +17,7 @@ import com.samluiz.gyst.domain.service.AppUpdateService
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
 import com.samluiz.gyst.domain.service.ImageSourceService
+import com.samluiz.gyst.domain.service.LedgerExportService
 import com.samluiz.gyst.domain.service.UnsupportedAutomaticTransactionDetectionService
 import com.samluiz.gyst.logging.AppLogger
 import org.jetbrains.compose.resources.decodeToImageBitmap
@@ -56,6 +57,7 @@ fun main() {
                     DesktopImageSourceService(homeDir.resolve("cache").resolve("transaction-import-images"))
                 }
                 single<StatementFilePickerService> { DesktopStatementFilePickerService() }
+                single<LedgerExportService> { DesktopLedgerExportService() }
                 single<AutomaticTransactionDetectionService> {
                     UnsupportedAutomaticTransactionDetectionService()
                 }

@@ -6,4 +6,7 @@
     <cache-path
         name="transaction_import_images"
         path="transaction-import-images/" />
+    <cache-path
+        name="exports"
+        path="exports/" />
 </paths>

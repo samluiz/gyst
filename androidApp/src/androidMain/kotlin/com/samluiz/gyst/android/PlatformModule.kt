@@ -25,6 +25,7 @@ import com.samluiz.gyst.domain.service.AppUpdateService
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
 import com.samluiz.gyst.domain.service.ImageSourceService
+import com.samluiz.gyst.domain.service.LedgerExportService
 import org.koin.dsl.module
 import java.io.File
 
@@ -52,6 +53,7 @@ fun androidPlatformModule(context: Context): org.koin.core.module.Module {
         single<ImageSourceService> { get<AndroidImageSourceService>() }
         single { AndroidStatementFilePickerService(context.applicationContext) }
         single<StatementFilePickerService> { get<AndroidStatementFilePickerService>() }
+        single<LedgerExportService> { AndroidLedgerExportService(context.applicationContext) }
         single { AndroidDetectionPermissionGateway(context.applicationContext) }
         single<DetectionPermissionController> { get<AndroidDetectionPermissionGateway>() }
         single { AndroidInstalledApplicationCatalog(context.applicationContext) }

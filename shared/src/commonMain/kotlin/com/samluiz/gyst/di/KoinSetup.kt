@@ -92,7 +92,7 @@ private val sharedModule =
         single { AddOrUpdateExpenseUseCase(get()) }
         single { DeleteExpenseUseCase(get()) }
         single { ComputeMonthlySummaryUseCase(get(), get(), get(), get()) }
-        single { ComputeCashFlowForecastUseCase(get(), get(), get()) }
+        single { ComputeCashFlowForecastUseCase(get(), get(), get(), get(), get()) }
         single { HandleMonthRolloverUseCase(get(), get(), get()) }
         single { UpsertSubscriptionUseCase(get(), get()) }
         single { CreateInstallmentPlanUseCase(get(), get()) }
@@ -114,6 +114,7 @@ private val sharedModule =
                 googleAuthSyncService = get(),
                 appUpdateService = get(),
                 advisorService = get(),
+                ledgerExportService = get(),
                 persistentRuntimeCoordinator = get(),
                 createBudgetMonthUseCase = get(),
                 setBudgetAllocationsUseCase = get(),

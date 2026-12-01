@@ -12,10 +12,12 @@ import com.samluiz.gyst.domain.service.AppUpdateService
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
 import com.samluiz.gyst.domain.service.ImageSourceService
+import com.samluiz.gyst.domain.service.LedgerExportService
 import com.samluiz.gyst.domain.service.NoOpAppUpdateService
 import com.samluiz.gyst.domain.service.NoOpGoogleAuthSyncService
 import com.samluiz.gyst.domain.service.UnsupportedAutomaticTransactionDetectionService
 import com.samluiz.gyst.domain.service.UnsupportedImageSourceService
+import com.samluiz.gyst.domain.service.UnsupportedLedgerExportService
 import kotlinx.cinterop.ExperimentalForeignApi
 import org.koin.core.module.Module
 import org.koin.dsl.module
@@ -43,6 +45,7 @@ fun iosPlatformModule(): Module =
         single<AdvisorSecretStore> { IosAdvisorSecretStore() }
         single<ImageSourceService> { UnsupportedImageSourceService() }
         single<StatementFilePickerService> { UnsupportedStatementFilePickerService() }
+        single<LedgerExportService> { UnsupportedLedgerExportService() }
         single<AutomaticTransactionDetectionService> { UnsupportedAutomaticTransactionDetectionService() }
     }
 

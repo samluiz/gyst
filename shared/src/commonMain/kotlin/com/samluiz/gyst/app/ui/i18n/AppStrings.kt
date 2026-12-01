@@ -6,6 +6,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.text.intl.Locale
 
 @Immutable
+data class ReplanStrings(
+    val title: String,
+    val subtitle: String,
+    val extraExpense: String,
+    val installments: String,
+    val monthlyCut: String,
+    val extraIncome: String,
+    val thisMonthAfter: String,
+    val dailyPaceAfter: String,
+    val tightestMonth: String,
+    val reset: String,
+    val exportCsvTitle: String,
+    val exportCsvHint: String,
+    val exportCsvAction: String,
+    val exportCsvDone: String,
+    val aiShortcutTitle: String,
+    val aiShortcutHint: String,
+    val aiShortcutAction: String,
+)
+
+@Immutable
 data class StatementImportStrings(
     val menuEntry: String,
     val title: String,
@@ -598,6 +619,7 @@ data class AppStrings(
     val automaticDetection: AutomaticDetectionStrings,
     val ledger: LedgerStrings,
     val statementImport: StatementImportStrings,
+    val replan: ReplanStrings,
 ) : ImageImportStringValues by imageImportStrings
 
 private val ptBr =
@@ -1080,6 +1102,26 @@ private val ptBr =
                 backToExpenses = "Voltar para despesas",
                 selectedSummary = "{selected} de {total} selecionados",
             ),
+        replan =
+            ReplanStrings(
+                title = "Simular replanejamento",
+                subtitle = "Teste imprevistos, parcelamentos ou cortes sem alterar seus dados reais.",
+                extraExpense = "Imprevisto / despesa extra",
+                installments = "Parcelas",
+                monthlyCut = "Corte mensal",
+                extraIncome = "Receita extra este mês",
+                thisMonthAfter = "Livre este mês",
+                dailyPaceAfter = "Novo livre/dia",
+                tightestMonth = "Mês mais apertado",
+                reset = "Limpar",
+                exportCsvTitle = "Exportar dados",
+                exportCsvHint = "Baixe despesas e receitas do mês atual em CSV compatível com planilhas.",
+                exportCsvAction = "Exportar CSV",
+                exportCsvDone = "Arquivo CSV exportado.",
+                aiShortcutTitle = "Provedor de IA (BYOK)",
+                aiShortcutHint = "Configure sua chave de API usada pelo Consultor e pela importação de imagens.",
+                aiShortcutAction = "Configurar",
+            ),
     )
 
 private val enUs =
@@ -1559,6 +1601,26 @@ private val enUs =
                 completedBody = "{expenses} expense(s) and {incomes} inflow(s) added to your ledger.",
                 backToExpenses = "Back to expenses",
                 selectedSummary = "{selected} of {total} selected",
+            ),
+        replan =
+            ReplanStrings(
+                title = "What-if replan",
+                subtitle = "Simulate unexpected costs, splits, or cuts without changing your real data.",
+                extraExpense = "Unexpected expense",
+                installments = "Installments",
+                monthlyCut = "Monthly cut",
+                extraIncome = "Extra income this month",
+                thisMonthAfter = "Free this month",
+                dailyPaceAfter = "New safe/day",
+                tightestMonth = "Tightest month",
+                reset = "Reset",
+                exportCsvTitle = "Export data",
+                exportCsvHint = "Export current month expenses and inflows as a spreadsheet-ready CSV.",
+                exportCsvAction = "Export CSV",
+                exportCsvDone = "CSV file exported.",
+                aiShortcutTitle = "AI Provider (BYOK)",
+                aiShortcutHint = "Manage the API key shared by Advisor and Image Import.",
+                aiShortcutAction = "Configure",
             ),
     )
 

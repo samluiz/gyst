@@ -1,11 +1,15 @@
 package com.samluiz.gyst.presentation
 
+import com.samluiz.gyst.domain.export.LedgerCsvExporter
 import com.samluiz.gyst.domain.model.*
 import com.samluiz.gyst.domain.repository.*
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.service.AdvisorService
 import com.samluiz.gyst.domain.service.AppUpdateService
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
+import com.samluiz.gyst.domain.service.LedgerExportResult
+import com.samluiz.gyst.domain.service.LedgerExportService
+import com.samluiz.gyst.domain.service.UnsupportedLedgerExportService
 import com.samluiz.gyst.domain.usecase.*
 import com.samluiz.gyst.logging.AppLogger
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +56,7 @@ class MainStore(
     private val googleAuthSyncService: GoogleAuthSyncService,
     private val appUpdateService: AppUpdateService,
     private val advisorService: AdvisorService,
+    private val ledgerExportService: LedgerExportService = UnsupportedLedgerExportService(),
     private val persistentRuntimeCoordinator: PersistentRuntimeCoordinator,
     private val createBudgetMonthUseCase: CreateBudgetMonthUseCase,
     private val setBudgetAllocationsUseCase: SetBudgetAllocationsUseCase,
@@ -325,6 +330,24 @@ class MainStore(
             persistentRuntimeCoordinator.resetLocalData()
             googleAuthSyncService.initialize()
             refreshInternal(showSkeleton = true)
+        }
+    }
+
+    fun exportCurrentMonthCsv(successMessage: String) {
+        scope.launchSafely {
+            val month = _state.value.currentMonth
+            val expenses = expenseRepository.byMonth(month)
+            val incomes = incomeRepository.byMonth(month)
+            val categories = categoryRepository.list()
+            val cards = creditCardRepository.listActive()
+            val csv = LedgerCsvExporter.formatCsv(expenses, incomes, categories, cards)
+            when (val result = ledgerExportService.exportCsv("gyst-$month.csv", csv)) {
+                is LedgerExportResult.Exported ->
+                    _state.update { it.copy(infoMessage = successMessage) }
+                LedgerExportResult.Cancelled -> Unit
+                is LedgerExportResult.Failed ->
+                    _state.update { it.copy(errorMessage = result.message) }
+            }
         }
     }
 

@@ -417,6 +417,55 @@ class FinanceUseCasesTest {
             assertEquals(5_000_00, loggedSummary.plannedIncomeCents)
             assertEquals(6_500_00, loggedSummary.remainingTotalCents)
         }
+
+    @Test
+    fun forecastIncludesCurrentMonthActualExpensesAndLoggedIncome() =
+        runTest {
+            val budgetRepo = FakeBudgetRepository()
+            val scheduleRepo = FakeScheduleRepository()
+            val recurringRepo = FakeRecurringExpenseRepository()
+            val expenseRepo = FakeExpenseRepository()
+            val incomeRepo = FakeIncomeRepository()
+
+            budgetRepo.createOrUpdateMonth(YearMonth(2026, 7), 4_000_00)
+            incomeRepo.upsert(
+                IncomeEntry(
+                    id = "inc-1",
+                    receivedAt = LocalDate(2026, 7, 5),
+                    amountCents = 5_000_00,
+                    description = "Salario",
+                    kind = IncomeKind.INCOME,
+                    createdAt = Instant.parse("2026-07-05T08:00:00Z"),
+                ),
+            )
+            expenseRepo.upsert(
+                Expense(
+                    id = "exp-1",
+                    occurredAt = LocalDate(2026, 7, 10),
+                    amountCents = 1_500_00,
+                    categoryId = "cat1",
+                    paymentMethod = PaymentMethod.PIX,
+                    createdAt = Instant.parse("2026-07-10T10:00:00Z"),
+                ),
+            )
+            scheduleRepo.commitments[YearMonth(2026, 7).toString()] = 500_00
+            scheduleRepo.commitments[YearMonth(2026, 8).toString()] = 500_00
+
+            val forecast =
+                ComputeCashFlowForecastUseCase(
+                    budgetRepo,
+                    scheduleRepo,
+                    recurringRepo,
+                    expenseRepo,
+                    incomeRepo,
+                )(LocalDate(2026, 7, 1), 2)
+
+            assertEquals(5_000_00, forecast[0].incomeCents)
+            assertEquals(2_000_00, forecast[0].expectedSpendCents)
+            assertEquals(3_000_00, forecast[0].expectedFreeBalanceCents)
+            assertEquals(5_000_00, forecast[1].incomeCents)
+            assertEquals(4_500_00, forecast[1].expectedFreeBalanceCents)
+        }
 }
 
 private class FakeBudgetRepository : BudgetRepository {

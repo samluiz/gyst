@@ -8,10 +8,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,6 +47,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -119,7 +125,7 @@ fun GystRoot() {
         Surface(modifier = Modifier.fillMaxSize()) {
             LaunchedEffect(Unit) { store.bootstrap() }
 
-            Box(
+            BoxWithConstraints(
                 modifier =
                     Modifier
                         .fillMaxSize()
@@ -134,11 +140,12 @@ fun GystRoot() {
                             ),
                         ),
             ) {
+                val useSideRail = maxWidth >= 840.dp
                 Scaffold(
                     modifier = Modifier.fillMaxSize().imePadding(),
                     containerColor = Color.Transparent,
                     bottomBar = {
-                        if (!isKeyboardVisible && !isFullScreenDestination) {
+                        if (!useSideRail && !isKeyboardVisible && !isFullScreenDestination) {
                             BottomNav(
                                 s = s,
                                 selected = screen,
@@ -147,219 +154,242 @@ fun GystRoot() {
                         }
                     },
                 ) { innerPadding ->
-                    Column(
+                    Row(
                         modifier =
                             Modifier
                                 .fillMaxSize()
                                 .padding(innerPadding)
-                                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                                .padding(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
                     ) {
-                        state.errorMessage?.let { error ->
-                            PanelCard(title = s.errorTitle, icon = Icons.Default.CreditCardOff) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        error,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    IconCompactButton(
-                                        onClick = store::clearError,
-                                        icon = Icons.Default.Close,
-                                        contentDescription = s.close,
-                                        compact = true,
-                                    )
-                                }
-                            }
-                        }
-
-                        state.infoMessage?.let { info ->
-                            PanelCard(title = "Info", icon = Icons.Default.Info) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        info,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    IconCompactButton(
-                                        onClick = store::clearInfo,
-                                        icon = Icons.Default.Close,
-                                        contentDescription = s.close,
-                                        compact = true,
-                                    )
-                                }
-                            }
-                            LaunchedEffect(info) {
-                                delay(3500)
-                                store.clearInfo()
-                            }
-                        }
-
-                        if (isFullScreenDestination) {
-                            when (val destination = navigation.destination) {
-                                is AppDestination.ImageImport ->
-                                    ImageImportRoute(
-                                        s = s,
-                                        service = imageImportService,
-                                        categories = state.categories,
-                                        onBack = { navigator.back() },
-                                        onConfigureProvider = navigator::openAdvisor,
-                                        onImportCompleted = store::refresh,
-                                    )
-                                AppDestination.StatementImport ->
-                                    StatementImportRoute(
-                                        s = s,
-                                        service = statementImportService,
-                                        categories = state.categories,
-                                        creditCards = state.creditCards,
-                                        onBack = { navigator.back() },
-                                        onImportCompleted = store::refresh,
-                                    )
-                                AppDestination.DetectionSettings ->
-                                    AutomaticDetectionSettingsRoute(
-                                        s = s,
-                                        service = automaticDetectionService,
-                                        onBack = { navigator.back() },
-                                        onOpenPending = {
-                                            navigator.navigate(AppDestination.PendingSuggestions)
-                                        },
-                                    )
-                                AppDestination.PendingSuggestions ->
-                                    PendingTransactionSuggestionsRoute(
-                                        s = s,
-                                        service = automaticDetectionService,
-                                        onBack = { navigator.back() },
-                                        onReview = navigator::reviewSuggestion,
-                                        onOpenSettings = {
-                                            navigator.navigate(AppDestination.DetectionSettings)
-                                        },
-                                    )
-                                is AppDestination.SuggestionReview ->
-                                    TransactionSuggestionReviewRoute(
-                                        suggestionId = destination.suggestionId,
-                                        s = s,
-                                        service = automaticDetectionService,
-                                        categories = state.categories,
-                                        onBack = {
-                                            navigator.navigate(AppDestination.PendingSuggestions)
-                                        },
-                                        onOpenPending = {
-                                            navigator.navigate(AppDestination.PendingSuggestions)
-                                        },
-                                        onApproved = store::refresh,
-                                    )
-                                else -> Unit
-                            }
-                        } else {
-                            Header(
+                        if (useSideRail && !isFullScreenDestination) {
+                            SideNavRail(
                                 s = s,
-                                month = capitalizeFirst(formatYearMonthHuman(state.currentMonth, s.languageCode)),
-                                onPrev = store::goToPreviousMonth,
-                                onNext = store::goToNextMonth,
-                                onToday = store::goToCurrentMonth,
-                                showMonthSelector = screen != MainTab.PROFILE,
+                                selected = screen,
+                                onSelect = navigator::selectTab,
                             )
+                        }
+                        Box(
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .widthIn(max = 960.dp)
+                                        .padding(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                state.errorMessage?.let { error ->
+                                    PanelCard(title = s.errorTitle, icon = Icons.Default.CreditCardOff) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                error,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            IconCompactButton(
+                                                onClick = store::clearError,
+                                                icon = Icons.Default.Close,
+                                                contentDescription = s.close,
+                                                compact = true,
+                                            )
+                                        }
+                                    }
+                                }
 
-                            AnimatedContent(targetState = screen to state.isLoading, label = "screen") { (current, loading) ->
-                                if (loading) {
-                                    ScreenSkeleton(current = current)
-                                } else {
-                                    when (current) {
-                                        MainTab.SUMMARY ->
-                                            ResumoTab(
-                                                s = s,
-                                                state = state,
-                                                onSaveIncome = store::saveIncome,
-                                                onMarkSchedulePaid = store::markSchedulePaid,
+                                state.infoMessage?.let { info ->
+                                    PanelCard(title = "Info", icon = Icons.Default.Info) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                info,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
-                                        MainTab.EXPENSES ->
-                                            DespesasTab(
-                                                s = s,
-                                                state = state,
-                                                selectedSectionIndex = despesasSectionIndex,
-                                                onSelectedSectionChange = { despesasSectionIndex = it },
-                                                onLoadMoreExpenses = store::loadMoreExpenses,
-                                                onAddExpense = store::addExpense,
-                                                onAddIncomeEntry = store::addIncomeEntry,
-                                                onUpdateIncomeEntry = store::updateIncomeEntry,
-                                                onDeleteIncomeEntry = store::deleteIncomeEntry,
-                                                onAddCreditCard = store::addCreditCard,
-                                                onAddCategory = store::addCategory,
-                                                onUpdateCategory = store::updateCategoryName,
-                                                onDeleteCategory = store::deleteCategory,
-                                                onAddSubscription = store::addSubscription,
-                                                onAddInstallment = store::addInstallment,
-                                                onUpdateExpense = store::updateExpense,
-                                                onDeleteExpense = store::deleteExpense,
-                                                onUpdateSubscription = store::updateSubscription,
-                                                onDeleteSubscription = store::deleteSubscription,
-                                                onUpdateInstallment = store::updateInstallment,
-                                                onDeleteInstallment = store::deleteInstallment,
-                                                onDuplicateExpense = store::duplicateExpense,
-                                                onDuplicateSubscription = store::duplicateSubscription,
-                                                onDuplicateInstallment = store::duplicateInstallment,
-                                                canImportFromImages = imageImportState.canSelectImages,
-                                                canImportStatements = statementImportState.isAvailable,
-                                                onOpenImageImport = {
-                                                    navigator.navigate(AppDestination.ImageImport())
-                                                },
-                                                onOpenStatementImport = {
-                                                    navigator.navigate(AppDestination.StatementImport)
-                                                },
+                                            IconCompactButton(
+                                                onClick = store::clearInfo,
+                                                icon = Icons.Default.Close,
+                                                contentDescription = s.close,
+                                                compact = true,
                                             )
-                                        MainTab.PLANNING ->
-                                            PlanningTab(
+                                        }
+                                    }
+                                    LaunchedEffect(info) {
+                                        delay(3500)
+                                        store.clearInfo()
+                                    }
+                                }
+
+                                if (isFullScreenDestination) {
+                                    when (val destination = navigation.destination) {
+                                        is AppDestination.ImageImport ->
+                                            ImageImportRoute(
                                                 s = s,
-                                                state = state,
-                                                selectedSection = navigation.planningSection,
-                                                onSelectSection = navigator::selectPlanningSection,
-                                                onConfigureAdvisor = store::configureAdvisor,
-                                                onAskAdvisor = store::askAdvisor,
-                                                onEnsureAdvisorOverview = store::ensureAdvisorOverview,
-                                                onCreateAdvisorConversation = store::createAdvisorConversation,
-                                                onSelectAdvisorConversation = store::selectAdvisorConversation,
-                                                onRenameAdvisorConversation = store::renameAdvisorConversation,
-                                                onDeleteAdvisorConversation = store::deleteAdvisorConversation,
-                                                onRetryAdvisorMessage = store::retryAdvisorMessage,
-                                                onCancelAdvisorResponse = store::cancelAdvisorResponse,
-                                                onDisconnectAdvisor = store::disconnectAdvisor,
+                                                service = imageImportService,
+                                                categories = state.categories,
+                                                onBack = { navigator.back() },
+                                                onConfigureProvider = navigator::openAdvisor,
+                                                onImportCompleted = store::refresh,
                                             )
-                                        MainTab.PROFILE ->
-                                            ProfileTab(
-                                                s,
-                                                state,
-                                                automaticDetectionState = automaticDetectionState,
-                                                onSetLanguage = store::setLanguage,
-                                                onSetTheme = store::setThemeMode,
-                                                onCheckForUpdates = store::checkForUpdates,
-                                                onStartUpdate = store::startUpdate,
-                                                onSignInGoogle = store::signInGoogle,
-                                                onSignOutGoogle = store::signOutGoogle,
-                                                onSyncGoogleDrive = store::syncGoogleDrive,
-                                                onRestoreGoogleDrive = store::restoreFromGoogleDrive,
-                                                onResetLocalData = store::resetLocalData,
-                                                onOpenAutomaticDetectionSettings = {
-                                                    navigator.navigate(AppDestination.DetectionSettings)
-                                                },
-                                                onOpenPendingSuggestions = {
+                                        AppDestination.StatementImport ->
+                                            StatementImportRoute(
+                                                s = s,
+                                                service = statementImportService,
+                                                categories = state.categories,
+                                                creditCards = state.creditCards,
+                                                onBack = { navigator.back() },
+                                                onImportCompleted = store::refresh,
+                                            )
+                                        AppDestination.DetectionSettings ->
+                                            AutomaticDetectionSettingsRoute(
+                                                s = s,
+                                                service = automaticDetectionService,
+                                                onBack = { navigator.back() },
+                                                onOpenPending = {
                                                     navigator.navigate(AppDestination.PendingSuggestions)
                                                 },
                                             )
+                                        AppDestination.PendingSuggestions ->
+                                            PendingTransactionSuggestionsRoute(
+                                                s = s,
+                                                service = automaticDetectionService,
+                                                onBack = { navigator.back() },
+                                                onReview = navigator::reviewSuggestion,
+                                                onOpenSettings = {
+                                                    navigator.navigate(AppDestination.DetectionSettings)
+                                                },
+                                            )
+                                        is AppDestination.SuggestionReview ->
+                                            TransactionSuggestionReviewRoute(
+                                                suggestionId = destination.suggestionId,
+                                                s = s,
+                                                service = automaticDetectionService,
+                                                categories = state.categories,
+                                                onBack = {
+                                                    navigator.navigate(AppDestination.PendingSuggestions)
+                                                },
+                                                onOpenPending = {
+                                                    navigator.navigate(AppDestination.PendingSuggestions)
+                                                },
+                                                onApproved = store::refresh,
+                                            )
+                                        else -> Unit
+                                    }
+                                } else {
+                                    Header(
+                                        s = s,
+                                        month = capitalizeFirst(formatYearMonthHuman(state.currentMonth, s.languageCode)),
+                                        onPrev = store::goToPreviousMonth,
+                                        onNext = store::goToNextMonth,
+                                        onToday = store::goToCurrentMonth,
+                                        showMonthSelector = screen != MainTab.PROFILE,
+                                    )
+
+                                    AnimatedContent(targetState = screen to state.isLoading, label = "screen") { (current, loading) ->
+                                        if (loading) {
+                                            ScreenSkeleton(current = current)
+                                        } else {
+                                            when (current) {
+                                                MainTab.SUMMARY ->
+                                                    ResumoTab(
+                                                        s = s,
+                                                        state = state,
+                                                        onSaveIncome = store::saveIncome,
+                                                        onMarkSchedulePaid = store::markSchedulePaid,
+                                                    )
+                                                MainTab.EXPENSES ->
+                                                    DespesasTab(
+                                                        s = s,
+                                                        state = state,
+                                                        selectedSectionIndex = despesasSectionIndex,
+                                                        onSelectedSectionChange = { despesasSectionIndex = it },
+                                                        onLoadMoreExpenses = store::loadMoreExpenses,
+                                                        onAddExpense = store::addExpense,
+                                                        onAddIncomeEntry = store::addIncomeEntry,
+                                                        onUpdateIncomeEntry = store::updateIncomeEntry,
+                                                        onDeleteIncomeEntry = store::deleteIncomeEntry,
+                                                        onAddCreditCard = store::addCreditCard,
+                                                        onAddCategory = store::addCategory,
+                                                        onUpdateCategory = store::updateCategoryName,
+                                                        onDeleteCategory = store::deleteCategory,
+                                                        onAddSubscription = store::addSubscription,
+                                                        onAddInstallment = store::addInstallment,
+                                                        onUpdateExpense = store::updateExpense,
+                                                        onDeleteExpense = store::deleteExpense,
+                                                        onUpdateSubscription = store::updateSubscription,
+                                                        onDeleteSubscription = store::deleteSubscription,
+                                                        onUpdateInstallment = store::updateInstallment,
+                                                        onDeleteInstallment = store::deleteInstallment,
+                                                        onDuplicateExpense = store::duplicateExpense,
+                                                        onDuplicateSubscription = store::duplicateSubscription,
+                                                        onDuplicateInstallment = store::duplicateInstallment,
+                                                        canImportFromImages = imageImportState.canSelectImages,
+                                                        canImportStatements = statementImportState.isAvailable,
+                                                        onOpenImageImport = {
+                                                            navigator.navigate(AppDestination.ImageImport())
+                                                        },
+                                                        onOpenStatementImport = {
+                                                            navigator.navigate(AppDestination.StatementImport)
+                                                        },
+                                                    )
+                                                MainTab.PLANNING ->
+                                                    PlanningTab(
+                                                        s = s,
+                                                        state = state,
+                                                        selectedSection = navigation.planningSection,
+                                                        onSelectSection = navigator::selectPlanningSection,
+                                                        onConfigureAdvisor = store::configureAdvisor,
+                                                        onAskAdvisor = store::askAdvisor,
+                                                        onEnsureAdvisorOverview = store::ensureAdvisorOverview,
+                                                        onCreateAdvisorConversation = store::createAdvisorConversation,
+                                                        onSelectAdvisorConversation = store::selectAdvisorConversation,
+                                                        onRenameAdvisorConversation = store::renameAdvisorConversation,
+                                                        onDeleteAdvisorConversation = store::deleteAdvisorConversation,
+                                                        onRetryAdvisorMessage = store::retryAdvisorMessage,
+                                                        onCancelAdvisorResponse = store::cancelAdvisorResponse,
+                                                        onDisconnectAdvisor = store::disconnectAdvisor,
+                                                    )
+                                                MainTab.PROFILE ->
+                                                    ProfileTab(
+                                                        s,
+                                                        state,
+                                                        automaticDetectionState = automaticDetectionState,
+                                                        onSetLanguage = store::setLanguage,
+                                                        onSetTheme = store::setThemeMode,
+                                                        onCheckForUpdates = store::checkForUpdates,
+                                                        onStartUpdate = store::startUpdate,
+                                                        onSignInGoogle = store::signInGoogle,
+                                                        onSignOutGoogle = store::signOutGoogle,
+                                                        onSyncGoogleDrive = store::syncGoogleDrive,
+                                                        onRestoreGoogleDrive = store::restoreFromGoogleDrive,
+                                                        onResetLocalData = store::resetLocalData,
+                                                        onExportCsv = {
+                                                            store.exportCurrentMonthCsv(s.replan.exportCsvDone)
+                                                        },
+                                                        onOpenAdvisor = navigator::openAdvisor,
+                                                        onOpenAutomaticDetectionSettings = {
+                                                            navigator.navigate(AppDestination.DetectionSettings)
+                                                        },
+                                                        onOpenPendingSuggestions = {
+                                                            navigator.navigate(AppDestination.PendingSuggestions)
+                                                        },
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -519,6 +549,52 @@ private fun SkeletonLine(width: Float) {
                     RoundedCornerShape(7.dp),
                 ),
     )
+}
+
+@Composable
+private fun SideNavRail(
+    s: AppStrings,
+    selected: MainTab,
+    onSelect: (MainTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val destinations =
+        listOf(
+            NavDestination(MainTab.SUMMARY, s.tabSummary, Icons.Default.AutoGraph),
+            NavDestination(MainTab.EXPENSES, s.tabExpenses, Icons.AutoMirrored.Filled.ReceiptLong),
+            NavDestination(MainTab.PLANNING, s.tabPlanning, Icons.Default.Savings),
+            NavDestination(MainTab.PROFILE, s.profile, Icons.Default.Person),
+        )
+    NavigationRail(
+        modifier = modifier.fillMaxHeight().padding(vertical = 8.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+    ) {
+        destinations.forEach { destination ->
+            val isSelected = selected == destination.screen
+            NavigationRailItem(
+                selected = isSelected,
+                onClick = { onSelect(destination.screen) },
+                colors =
+                    NavigationRailItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    ),
+                icon = { Icon(destination.icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                label = {
+                    Text(
+                        destination.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+            )
+        }
+    }
 }
 
 @Composable

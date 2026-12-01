@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
@@ -53,6 +55,8 @@ internal fun ProfileTab(
     onSyncGoogleDrive: () -> Unit,
     onRestoreGoogleDrive: (Boolean) -> Unit,
     onResetLocalData: () -> Unit,
+    onExportCsv: () -> Unit,
+    onOpenAdvisor: () -> Unit,
     onOpenAutomaticDetectionSettings: () -> Unit,
     onOpenPendingSuggestions: () -> Unit,
 ) {
@@ -175,6 +179,38 @@ internal fun ProfileTab(
                         }
                     }
                 }
+            }
+        }
+        item {
+            PanelCard(title = s.replan.exportCsvTitle, icon = Icons.Default.Download) {
+                Text(
+                    s.replan.exportCsvHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                CompactPrimaryButton(
+                    text = s.replan.exportCsvAction,
+                    compact = true,
+                    subtle = true,
+                    squared = true,
+                    onClick = onExportCsv,
+                )
+            }
+        }
+        item {
+            PanelCard(title = s.replan.aiShortcutTitle, icon = Icons.Default.AutoAwesome) {
+                Text(
+                    s.replan.aiShortcutHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                CompactPrimaryButton(
+                    text = s.replan.aiShortcutAction,
+                    compact = true,
+                    subtle = true,
+                    squared = true,
+                    onClick = onOpenAdvisor,
+                )
             }
         }
         item {

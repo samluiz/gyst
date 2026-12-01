@@ -23,8 +23,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoGraph
 import androidx.compose.material.icons.filled.CreditCardOff
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -57,8 +60,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.service.AdvisorConfig
+import com.samluiz.gyst.domain.usecase.ReplanResult
+import com.samluiz.gyst.domain.usecase.ReplanScenario
+import com.samluiz.gyst.domain.usecase.monthBounds
+import com.samluiz.gyst.domain.usecase.simulateReplan
 import com.samluiz.gyst.presentation.MainState
 import com.samluiz.gyst.presentation.PlanningSection
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
 
 @Composable
 internal fun PlanningTab(
@@ -117,6 +127,12 @@ private fun FuturePlanningTab(
     state: MainState,
 ) {
     var showFreedCashDialog by remember { mutableStateOf(false) }
+    var replanExpanded by remember { mutableStateOf(false) }
+    var extraExpenseDigits by remember { mutableStateOf("") }
+    var extraInstallments by remember { mutableStateOf(1) }
+    var monthlyCutDigits by remember { mutableStateOf("") }
+    var extraIncomeDigits by remember { mutableStateOf("") }
+
     val summary = state.summary
     val budgetCents = summary?.totalIncomeCents ?: 0L
     val expensesCents = summary?.spentTotalCents ?: 0L
@@ -130,6 +146,32 @@ private fun FuturePlanningTab(
             pressureProgress >= 0.9f -> s.riskHigh
             pressureProgress >= 0.7f -> s.riskMedium
             else -> s.riskLow
+        }
+
+    val remainingDaysInMonth =
+        remember(state.currentMonth) {
+            val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+            val lastDay = monthBounds(state.currentMonth).second.day
+            if (YearMonth.fromDate(today) == state.currentMonth) {
+                (lastDay - today.day + 1).coerceAtLeast(1)
+            } else {
+                lastDay
+            }
+        }
+    val scenario =
+        ReplanScenario(
+            extraExpenseCents = extraExpenseDigits.toLongOrNull() ?: 0L,
+            installments = extraInstallments,
+            monthlyReductionCents = monthlyCutDigits.toLongOrNull() ?: 0L,
+            extraIncomeCents = extraIncomeDigits.toLongOrNull() ?: 0L,
+        )
+    val replanResult =
+        remember(summary, state.forecast, scenario, remainingDaysInMonth) {
+            simulateReplan(summary, state.forecast, scenario, remainingDaysInMonth)
+        }
+    val simulatedByMonth =
+        remember(replanResult) {
+            replanResult.months.associateBy { it.yearMonth }
         }
 
     val installmentEndEvents =
@@ -164,25 +206,56 @@ private fun FuturePlanningTab(
                     color =
                         when {
                             pressureProgress >= 0.9f -> MaterialTheme.colorScheme.error
-                            pressureProgress >= 0.7f -> MaterialTheme.colorScheme.tertiary
-                            else -> MaterialTheme.colorScheme.secondary
+                            pressureProgress >= 0.7f -> gystWarningColor()
+                            else -> gystPositiveColor()
                         },
                 )
             }
+        }
+        item {
+            MidMonthReplanCard(
+                s = s,
+                expanded = replanExpanded,
+                onToggleExpanded = { replanExpanded = !replanExpanded },
+                extraExpenseDigits = extraExpenseDigits,
+                onExtraExpenseChange = { extraExpenseDigits = it.filter(Char::isDigit) },
+                installments = extraInstallments,
+                onInstallmentsChange = { extraInstallments = it },
+                monthlyCutDigits = monthlyCutDigits,
+                onMonthlyCutChange = { monthlyCutDigits = it.filter(Char::isDigit) },
+                extraIncomeDigits = extraIncomeDigits,
+                onExtraIncomeChange = { extraIncomeDigits = it.filter(Char::isDigit) },
+                scenarioActive = scenario.isActive,
+                result = replanResult,
+                onReset = {
+                    extraExpenseDigits = ""
+                    extraInstallments = 1
+                    monthlyCutDigits = ""
+                    extraIncomeDigits = ""
+                },
+            )
         }
         item {
             PanelCard(title = s.longTermForecast, icon = Icons.Default.AutoGraph) {
                 if (state.forecast.isEmpty()) {
                     Text(s.noRecords, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
-                    state.forecast.take(6).forEachIndexed { index, month ->
+                    val visibleMonths = state.forecast.take(6)
+                    visibleMonths.forEachIndexed { index, month ->
+                        val simulatedFree =
+                            if (scenario.isActive) {
+                                simulatedByMonth[month.yearMonth]?.simulatedFreeCents
+                            } else {
+                                null
+                            }
                         ForecastLine(
                             month = formatYearMonthHuman(month.yearMonth, s.languageCode),
                             commitmentsCents = month.commitmentsCents,
-                            freeCents = month.expectedFreeBalanceCents,
+                            freeCents = simulatedFree ?: month.expectedFreeBalanceCents,
+                            baselineFreeCents = month.expectedFreeBalanceCents.takeIf { simulatedFree != null },
                             s = s,
                         )
-                        if (index < state.forecast.take(6).lastIndex) {
+                        if (index < visibleMonths.lastIndex) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                         }
                     }
@@ -255,13 +328,127 @@ private data class PlanningEvent(
 )
 
 @Composable
+private fun MidMonthReplanCard(
+    s: AppStrings,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    extraExpenseDigits: String,
+    onExtraExpenseChange: (String) -> Unit,
+    installments: Int,
+    onInstallmentsChange: (Int) -> Unit,
+    monthlyCutDigits: String,
+    onMonthlyCutChange: (String) -> Unit,
+    extraIncomeDigits: String,
+    onExtraIncomeChange: (String) -> Unit,
+    scenarioActive: Boolean,
+    result: ReplanResult,
+    onReset: () -> Unit,
+) {
+    val rs = s.replan
+    PanelCard(
+        title = rs.title,
+        icon = Icons.Default.Tune,
+        headerTrailing = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (scenarioActive) {
+                    CompactPrimaryButton(
+                        text = rs.reset,
+                        compact = true,
+                        subtle = true,
+                        squared = true,
+                        onClick = onReset,
+                    )
+                }
+                IconCompactButton(
+                    onClick = onToggleExpanded,
+                    icon = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = rs.title,
+                    compact = true,
+                    subtle = true,
+                )
+            }
+        },
+    ) {
+        if (!expanded) {
+            Text(
+                rs.subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onToggleExpanded),
+            )
+            return@PanelCard
+        }
+
+        CompactMoneyInput(
+            centsDigits = extraExpenseDigits,
+            onCentsDigitsChange = onExtraExpenseChange,
+            label = rs.extraExpense,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                rs.installments,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            listOf(1, 3, 6, 12).forEach { count ->
+                AppToggleChip(
+                    selected = installments == count,
+                    onClick = { onInstallmentsChange(count) },
+                    text = "${count}x",
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            CompactMoneyInput(
+                centsDigits = monthlyCutDigits,
+                onCentsDigitsChange = onMonthlyCutChange,
+                label = rs.monthlyCut,
+                modifier = Modifier.weight(1f),
+            )
+            CompactMoneyInput(
+                centsDigits = extraIncomeDigits,
+                onCentsDigitsChange = onExtraIncomeChange,
+                label = rs.extraIncome,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (scenarioActive) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                MiniMetric(rs.thisMonthAfter, formatBrl(result.currentMonthSimulatedFreeCents))
+                MiniMetric(rs.dailyPaceAfter, formatBrl(result.simulatedDailySafeCents))
+                result.tightestMonth?.let { tightest ->
+                    MiniMetric(
+                        "${rs.tightestMonth} (${formatYearMonthHuman(tightest.yearMonth, s.languageCode)})",
+                        formatBrl(tightest.simulatedFreeCents),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ForecastLine(
     month: String,
     commitmentsCents: Long,
     freeCents: Long,
+    baselineFreeCents: Long? = null,
     s: AppStrings,
 ) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 month,
@@ -278,12 +465,21 @@ private fun ForecastLine(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(
-            formatBrl(freeCents),
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
-            color = if (freeCents < 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
-        )
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                formatBrl(freeCents),
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (freeCents < 0L) MaterialTheme.colorScheme.error else gystPositiveColor(),
+            )
+            if (baselineFreeCents != null && baselineFreeCents != freeCents) {
+                Text(
+                    formatSigned(freeCents - baselineFreeCents),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 

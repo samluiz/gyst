@@ -101,35 +101,51 @@ class ComputeCashFlowForecastUseCase(
     private val budgetRepository: BudgetRepository,
     private val scheduleRepository: ScheduleRepository,
     private val recurringExpenseRepository: RecurringExpenseRepository,
+    private val expenseRepository: ExpenseRepository? = null,
+    private val incomeRepository: IncomeRepository? = null,
 ) {
     suspend operator fun invoke(
         fromDate: LocalDate,
         monthsAhead: Int,
     ): List<ForecastMonth> {
         val start = YearMonth.fromDate(fromDate)
-        var carryIncome = budgetRepository.findByYearMonth(start)?.totalIncomeCents ?: 0L
+        val startBudget = budgetRepository.findByYearMonth(start)
+        val startLoggedIncome = incomeRepository?.monthlyTotal(start) ?: 0L
+        var carryIncome =
+            if (startLoggedIncome > 0L) startLoggedIncome else startBudget?.totalIncomeCents ?: 0L
         var carryPlanned =
-            budgetRepository.findByYearMonth(start)
+            startBudget
                 ?.let { budgetRepository.allocationsByBudgetMonth(it.id).sumOf { alloc -> alloc.plannedCents } }
                 ?: 0L
         return (0 until monthsAhead).map { offset ->
             val ym = start.plusMonths(offset)
-            val budget = budgetRepository.findByYearMonth(ym)
+            val budget = if (offset == 0) startBudget else budgetRepository.findByYearMonth(ym)
             val allocations = budget?.let { budgetRepository.allocationsByBudgetMonth(it.id) }.orEmpty()
             val planned =
                 when {
-                    budget == null -> carryPlanned
-                    allocations.isEmpty() -> carryPlanned
+                    budget == null || allocations.isEmpty() -> carryPlanned
                     else -> allocations.sumOf { it.plannedCents }
                 }
             val commitments = scheduleRepository.commitmentsForMonth(ym)
             val recurring = recurringExpenseRepository.activeForMonth(ym).sumOf { it.amountCents }
-            val income = budget?.totalIncomeCents ?: carryIncome
-            if (budget != null) {
+            val loggedIncome = if (offset == 0) startLoggedIncome else incomeRepository?.monthlyTotal(ym) ?: 0L
+            val income =
+                when {
+                    loggedIncome > 0L -> loggedIncome
+                    budget != null -> budget.totalIncomeCents
+                    else -> carryIncome
+                }
+            if (loggedIncome > 0L || budget != null) {
                 carryIncome = income
                 if (allocations.isNotEmpty()) carryPlanned = allocations.sumOf { it.plannedCents }
             }
-            val expectedSpend = commitments + recurring
+            val actualSpent = if (offset == 0) expenseRepository?.monthlyTotal(ym) ?: 0L else 0L
+            val expectedSpend =
+                if (offset == 0 && actualSpent > 0L) {
+                    maxOf(actualSpent, recurring) + commitments
+                } else {
+                    commitments + recurring
+                }
             ForecastMonth(
                 yearMonth = ym,
                 incomeCents = income,

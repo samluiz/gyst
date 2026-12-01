@@ -2,6 +2,58 @@
 
 All notable changes are documented here. Versions follow Semantic Versioning.
 
+## [2.0.0] - 2026-12-01
+
+### Added
+
+- Collapsible **What-If / Mid-Month Replan** simulator in `Planning` to test unexpected expenses (1x–12x), monthly cuts, and extra income with instant impact on current-month free cash, daily safe-to-spend pace, and the 6-month forecast.
+- Local **CSV export** for current-month expenses and inflows on Android (system share sheet) and Desktop (file save dialog).
+- Responsive Desktop layout with left `NavigationRail` and centered max-width content on wide viewports (`>= 840dp`).
+- AI Provider (BYOK) configuration shortcut in `Profile` and subtle semantic surplus/warning accents across Dark, AMOLED, and Light themes.
+
+### Fixed
+
+- `ComputeCashFlowForecastUseCase` now incorporates actual current-month expenses and logged monthly inflows instead of ignoring one-time spend in month 0.
+
+### Changed
+
+- The default application version is now `2.0.0` (`versionCode` `20000`).
+
+## [1.8.0] - 2026-12-01
+
+### Added
+
+- Offline **CSV / OFX / QFX bank and credit card statement import** supporting common Brazilian formats (Nubank account & fatura, Inter, Itaú, C6, BTG, generic CSV/OFX), with automatic duplicate detection, 1-tap credit card assignment, and merchant-history category learning.
+- Expanded local Brazilian bank and wallet notification rules (credit card purchases, installments, Pix sent/received, trailing card-noise stripping) and merchant-history category inference for Android notification detection.
+
+### Fixed
+
+- Replaced raw internal field/warning slugs with localized strings in the Android suggestion review screen.
+- Persisted image-import privacy consent in `app_setting`.
+
+## [1.7.0] - 2026-12-01
+
+### Added
+
+- SQLDelight schema v9 (`8.sqm`) adding `income_entry` (real monthly inflows & refunds), `credit_card` (lightweight closing/due day cards), and `PaymentMethod.CREDIT` with optional `credit_card_id` on `expense`.
+- `Inflows` section, expense date/payment/card editing, search & category filtering, and full-height list layout in `Expenses`.
+- Daily safe-to-spend pace and 14-day **Upcoming Bills** card with 1-tap `Mark Paid` in `Summary`.
+
+## [1.6.0] - 2026-12-01
+
+### Changed
+
+- Removed cloud AI, WorkManager, and Keystore envelope boilerplate from Android notification detection in favor of fast, private, local rule-based detection.
+- Removed fake iOS local sync stub and dead hot-reload restart flags; unified GitHub release update checking (with ETag caching & SemVer prerelease comparison) and Google Drive backup transfer into shared Ktor clients.
+- Added Desktop image downscaling (`ImageIO`) up to 40 MB source images.
+
+## [1.5.4] - 2026-12-01
+
+### Fixed
+
+- Prevented Android/Desktop WAL checkpointing from overwriting database timestamps prior to Google Drive sync comparison, fixed Android `Activity` leak on recreation, and fixed legacy Desktop schema migration detection.
+- Made startup bootstrap non-blocking, fixed installment edit total rounding, eliminated per-chunk keyring reads during Desktop Advisor streaming, and fixed stale cached Android update APKs.
+
 ## [1.5.2] - 2026-07-14
 
 ### Fixed

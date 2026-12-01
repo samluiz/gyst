@@ -1,30 +1,31 @@
 # Gyst - Personal Finance Control (KMP + Compose)
 
-Offline-first personal finance app focused on:
-- zero credit-card behavior
-- tight monthly budget control
-- visibility of subscriptions, installments, and recurring costs
-- long-term planning without cloud dependency
+Minimalist, offline-first personal finance app built for raw financial reality — past, present, and future:
+- real monthly inflows (salaries, freelance, refunds) with planned budget fallback
+- expenses across Pix, Debit, Cash, Transfer, and **lightweight Credit Cards** (closing & due day)
+- subscriptions, installment plans, upcoming bills with 1-tap payment, and 12-month cash-flow forecast
+- offline **CSV/OFX/QFX bank & credit card statement import** with merchant-history category learning and duplicate detection
+- local-only Android notification transaction detection + optional BYOK AI Advisor & Image Import
+- interactive **mid-month replanning (what-if simulator)** for unexpected expenses, installment splits, and spend cuts
+- Google Drive backup/sync for switching between Android and Desktop, plus local CSV export
 
-This repository currently targets `Android + Desktop`, with shared business logic in Kotlin Multiplatform.
+This repository targets `Android + Desktop`, with shared business logic in Kotlin Multiplatform.
 
 ## Current Product State
 
-The app is functional and includes:
+The app includes:
 
-- month-by-month budget editing (inline in the budget card)
-- expense tracking with recurring flag (`ONE_TIME` / `MONTHLY`)
-- subscriptions and installment plans
-- payment schedule generation for commitments
-- future-month navigation and planning
-- month rollover support with recurring copy behavior
-- planning screen with forecast and quick scenarios
-- persistent, independent advisor conversations with retryable message state
-- BYOK image analysis with an editable bulk-import review step
-- opt-in Android transaction detection from selected applications' notifications
-- durable Android review suggestions and lock-screen-safe detection notifications
-- profile/settings with language/theme/guardrails
-- local DB migration hardening for legacy schema upgrades
+- real monthly inflows (`income_entry`) plus inline planned budget editing (`budget_month`)
+- expense tracking with date, payment method (`PIX`, `DEBIT`, `CREDIT`, `CASH`, `TRANSFER`), optional credit card link, search/category filter, and recurring flag (`ONE_TIME` / `MONTHLY`)
+- lightweight credit cards (name, closing day, due day)
+- subscriptions, installment plans, and 14-day upcoming bills with 1-tap Mark Paid
+- future-month navigation, rollover support, and 12-month forecast reflecting current-month actual spend
+- collapsible mid-month replanning simulator (unexpected expense 1x–12x, monthly cuts, extra income) with live forecast impact
+- offline CSV/OFX/QFX statement importer (Nubank, Inter, Itaú, C6, BTG, generic) with duplicate detection and merchant-history auto-categorization
+- persistent BYOK AI Advisor conversations and optional BYOK image import
+- opt-in Android local-only notification detection (no cloud AI required)
+- responsive Desktop `NavigationRail` layout and local CSV export
+- Google Drive sync/restore for Android ↔ Desktop continuity
 
 ## Module Structure
 
@@ -56,11 +57,11 @@ The app is functional and includes:
 
 ## Business Rules Implemented
 
-- Money stored as `Long` cents.
+- Money stored strictly as `Long` cents (never floating-point).
 - No negative amounts.
-- No-credit-card mindset: expense payment method flow remains debit-like in app UX.
-- Safety guard: "No new installments" lock (default ON).
-- Commitments (`subscriptions + installments`) tracked separately from discretionary spend.
+- Effective monthly income uses logged `income_entry` inflows when present, falling back to planned `budget_month` income.
+- Expenses support `PIX`, `DEBIT`, `CREDIT` (optionally linked to a lightweight `credit_card`), `CASH`, and `TRANSFER`.
+- Commitments (`subscriptions + installments`) tracked separately from discretionary spend, with 1-tap Mark Paid creating the corresponding ledger expense atomically.
 - Future months are navigable/editable.
 - Month rollover behavior:
   - creates missing budget month
@@ -68,9 +69,9 @@ The app is functional and includes:
   - copies previous month allocations if target month has none
   - copies recurring expenses (`MONTHLY`, non-schedule-linked), deduplicated
 - Forecast includes:
-  - commitments (subscriptions/installments)
-  - recurring expenses
-  - projected spend + projected free balance
+  - current-month actual spend + due commitments
+  - future commitments (subscriptions/installments) and recurring expenses
+  - projected spend + projected free balance + what-if replan overlay
 
 ## Pages and Sections (Current UI)
 
