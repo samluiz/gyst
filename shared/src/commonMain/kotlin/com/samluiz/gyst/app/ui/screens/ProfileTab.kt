@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionState
 import com.samluiz.gyst.domain.service.GoogleSheetsErrorCode
 import com.samluiz.gyst.presentation.MainState
@@ -63,6 +64,7 @@ internal fun ProfileTab(
     onSyncGoogleSheets: () -> Unit,
     onSetGoogleSheetsAutoSync: (Boolean) -> Unit,
     onOpenOpenFinance: () -> Unit,
+    onSetLedgerMode: (LedgerMode) -> Unit,
     onSyncOpenFinance: () -> Unit,
     onSetOpenFinanceAutoImport: (Boolean) -> Unit,
     onSetOpenFinanceLiveSync: (Boolean) -> Unit,
@@ -148,7 +150,18 @@ internal fun ProfileTab(
                 }
             }
         }
-        if (automaticDetectionState.isSupported) {
+        item {
+            OpenFinanceCard(
+                s = s,
+                state = state,
+                onSetLedgerMode = onSetLedgerMode,
+                onConfigure = onOpenOpenFinance,
+                onSyncNow = onSyncOpenFinance,
+                onSetAutoImport = onSetOpenFinanceAutoImport,
+                onSetLiveSync = onSetOpenFinanceLiveSync,
+            )
+        }
+        if (automaticDetectionState.isSupported && state.ledgerMode == LedgerMode.MANUAL) {
             item {
                 PanelCard(
                     title = s.automaticDetection.entryTitle,
@@ -192,16 +205,6 @@ internal fun ProfileTab(
                     }
                 }
             }
-        }
-        item {
-            OpenFinanceCard(
-                s = s,
-                state = state,
-                onConfigure = onOpenOpenFinance,
-                onSyncNow = onSyncOpenFinance,
-                onSetAutoImport = onSetOpenFinanceAutoImport,
-                onSetLiveSync = onSetOpenFinanceLiveSync,
-            )
         }
         if (google.isAvailable) {
             item {
@@ -544,6 +547,7 @@ private fun GoogleSheetsCard(
 private fun OpenFinanceCard(
     s: AppStrings,
     state: MainState,
+    onSetLedgerMode: (LedgerMode) -> Unit,
     onConfigure: () -> Unit,
     onSyncNow: () -> Unit,
     onSetAutoImport: (Boolean) -> Unit,
@@ -567,7 +571,24 @@ private fun OpenFinanceCard(
         },
     ) {
         Text(
-            of.subtitle,
+            of.modeTitle,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AppToggleChip(
+                selected = state.ledgerMode == LedgerMode.MANUAL,
+                onClick = { onSetLedgerMode(LedgerMode.MANUAL) },
+                text = of.modeManual,
+            )
+            AppToggleChip(
+                selected = state.ledgerMode == LedgerMode.OPEN_FINANCE,
+                onClick = { onSetLedgerMode(LedgerMode.OPEN_FINANCE) },
+                text = of.modeOpenFinance,
+            )
+        }
+        Text(
+            if (state.ledgerMode == LedgerMode.OPEN_FINANCE) of.modeOpenFinanceHint else of.modeManualHint,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

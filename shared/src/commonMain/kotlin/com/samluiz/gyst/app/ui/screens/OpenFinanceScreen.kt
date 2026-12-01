@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.domain.importer.StatementRowKind
 import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.CreditCard
+import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import com.samluiz.gyst.domain.openfinance.OpenFinanceErrorCode
@@ -51,12 +52,16 @@ import kotlinx.coroutines.launch
 internal fun OpenFinanceRoute(
     s: AppStrings,
     service: OpenFinanceSyncService,
+    ledgerMode: LedgerMode,
     categories: List<Category>,
     creditCards: List<CreditCard>,
     onBack: () -> Unit,
+    onSetLedgerMode: (LedgerMode) -> Unit,
     onSetAutoImport: (Boolean) -> Unit,
     onSetLiveSync: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
+    onSyncFullHistory: () -> Unit,
+    onRebuildFromOpenFinance: () -> Unit,
     onImportCompleted: () -> Unit,
 ) {
     val state by service.state.collectAsState()
@@ -65,9 +70,11 @@ internal fun OpenFinanceRoute(
     OpenFinanceScreen(
         s = s,
         state = state,
+        ledgerMode = ledgerMode,
         categories = categories,
         creditCards = creditCards,
         onBack = onBack,
+        onSetLedgerMode = onSetLedgerMode,
         onSaveAndConnect = { clientId, secret, itemIdsRaw, autoImport, liveSync ->
             scope.launch {
                 val ok =
@@ -88,6 +95,8 @@ internal fun OpenFinanceRoute(
         onSetAccountEnabled = { id, enabled -> scope.launch { service.setAccountEnabled(id, enabled) } },
         onMapCreditCard = { accountId, cardId -> scope.launch { service.mapAccountCreditCard(accountId, cardId) } },
         onSyncNow = onSyncNow,
+        onSyncFullHistory = onSyncFullHistory,
+        onRebuildFromOpenFinance = onRebuildFromOpenFinance,
         onClearCredentials = { scope.launch { service.clearCredentials() } },
         onToggleReviewItem = service::toggleReviewItem,
         onSetAllReviewSelected = service::setAllReviewItemsSelected,
@@ -107,15 +116,19 @@ internal fun OpenFinanceRoute(
 private fun OpenFinanceScreen(
     s: AppStrings,
     state: OpenFinanceSyncState,
+    ledgerMode: LedgerMode,
     categories: List<Category>,
     creditCards: List<CreditCard>,
     onBack: () -> Unit,
+    onSetLedgerMode: (LedgerMode) -> Unit,
     onSaveAndConnect: (String, String, String, Boolean, Boolean) -> Unit,
     onSetAutoImport: (Boolean) -> Unit,
     onSetLiveSync: (Boolean) -> Unit,
     onSetAccountEnabled: (String, Boolean) -> Unit,
     onMapCreditCard: (String, String?) -> Unit,
     onSyncNow: () -> Unit,
+    onSyncFullHistory: () -> Unit,
+    onRebuildFromOpenFinance: () -> Unit,
     onClearCredentials: () -> Unit,
     onToggleReviewItem: (String) -> Unit,
     onSetAllReviewSelected: (Boolean) -> Unit,
@@ -128,6 +141,7 @@ private fun OpenFinanceScreen(
     var clientId by remember(config.clientId) { mutableStateOf(config.clientId) }
     var clientSecret by remember { mutableStateOf("") }
     var itemIdsText by remember(config.itemIds) { mutableStateOf(config.itemIds.joinToString("\n")) }
+    var showRebuildConfirm by remember { mutableStateOf(false) }
     val categoryById = remember(categories) { categories.associateBy { it.id } }
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -175,12 +189,20 @@ private fun OpenFinanceScreen(
         }
 
         state.lastSummary?.let { summary ->
+            val skippedTotal = summary.skippedDuplicates + summary.skippedNoise + summary.skippedInternalTransfers
+            val baseText =
+                of.summaryFormat
+                    .replace("{exp}", summary.importedExpenses.toString())
+                    .replace("{inc}", summary.importedIncomes.toString())
+                    .replace("{dup}", skippedTotal.toString())
+            val fullText =
+                if (summary.reconciledCommitments > 0) {
+                    baseText + of.reconciledSummarySuffix.replace("{rec}", summary.reconciledCommitments.toString())
+                } else {
+                    baseText
+                }
             Text(
-                text =
-                    of.summaryFormat
-                        .replace("{exp}", summary.importedExpenses.toString())
-                        .replace("{inc}", summary.importedIncomes.toString())
-                        .replace("{dup}", (summary.skippedDuplicates + summary.skippedNoise).toString()),
+                text = fullText,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -207,9 +229,21 @@ private fun OpenFinanceScreen(
             }
 
             item {
-                PanelCard(title = of.title, icon = Icons.Default.Sync) {
+                PanelCard(title = of.modeTitle, icon = Icons.Default.Sync) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AppToggleChip(
+                            selected = ledgerMode == LedgerMode.MANUAL,
+                            onClick = { onSetLedgerMode(LedgerMode.MANUAL) },
+                            text = of.modeManual,
+                        )
+                        AppToggleChip(
+                            selected = ledgerMode == LedgerMode.OPEN_FINANCE,
+                            onClick = { onSetLedgerMode(LedgerMode.OPEN_FINANCE) },
+                            text = of.modeOpenFinance,
+                        )
+                    }
                     Text(
-                        of.subtitle,
+                        if (ledgerMode == LedgerMode.OPEN_FINANCE) of.modeOpenFinanceHint else of.modeManualHint,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -226,6 +260,33 @@ private fun OpenFinanceScreen(
                         checked = config.liveAutoSyncEnabled,
                         onCheckedChange = onSetLiveSync,
                     )
+                    if (config.isConfigured) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CompactPrimaryButton(
+                                text = of.syncFullHistory,
+                                enabled = !state.isSyncing && !state.isConnecting,
+                                compact = true,
+                                subtle = true,
+                                squared = true,
+                                modifier = Modifier.weight(1f),
+                                onClick = onSyncFullHistory,
+                            )
+                        }
+                        CompactPrimaryButton(
+                            text = of.rebuildAction,
+                            enabled = !state.isSyncing && !state.isConnecting,
+                            compact = true,
+                            subtle = true,
+                            danger = true,
+                            squared = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { showRebuildConfirm = true },
+                        )
+                    }
                 }
             }
 
@@ -324,6 +385,33 @@ private fun OpenFinanceScreen(
                     }
                 }
             }
+        }
+    }
+
+    if (showRebuildConfirm) {
+        AppDialog(
+            title = of.rebuildTitle,
+            onClose = { showRebuildConfirm = false },
+            closeLabel = s.close,
+            maxWidth = 440.dp,
+            onDismissRequest = { showRebuildConfirm = false },
+        ) {
+            Text(
+                of.rebuildConfirmBody,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            CompactPrimaryButton(
+                text = of.rebuildConfirmAction,
+                compact = true,
+                squared = true,
+                danger = true,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    showRebuildConfirm = false
+                    onRebuildFromOpenFinance()
+                },
+            )
         }
     }
 }
@@ -549,6 +637,7 @@ private fun OpenFinanceReviewRow(
             )
             val badge =
                 when {
+                    item.isInternalTransfer -> " • ${s.openFinance.transferBadge}"
                     item.isPossibleDuplicate -> " • ${s.statementImport.possibleDuplicate}"
                     item.isInvoiceNoise -> " • ${s.openFinance.invoiceNoiseBadge}"
                     else -> ""

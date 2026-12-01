@@ -9,6 +9,9 @@ import com.samluiz.gyst.domain.model.CreditCard
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.PaymentMethod
+import com.samluiz.gyst.domain.model.PaymentScheduleItem
+import com.samluiz.gyst.domain.model.ScheduleKind
+import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.repository.CategoryRepository
 import com.samluiz.gyst.domain.repository.CreditCardRepository
@@ -268,7 +271,109 @@ class OpenFinanceTest {
         }
 
     @Test
-    fun pluggyClientParsesAuthItemAccountsAndTransactions() =
+    fun filtersPendingDetectsInternalTransfersAndReconcilesDueCommitments() {
+        val categories =
+            listOf(
+                Category("cat-subs", "Assinaturas", CategoryType.FIXED),
+                Category("cat-other", "Outros", CategoryType.VARIABLE),
+            )
+        val accounts =
+            mapOf(
+                "acc-caixa" to OpenFinanceAccount("acc-caixa", "item-c", "Caixa", "Conta Caixa", type = OpenFinanceAccountType.BANK),
+                "acc-nu" to OpenFinanceAccount("acc-nu", "item-n", "Nubank", "Conta Nubank", type = OpenFinanceAccountType.BANK),
+                "acc-nu-card" to OpenFinanceAccount("acc-nu-card", "item-n", "Nubank", "Cartão", type = OpenFinanceAccountType.CREDIT),
+            )
+        val dueSchedule =
+            PaymentScheduleItem(
+                id = "sched-yt-1",
+                kind = ScheduleKind.SUBSCRIPTION,
+                refId = "sub-yt",
+                categoryId = "cat-subs",
+                dueDate = LocalDate(2026, 12, 2),
+                amountCents = 5_390L,
+                status = ScheduleStatus.DUE,
+                paidAt = null,
+            )
+        val txs =
+            listOf(
+                // PENDING transaction -> completely omitted
+                OpenFinanceTransaction(
+                    externalId = "tx-pending",
+                    accountId = "acc-nu-card",
+                    itemId = "item-n",
+                    institutionName = "Nubank",
+                    accountType = OpenFinanceAccountType.CREDIT,
+                    date = LocalDate(2026, 12, 1),
+                    description = "Uber Pending",
+                    amountCents = 2_500L,
+                    direction = OpenFinanceDirection.DEBIT,
+                    status = "PENDING",
+                ),
+                // Internal transfer Caixa -> Nubank (R$ 1000.00 within 1 day)
+                OpenFinanceTransaction(
+                    externalId = "tx-xfer-out",
+                    accountId = "acc-caixa",
+                    itemId = "item-c",
+                    institutionName = "Caixa",
+                    accountType = OpenFinanceAccountType.BANK,
+                    date = LocalDate(2026, 12, 1),
+                    description = "Pix enviado Samuel",
+                    amountCents = 100_000L,
+                    direction = OpenFinanceDirection.DEBIT,
+                ),
+                OpenFinanceTransaction(
+                    externalId = "tx-xfer-in",
+                    accountId = "acc-nu",
+                    itemId = "item-n",
+                    institutionName = "Nubank",
+                    accountType = OpenFinanceAccountType.BANK,
+                    date = LocalDate(2026, 12, 1),
+                    description = "Pix recebido Samuel",
+                    amountCents = 100_000L,
+                    direction = OpenFinanceDirection.CREDIT,
+                ),
+                // Real credit card charge matching YouTube Premium subscription DUE item
+                OpenFinanceTransaction(
+                    externalId = "tx-yt",
+                    accountId = "acc-nu-card",
+                    itemId = "item-n",
+                    institutionName = "Nubank",
+                    accountType = OpenFinanceAccountType.CREDIT,
+                    date = LocalDate(2026, 12, 2),
+                    description = "Google YouTube Premium",
+                    amountCents = 5_390L,
+                    direction = OpenFinanceDirection.DEBIT,
+                ),
+            )
+
+        val review =
+            OpenFinanceTransactionMapper.buildReviewItems(
+                transactions = txs,
+                accountsById = accounts,
+                alreadyImportedExternalIds = emptySet(),
+                existingExpenses = emptyList(),
+                existingIncomes = emptyList(),
+                categories = categories,
+                hasConnectedCreditCard = true,
+                dueScheduleItems = listOf(dueSchedule),
+                commitmentNamesByRefId = mapOf("sub-yt" to "YouTube Premium"),
+            )
+
+        assertEquals(3, review.size) // pending excluded
+        val byId = review.associateBy { it.transaction.externalId }
+        assertTrue(byId["tx-xfer-out"]!!.isInternalTransfer)
+        assertFalse(byId["tx-xfer-out"]!!.selected)
+        assertTrue(byId["tx-xfer-in"]!!.isInternalTransfer)
+        assertFalse(byId["tx-xfer-in"]!!.selected)
+
+        val yt = byId["tx-yt"]!!
+        assertTrue(yt.selected)
+        assertEquals("sched-yt-1", yt.matchedScheduleItemId)
+        assertEquals("cat-subs", yt.categoryId)
+    }
+
+    @Test
+    fun pluggyClientParsesAuthItemAccountsAndV2CursorTransactions() =
         runTest {
             val mockEngine =
                 MockEngine { request ->
@@ -287,30 +392,54 @@ class OpenFinanceTest {
                                 HttpStatusCode.OK,
                                 jsonHeaders,
                             )
-                        "/transactions" ->
-                            respond(
-                                """
-                                {
-                                  "total": 1,
-                                  "totalPages": 1,
-                                  "page": 1,
-                                  "results": [
+                        "/v2/transactions" -> {
+                            val after = request.url.parameters["after"]
+                            if (after == null) {
+                                respond(
+                                    """
                                     {
-                                      "id": "tx-1",
-                                      "accountId": "acc-1",
-                                      "date": "2026-12-01T10:00:00.000Z",
-                                      "description": "Padaria Central",
-                                      "amount": 18.5,
-                                      "type": "DEBIT",
-                                      "category": "Eating out",
-                                      "creditCardMetadata": {"installmentNumber": 1, "totalInstallments": 2}
+                                      "results": [
+                                        {
+                                          "id": "tx-1",
+                                          "accountId": "acc-1",
+                                          "date": "2026-12-01T10:00:00.000Z",
+                                          "description": "Padaria Central",
+                                          "amount": 18.5,
+                                          "type": "DEBIT",
+                                          "status": "POSTED",
+                                          "category": "Eating out",
+                                          "creditCardMetadata": {"installmentNumber": 1, "totalInstallments": 2}
+                                        }
+                                      ],
+                                      "next": "?accountId=acc-1&after=cursor-page-2"
                                     }
-                                  ]
-                                }
-                                """.trimIndent(),
-                                HttpStatusCode.OK,
-                                jsonHeaders,
-                            )
+                                    """.trimIndent(),
+                                    HttpStatusCode.OK,
+                                    jsonHeaders,
+                                )
+                            } else {
+                                respond(
+                                    """
+                                    {
+                                      "results": [
+                                        {
+                                          "id": "tx-2",
+                                          "accountId": "acc-1",
+                                          "date": "2026-11-30T10:00:00.000Z",
+                                          "description": "Mercado Central",
+                                          "amount": 99.90,
+                                          "type": "DEBIT",
+                                          "status": "POSTED"
+                                        }
+                                      ],
+                                      "next": null
+                                    }
+                                    """.trimIndent(),
+                                    HttpStatusCode.OK,
+                                    jsonHeaders,
+                                )
+                            }
+                        }
                         else -> respond("""{"message":"not found"}""", HttpStatusCode.NotFound, jsonHeaders)
                     }
                 }
@@ -327,11 +456,12 @@ class OpenFinanceTest {
             assertEquals(OpenFinanceAccountType.CREDIT, accounts.first().type)
 
             val txs = client.fetchTransactions(apiKey, accounts.first(), LocalDate(2026, 11, 1), LocalDate(2026, 12, 1))
-            assertEquals(1, txs.size)
-            assertEquals(1_850L, txs.first().amountCents)
-            assertEquals(OpenFinanceDirection.DEBIT, txs.first().direction)
-            assertEquals(1, txs.first().installmentNumber)
-            assertEquals(2, txs.first().totalInstallments)
+            assertEquals(2, txs.size)
+            assertEquals(1_850L, txs[0].amountCents)
+            assertEquals(OpenFinanceDirection.DEBIT, txs[0].direction)
+            assertEquals(1, txs[0].installmentNumber)
+            assertEquals(2, txs[0].totalInstallments)
+            assertEquals(9_990L, txs[1].amountCents)
         }
 }
 
@@ -360,7 +490,7 @@ private class FakeOpenFinanceProvider : OpenFinanceProvider {
     override suspend fun fetchTransactions(
         apiKey: String,
         account: OpenFinanceAccount,
-        fromDate: LocalDate,
+        fromDate: LocalDate?,
         toDate: LocalDate,
     ): List<OpenFinanceTransaction> =
         when (account.type) {

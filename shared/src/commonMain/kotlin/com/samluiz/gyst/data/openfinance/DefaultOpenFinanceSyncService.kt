@@ -7,6 +7,7 @@ import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.IncomeKind
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.RecurrenceType
+import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.normalizeTransactionText
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
@@ -26,9 +27,13 @@ import com.samluiz.gyst.domain.repository.CategoryRepository
 import com.samluiz.gyst.domain.repository.CreditCardRepository
 import com.samluiz.gyst.domain.repository.ExpenseRepository
 import com.samluiz.gyst.domain.repository.IncomeRepository
+import com.samluiz.gyst.domain.repository.InstallmentRepository
+import com.samluiz.gyst.domain.repository.ScheduleRepository
 import com.samluiz.gyst.domain.repository.SettingsRepository
+import com.samluiz.gyst.domain.repository.SubscriptionRepository
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
 import com.samluiz.gyst.domain.usecase.id
+import com.samluiz.gyst.domain.usecase.monthBounds
 import com.samluiz.gyst.logging.AppLogger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,6 +61,9 @@ class DefaultOpenFinanceSyncService(
     private val creditCardRepository: CreditCardRepository,
     private val expenseRepository: ExpenseRepository,
     private val incomeRepository: IncomeRepository,
+    private val scheduleRepository: ScheduleRepository? = null,
+    private val subscriptionRepository: SubscriptionRepository? = null,
+    private val installmentRepository: InstallmentRepository? = null,
     private val now: () -> Instant = { Clock.System.now() },
     private val idFactory: (String) -> String = ::id,
 ) : OpenFinanceSyncService {
@@ -274,11 +282,38 @@ class DefaultOpenFinanceSyncService(
         val nowSeconds = now().epochSeconds
         if (nowSeconds - lastAttemptedLiveSyncEpochSeconds < minIntervalSeconds) return false
         lastAttemptedLiveSyncEpochSeconds = nowSeconds
-        return syncNow(forceRefreshUpstream = false, silent = true)
+        return syncNow(forceRefreshUpstream = false, fullHistory = false, silent = true)
+    }
+
+    override suspend fun rebuildLedgerFromOpenFinance(): Boolean {
+        val configured = mutableState.value.config.isConfigured
+        if (!configured) {
+            mutableState.update { it.copy(lastErrorCode = OpenFinanceErrorCode.NOT_CONFIGURED) }
+            return false
+        }
+        mutex.withLock {
+            openFinanceRepository.clearLedgerForOpenFinanceRebuild()
+            settingsRepository.setString(KEY_LAST_SYNCED_AT, "")
+            settingsRepository.setString(KEY_AUTO_IMPORT_DIRECT, "true")
+            settingsRepository.setString(KEY_LIVE_AUTO_SYNC, "true")
+            mutableState.update {
+                it.copy(
+                    config = it.config.copy(autoImportWithoutReview = true, liveAutoSyncEnabled = true),
+                    lastSyncedAtIso = null,
+                    pendingReview = emptyList(),
+                )
+            }
+        }
+        val ok = syncNow(forceRefreshUpstream = true, fullHistory = true, silent = false)
+        if (ok) {
+            mutableImportRevision.update { it + 1L }
+        }
+        return ok
     }
 
     override suspend fun syncNow(
         forceRefreshUpstream: Boolean,
+        fullHistory: Boolean,
         silent: Boolean,
     ): Boolean =
         mutex.withLock {
@@ -336,7 +371,12 @@ class DefaultOpenFinanceSyncService(
                 }
 
                 val today = now().toLocalDateTime(TimeZone.currentSystemDefault()).date
-                val fromDate = computeLookbackStartDate(today, current.lastSyncedAtIso, config.lookbackDays)
+                val fromDate =
+                    if (fullHistory) {
+                        null
+                    } else {
+                        computeLookbackStartDate(today, current.lastSyncedAtIso, config.lookbackDays)
+                    }
                 val rawTransactions =
                     enabledAccounts.flatMap { account ->
                         provider.fetchTransactions(
@@ -352,7 +392,7 @@ class DefaultOpenFinanceSyncService(
                 val monthsToCheck =
                     buildSet {
                         add(YearMonth.fromDate(today))
-                        add(YearMonth.fromDate(fromDate))
+                        fromDate?.let { add(YearMonth.fromDate(it)) }
                         rawTransactions.forEach { tx ->
                             val ym = YearMonth.fromDate(tx.date)
                             add(ym)
@@ -363,6 +403,19 @@ class DefaultOpenFinanceSyncService(
                 val existingIncomes = monthsToCheck.flatMap { incomeRepository.byMonth(it) }
                 val hasConnectedCredit = enabledAccounts.any { it.type == OpenFinanceAccountType.CREDIT }
 
+                val dueSchedules =
+                    scheduleRepository?.let { repo ->
+                        monthsToCheck.flatMap { ym ->
+                            val (start, end) = monthBounds(ym)
+                            repo.byDateRange(start, end)
+                        }
+                    }.orEmpty()
+                val commitmentNamesByRefId =
+                    buildMap {
+                        subscriptionRepository?.list().orEmpty().forEach { put(it.id, it.name) }
+                        installmentRepository?.list().orEmpty().forEach { put(it.id, it.name) }
+                    }
+
                 val reviewItems =
                     OpenFinanceTransactionMapper.buildReviewItems(
                         transactions = rawTransactions,
@@ -372,6 +425,8 @@ class DefaultOpenFinanceSyncService(
                         existingIncomes = existingIncomes,
                         categories = categories,
                         hasConnectedCreditCard = hasConnectedCredit,
+                        dueScheduleItems = dueSchedules,
+                        commitmentNamesByRefId = commitmentNamesByRefId,
                     )
 
                 val syncedAt = now()
@@ -520,13 +575,15 @@ class DefaultOpenFinanceSyncService(
         var importedIncomes = 0
         var skippedDuplicates = 0
         var skippedNoise = 0
+        var skippedTransfers = 0
+        var reconciledCommitments = 0
 
         items.forEach { item ->
             if (!item.selected) {
-                if (item.isPossibleDuplicate) {
-                    skippedDuplicates++
-                } else if (item.isInvoiceNoise) {
-                    skippedNoise++
+                when {
+                    item.isInternalTransfer -> skippedTransfers++
+                    item.isPossibleDuplicate -> skippedDuplicates++
+                    item.isInvoiceNoise -> skippedNoise++
                 }
                 return@forEach
             }
@@ -535,6 +592,7 @@ class DefaultOpenFinanceSyncService(
                 StatementRowKind.EXPENSE -> {
                     val categoryId = item.categoryId ?: fallbackCategoryId ?: return@forEach
                     val expenseId = idFactory("exp")
+                    val scheduleId = item.matchedScheduleItemId
                     expenseRepository.upsert(
                         Expense(
                             id = expenseId,
@@ -546,9 +604,14 @@ class DefaultOpenFinanceSyncService(
                             paymentMethod = item.paymentMethod,
                             recurrenceType = RecurrenceType.ONE_TIME,
                             createdAt = importedAt,
+                            scheduleItemId = scheduleId,
                             creditCardId = item.creditCardId.takeIf { item.paymentMethod == PaymentMethod.CREDIT },
                         ),
                     )
+                    if (scheduleId != null) {
+                        scheduleRepository?.markStatus(scheduleId, ScheduleStatus.PAID, importedAt.toString())
+                        reconciledCommitments++
+                    }
                     openFinanceRepository.recordImportedTransaction(
                         externalId = tx.externalId,
                         provider = provider.id,
@@ -589,6 +652,8 @@ class DefaultOpenFinanceSyncService(
             importedIncomes = importedIncomes,
             skippedDuplicates = skippedDuplicates,
             skippedNoise = skippedNoise,
+            skippedInternalTransfers = skippedTransfers,
+            reconciledCommitments = reconciledCommitments,
             syncedAtIso = importedAt.toString(),
         )
     }

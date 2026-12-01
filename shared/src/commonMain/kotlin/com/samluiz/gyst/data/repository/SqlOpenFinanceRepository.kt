@@ -34,4 +34,18 @@ class SqlOpenFinanceRepository(
             )
         }
     }
+
+    override suspend fun clearLedgerForOpenFinanceRebuild() {
+        holder.withDatabase { db ->
+            val q = db.financeQueries
+            db.transaction {
+                q.deleteAllOpenFinanceImportedTx()
+                q.deleteAllExpenseOrigins()
+                q.deleteAllExpenses()
+                q.deleteAllIncomeEntries()
+                q.deleteAllRecurringExpenseSeries()
+                q.resetAllScheduleItemsToDue()
+            }
+        }
+    }
 }

@@ -23,7 +23,7 @@ interface OpenFinanceProvider {
     suspend fun fetchTransactions(
         apiKey: String,
         account: OpenFinanceAccount,
-        fromDate: LocalDate,
+        fromDate: LocalDate?,
         toDate: LocalDate,
     ): List<OpenFinanceTransaction>
 

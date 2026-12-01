@@ -171,37 +171,52 @@ class PluggyOpenFinanceClient(
     override suspend fun fetchTransactions(
         apiKey: String,
         account: OpenFinanceAccount,
-        fromDate: LocalDate,
+        fromDate: LocalDate?,
         toDate: LocalDate,
     ): List<OpenFinanceTransaction> {
         val collected = mutableListOf<OpenFinanceTransaction>()
-        var page = 1
-        var totalPages = 1
-        while (page <= totalPages && page <= MAX_PAGES_PER_ACCOUNT) {
+        var nextUrl: String? = null
+        var pagesFetched = 0
+        while (pagesFetched < MAX_PAGES_PER_ACCOUNT) {
             val response =
-                httpClient.get("$baseUrl/transactions") {
-                    header(HEADER_API_KEY, apiKey)
-                    header(HttpHeaders.Accept, "application/json")
-                    parameter("accountId", account.id)
-                    parameter("from", fromDate.toString())
-                    parameter("to", toDate.toString())
-                    parameter("pageSize", PAGE_SIZE)
-                    parameter("page", page)
+                if (nextUrl == null) {
+                    httpClient.get("$baseUrl/v2/transactions") {
+                        header(HEADER_API_KEY, apiKey)
+                        header(HttpHeaders.Accept, "application/json")
+                        parameter("accountId", account.id)
+                        fromDate?.let { parameter("dateFrom", it.toString()) }
+                        parameter("dateTo", toDate.toString())
+                    }
+                } else {
+                    httpClient.get(nextUrl) {
+                        header(HEADER_API_KEY, apiKey)
+                        header(HttpHeaders.Accept, "application/json")
+                    }
                 }
             val body = response.bodyAsText()
             if (!response.status.isSuccess()) {
                 throw classifyHttpError(response.status, body, isAuthCall = false)
             }
             val root = json.parseToJsonElement(body).jsonObject
-            totalPages = (root["totalPages"]?.asPrimitiveOrNull()?.intOrNull ?: 1).coerceAtLeast(1)
             val results = root["results"]?.jsonArray.orEmpty()
             results.forEach { element ->
                 parseTransaction(element, account)?.let(collected::add)
             }
-            page++
+            pagesFetched++
+            val rawNext = root["next"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+            nextUrl = rawNext?.let(::resolveNextTransactionsUrl) ?: break
         }
         return collected
     }
+
+    private fun resolveNextTransactionsUrl(rawNext: String): String =
+        when {
+            rawNext.startsWith("http://", ignoreCase = true) ||
+                rawNext.startsWith("https://", ignoreCase = true) -> rawNext
+            rawNext.startsWith("/") -> "$baseUrl$rawNext"
+            rawNext.startsWith("?") -> "$baseUrl/v2/transactions$rawNext"
+            else -> "$baseUrl/v2/transactions?$rawNext"
+        }
 
     override suspend fun requestItemRefresh(
         apiKey: String,
@@ -319,7 +334,6 @@ class PluggyOpenFinanceClient(
         const val TAG = "PluggyClient"
         const val DEFAULT_BASE_URL = "https://api.pluggy.ai"
         const val HEADER_API_KEY = "X-API-KEY"
-        const val PAGE_SIZE = 500
-        const val MAX_PAGES_PER_ACCOUNT = 10
+        const val MAX_PAGES_PER_ACCOUNT = 25
     }
 }

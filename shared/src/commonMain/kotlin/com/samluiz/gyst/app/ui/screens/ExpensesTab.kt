@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -50,6 +51,7 @@ import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.displayDescription
+import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.presentation.MainState
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
@@ -253,67 +255,83 @@ internal fun DespesasTab(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Box {
-                    IconCompactButton(
-                        icon = Icons.Default.Add,
-                        contentDescription = s.add,
-                        compact = true,
-                        subtle = true,
-                        onClick = {
-                            when (section) {
-                                ExpensesSection.DESPESAS ->
-                                    if (canImportFromImages || canImportStatements) {
-                                        addExpenseMenuExpanded = true
-                                    } else {
-                                        dialogs.showAddExpenseDialog = true
-                                    }
-                                ExpensesSection.RECEITAS -> dialogs.showAddIncomeDialog = true
-                                ExpensesSection.ASSINATURAS -> dialogs.showAddSubscriptionDialog = true
-                                ExpensesSection.PARCELAMENTOS -> dialogs.showAddInstallmentDialog = true
-                            }
-                        },
-                    )
-                    DropdownMenu(
-                        expanded = addExpenseMenuExpanded && section == ExpensesSection.DESPESAS,
-                        onDismissRequest = { addExpenseMenuExpanded = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(s.imageImportManualEntry) },
-                            leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                val isOpenFinanceMode = state.ledgerMode == LedgerMode.OPEN_FINANCE
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isOpenFinanceMode && (section == ExpensesSection.DESPESAS || section == ExpensesSection.RECEITAS)) {
+                        IconCompactButton(
+                            icon = Icons.Default.Sync,
+                            contentDescription = s.openFinance.syncNow,
+                            compact = true,
+                            subtle = true,
+                            enabled = !state.openFinance.isSyncing && !state.openFinance.isConnecting,
+                            onClick = onOpenOpenFinance,
+                        )
+                    }
+                    Box {
+                        IconCompactButton(
+                            icon = Icons.Default.Add,
+                            contentDescription = s.add,
+                            compact = true,
+                            subtle = true,
                             onClick = {
-                                addExpenseMenuExpanded = false
-                                dialogs.showAddExpenseDialog = true
+                                when (section) {
+                                    ExpensesSection.DESPESAS ->
+                                        if (!isOpenFinanceMode && (canImportFromImages || canImportStatements)) {
+                                            addExpenseMenuExpanded = true
+                                        } else {
+                                            dialogs.showAddExpenseDialog = true
+                                        }
+                                    ExpensesSection.RECEITAS -> dialogs.showAddIncomeDialog = true
+                                    ExpensesSection.ASSINATURAS -> dialogs.showAddSubscriptionDialog = true
+                                    ExpensesSection.PARCELAMENTOS -> dialogs.showAddInstallmentDialog = true
+                                }
                             },
                         )
-                        if (state.openFinance.config.isConfigured) {
+                        DropdownMenu(
+                            expanded = addExpenseMenuExpanded && section == ExpensesSection.DESPESAS && !isOpenFinanceMode,
+                            onDismissRequest = { addExpenseMenuExpanded = false },
+                        ) {
                             DropdownMenuItem(
-                                text = { Text(s.openFinance.menuEntry) },
-                                leadingIcon = { Icon(Icons.Default.AccountBalance, contentDescription = null) },
+                                text = { Text(s.imageImportManualEntry) },
+                                leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
                                 onClick = {
                                     addExpenseMenuExpanded = false
-                                    onOpenOpenFinance()
+                                    dialogs.showAddExpenseDialog = true
                                 },
                             )
-                        }
-                        if (canImportStatements) {
-                            DropdownMenuItem(
-                                text = { Text(s.statementImport.menuEntry) },
-                                leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
-                                onClick = {
-                                    addExpenseMenuExpanded = false
-                                    onOpenStatementImport()
-                                },
-                            )
-                        }
-                        if (canImportFromImages) {
-                            DropdownMenuItem(
-                                text = { Text(s.imageImportEntry) },
-                                leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, contentDescription = null) },
-                                onClick = {
-                                    addExpenseMenuExpanded = false
-                                    onOpenImageImport()
-                                },
-                            )
+                            if (state.openFinance.config.isConfigured) {
+                                DropdownMenuItem(
+                                    text = { Text(s.openFinance.menuEntry) },
+                                    leadingIcon = { Icon(Icons.Default.AccountBalance, contentDescription = null) },
+                                    onClick = {
+                                        addExpenseMenuExpanded = false
+                                        onOpenOpenFinance()
+                                    },
+                                )
+                            }
+                            if (canImportStatements) {
+                                DropdownMenuItem(
+                                    text = { Text(s.statementImport.menuEntry) },
+                                    leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
+                                    onClick = {
+                                        addExpenseMenuExpanded = false
+                                        onOpenStatementImport()
+                                    },
+                                )
+                            }
+                            if (canImportFromImages) {
+                                DropdownMenuItem(
+                                    text = { Text(s.imageImportEntry) },
+                                    leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, contentDescription = null) },
+                                    onClick = {
+                                        addExpenseMenuExpanded = false
+                                        onOpenImageImport()
+                                    },
+                                )
+                            }
                         }
                     }
                 }

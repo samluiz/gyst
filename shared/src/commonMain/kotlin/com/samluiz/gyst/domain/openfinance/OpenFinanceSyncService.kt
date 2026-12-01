@@ -15,6 +15,13 @@ interface OpenFinanceRepository {
         targetId: String,
         importedAt: Instant,
     )
+
+    /**
+     * Clears historical expenses, inflows, recurring expense series, and imported tx markers while
+     * preserving categories, credit cards, subscriptions, installments, and budgets so Open Finance
+     * can rebuild the ledger as the single source of truth.
+     */
+    suspend fun clearLedgerForOpenFinanceRebuild() = Unit
 }
 
 interface OpenFinanceSyncService {
@@ -49,8 +56,11 @@ interface OpenFinanceSyncService {
 
     suspend fun syncNow(
         forceRefreshUpstream: Boolean = false,
+        fullHistory: Boolean = false,
         silent: Boolean = false,
     ): Boolean
+
+    suspend fun rebuildLedgerFromOpenFinance(): Boolean
 
     /** Runs a throttled silent sync when live auto-sync is enabled. */
     suspend fun syncIfLiveEnabled(minIntervalSeconds: Long = 300L): Boolean

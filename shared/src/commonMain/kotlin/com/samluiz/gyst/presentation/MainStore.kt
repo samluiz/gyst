@@ -2,6 +2,7 @@ package com.samluiz.gyst.presentation
 
 import com.samluiz.gyst.domain.export.LedgerCsvExporter
 import com.samluiz.gyst.domain.model.*
+import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.repository.*
 import com.samluiz.gyst.domain.service.AdvisorConfig
@@ -80,9 +81,16 @@ class MainStore(
 ) {
     private companion object {
         const val TAG = "MainStore"
+        const val KEY_LEDGER_MODE = "app.ledger_mode"
         const val OPEN_FINANCE_LIVE_POLL_MS = 3L * 60_000L
         const val OPEN_FINANCE_LIVE_MIN_INTERVAL_SEC = 180L
     }
+
+    private fun parseLedgerMode(raw: String?): LedgerMode =
+        when (raw?.uppercase()) {
+            LedgerMode.OPEN_FINANCE.name -> LedgerMode.OPEN_FINANCE
+            else -> LedgerMode.MANUAL
+        }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val actionMutex = Mutex()
@@ -174,12 +182,16 @@ class MainStore(
             AppLogger.i(TAG, "Bootstrap started")
             val theme = normalizeThemeMode(settingsRepository.getString("app.theme") ?: _state.value.themeMode)
             val language = settingsRepository.getString("app.language") ?: _state.value.language
-            _state.update { it.copy(themeMode = theme, language = language, isLoading = true) }
+            val ledgerMode = parseLedgerMode(settingsRepository.getString(KEY_LEDGER_MODE))
+            _state.update { it.copy(themeMode = theme, language = language, ledgerMode = ledgerMode, isLoading = true) }
             seedDataInitializer.ensureSeedData()
             val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
             val month = YearMonth.fromDate(now)
             _state.update { it.copy(currentMonth = month) }
-            handleMonthRolloverUseCase(month)
+            handleMonthRolloverUseCase(
+                targetMonth = month,
+                materializeRecurringExpenses = ledgerMode != LedgerMode.OPEN_FINANCE,
+            )
             ensureFutureSchedulesFrom(month, 24)
             refreshInternal(showSkeleton = true)
             scope.launch {
@@ -393,13 +405,48 @@ class MainStore(
         }
     }
 
+    fun setLedgerMode(mode: LedgerMode) {
+        scope.launchSafely(serialized = false) {
+            settingsRepository.setString(KEY_LEDGER_MODE, mode.name)
+            _state.update { it.copy(ledgerMode = mode) }
+            if (mode == LedgerMode.OPEN_FINANCE) {
+                val service = openFinanceSyncService ?: return@launchSafely
+                service.setAutoImportWithoutReview(true)
+                service.setLiveAutoSyncEnabled(true)
+                if (service.state.value.config.isConfigured) {
+                    val isFirstSync = service.state.value.lastSyncedAtIso == null
+                    service.syncNow(forceRefreshUpstream = false, fullHistory = isFirstSync, silent = false)
+                }
+            }
+        }
+    }
+
+    fun rebuildLedgerFromOpenFinance(successMessage: String) {
+        scope.launchSafely(serialized = false) {
+            val service = openFinanceSyncService ?: return@launchSafely
+            settingsRepository.setString(KEY_LEDGER_MODE, LedgerMode.OPEN_FINANCE.name)
+            _state.update { it.copy(ledgerMode = LedgerMode.OPEN_FINANCE) }
+            val ok = service.rebuildLedgerFromOpenFinance()
+            if (ok) {
+                refreshInternal(showSkeleton = false)
+                _state.update { it.copy(infoMessage = successMessage) }
+            }
+        }
+    }
+
     fun syncOpenFinance(
         forceRefreshUpstream: Boolean = false,
+        fullHistory: Boolean = false,
         successMessage: String? = null,
     ) {
         scope.launchSafely(serialized = false) {
             val service = openFinanceSyncService ?: return@launchSafely
-            val ok = service.syncNow(forceRefreshUpstream = forceRefreshUpstream, silent = false)
+            val ok =
+                service.syncNow(
+                    forceRefreshUpstream = forceRefreshUpstream,
+                    fullHistory = fullHistory,
+                    silent = false,
+                )
             if (ok && successMessage != null && service.state.value.pendingReview.isEmpty()) {
                 _state.update { it.copy(infoMessage = successMessage) }
             }

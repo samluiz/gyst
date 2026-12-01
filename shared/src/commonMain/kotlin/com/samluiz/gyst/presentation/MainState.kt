@@ -1,6 +1,7 @@
 package com.samluiz.gyst.presentation
 
 import com.samluiz.gyst.domain.model.*
+import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncState
 import com.samluiz.gyst.domain.service.AdvisorState
 import com.samluiz.gyst.domain.service.AppUpdateState
@@ -33,6 +34,7 @@ data class MainState(
     val isLoadingMoreExpenses: Boolean = false,
     val language: String = "system",
     val themeMode: String = "dark",
+    val ledgerMode: LedgerMode = LedgerMode.MANUAL,
     val googleSync: GoogleSyncState =
         GoogleSyncState(
             isAvailable = false,

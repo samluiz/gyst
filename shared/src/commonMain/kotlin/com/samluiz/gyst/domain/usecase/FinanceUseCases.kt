@@ -268,7 +268,10 @@ class HandleMonthRolloverUseCase(
     private val expenseRepository: ExpenseRepository,
     private val recurringExpenseRepository: RecurringExpenseRepository,
 ) {
-    suspend operator fun invoke(targetMonth: YearMonth) {
+    suspend operator fun invoke(
+        targetMonth: YearMonth,
+        materializeRecurringExpenses: Boolean = true,
+    ) {
         val previousMonth = targetMonth.plusMonths(-1)
         val previousBudget = budgetRepository.findByYearMonth(previousMonth)
         val targetBudget =
@@ -287,6 +290,8 @@ class HandleMonthRolloverUseCase(
                 }
             }
         }
+
+        if (!materializeRecurringExpenses) return
 
         val existingSeriesIds = expenseRepository.byMonth(targetMonth).mapNotNullTo(mutableSetOf()) { it.recurrenceSeriesId }
         recurringExpenseRepository.activeForMonth(targetMonth).forEach { series ->

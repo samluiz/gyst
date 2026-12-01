@@ -1319,3 +1319,6 @@ SELECT external_id FROM open_finance_imported_tx WHERE provider_id = ?;
 
 deleteAllOpenFinanceImportedTx:
 DELETE FROM open_finance_imported_tx;
+
+resetAllScheduleItemsToDue:
+UPDATE payment_schedule_item SET status = 'DUE', paid_at = NULL;

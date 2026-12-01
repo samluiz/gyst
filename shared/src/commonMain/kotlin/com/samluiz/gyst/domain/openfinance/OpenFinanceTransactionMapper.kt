@@ -8,6 +8,10 @@ import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.PaymentMethod
+import com.samluiz.gyst.domain.model.PaymentScheduleItem
+import com.samluiz.gyst.domain.model.RecurrenceType
+import com.samluiz.gyst.domain.model.ScheduleStatus
+import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.model.normalizeTransactionText
 import kotlinx.datetime.LocalDate
@@ -15,7 +19,7 @@ import kotlin.math.abs
 
 /**
  * Pure domain mapper that turns raw Open Finance transactions into deduplicated, categorized,
- * noise-filtered review items ready for direct import or user confirmation.
+ * noise-filtered, transfer-aware, and commitment-reconciled review items.
  */
 object OpenFinanceTransactionMapper {
     fun buildReviewItems(
@@ -26,55 +30,141 @@ object OpenFinanceTransactionMapper {
         existingIncomes: List<IncomeEntry>,
         categories: List<Category>,
         hasConnectedCreditCard: Boolean,
+        dueScheduleItems: List<PaymentScheduleItem> = emptyList(),
+        commitmentNamesByRefId: Map<String, String> = emptyMap(),
     ): List<OpenFinanceReviewItem> {
         val matcher = MerchantCategoryMatcher(existingExpenses, categories)
         val fallbackCategoryId = categories.firstOrNull()?.id
         val seenExternalIds = alreadyImportedExternalIds.toMutableSet()
 
-        return transactions
-            .filter { it.amountCents > 0L }
-            .sortedByDescending { it.date }
-            .mapNotNull { tx ->
-                if (!seenExternalIds.add(tx.externalId)) return@mapNotNull null
+        // Ignore PENDING authorizations so pre-auths that change ID/date on posting never duplicate.
+        val posted =
+            transactions
+                .filter { it.amountCents > 0L && !it.status.equals("PENDING", ignoreCase = true) }
+                .sortedByDescending { it.date }
 
-                val account = accountsById[tx.accountId]
-                val isCreditAccount = tx.accountType == OpenFinanceAccountType.CREDIT
-                val displayDescription = formatDisplayDescription(tx)
-                val kind = classifyKind(tx, isCreditAccount)
-                val invoiceNoise = isInvoicePaymentNoise(tx, isCreditAccount, hasConnectedCreditCard)
-                val duplicate = isHeuristicDuplicate(tx, displayDescription, kind, existingExpenses, existingIncomes)
-                val paymentMethod =
-                    if (isCreditAccount) {
-                        PaymentMethod.CREDIT
-                    } else {
-                        inferStatementPaymentMethod(displayDescription, isCreditCard = false)
-                    }
-                val categoryId =
-                    if (kind == StatementRowKind.EXPENSE) {
-                        matcher.matchCategoryId(description = displayDescription)
-                            ?: matchProviderCategory(tx.providerCategory, categories)
-                            ?: fallbackCategoryId
-                    } else {
-                        null
-                    }
-                val creditCardId =
-                    if (isCreditAccount && kind == StatementRowKind.EXPENSE) {
-                        account?.mappedCreditCardId
-                    } else {
-                        null
-                    }
+        val internalTransferIds = detectInternalTransferExternalIds(posted)
+        val remainingDueSchedules =
+            dueScheduleItems
+                .filter { it.status == ScheduleStatus.DUE }
+                .toMutableList()
 
-                OpenFinanceReviewItem(
-                    transaction = tx.copy(description = displayDescription),
-                    selected = !duplicate && !invoiceNoise,
-                    kind = kind,
-                    categoryId = categoryId,
-                    paymentMethod = paymentMethod,
-                    creditCardId = creditCardId,
-                    isPossibleDuplicate = duplicate,
-                    isInvoiceNoise = invoiceNoise,
-                )
+        return posted.mapNotNull { tx ->
+            if (!seenExternalIds.add(tx.externalId)) return@mapNotNull null
+
+            val account = accountsById[tx.accountId]
+            val isCreditAccount = tx.accountType == OpenFinanceAccountType.CREDIT
+            val displayDescription = formatDisplayDescription(tx)
+            val kind = classifyKind(tx, isCreditAccount)
+            val invoiceNoise = isInvoicePaymentNoise(tx, isCreditAccount, hasConnectedCreditCard)
+            val internalTransfer =
+                tx.externalId in internalTransferIds ||
+                    (!isCreditAccount && isExplicitInternalTransferSignal(tx.description))
+            val duplicate = isHeuristicDuplicate(tx, displayDescription, kind, existingExpenses, existingIncomes)
+            val paymentMethod =
+                if (isCreditAccount) {
+                    PaymentMethod.CREDIT
+                } else {
+                    inferStatementPaymentMethod(displayDescription, isCreditCard = false)
+                }
+
+            val matchedSchedule =
+                if (kind == StatementRowKind.EXPENSE && !duplicate && !invoiceNoise && !internalTransfer) {
+                    claimMatchingScheduleItem(
+                        tx = tx,
+                        displayDescription = displayDescription,
+                        remainingDueSchedules = remainingDueSchedules,
+                        commitmentNamesByRefId = commitmentNamesByRefId,
+                    )
+                } else {
+                    null
+                }
+
+            val categoryId =
+                if (kind == StatementRowKind.EXPENSE) {
+                    matchedSchedule?.categoryId
+                        ?: matcher.matchCategoryId(description = displayDescription)
+                        ?: matchProviderCategory(tx.providerCategory, categories)
+                        ?: fallbackCategoryId
+                } else {
+                    null
+                }
+            val creditCardId =
+                if (isCreditAccount && kind == StatementRowKind.EXPENSE) {
+                    account?.mappedCreditCardId
+                } else {
+                    null
+                }
+
+            OpenFinanceReviewItem(
+                transaction = tx.copy(description = displayDescription),
+                selected = !duplicate && !invoiceNoise && !internalTransfer,
+                kind = kind,
+                categoryId = categoryId,
+                paymentMethod = paymentMethod,
+                creditCardId = creditCardId,
+                isPossibleDuplicate = duplicate,
+                isInvoiceNoise = invoiceNoise,
+                isInternalTransfer = internalTransfer,
+                matchedScheduleItemId = matchedSchedule?.id,
+            )
+        }
+    }
+
+    /**
+     * Pairs outgoing `BANK` DEBITs with incoming `BANK` CREDITs across DIFFERENT connected accounts
+     * with the exact same amount within ±2 days (e.g. Pix from Caixa -> Nubank) so moving money
+     * between own accounts never inflates income or expenses.
+     */
+    internal fun detectInternalTransferExternalIds(transactions: List<OpenFinanceTransaction>): Set<String> {
+        val bankDebits = transactions.filter { it.accountType == OpenFinanceAccountType.BANK && it.direction == OpenFinanceDirection.DEBIT }
+        val bankCredits =
+            transactions
+                .filter { it.accountType == OpenFinanceAccountType.BANK && it.direction == OpenFinanceDirection.CREDIT }
+                .toMutableList()
+        val paired = mutableSetOf<String>()
+        bankDebits.forEach { debit ->
+            val matchIndex =
+                bankCredits.indexOfFirst { credit ->
+                    credit.accountId != debit.accountId &&
+                        credit.amountCents == debit.amountCents &&
+                        daysApart(credit.date, debit.date) <= INTERNAL_TRANSFER_WINDOW_DAYS
+                }
+            if (matchIndex >= 0) {
+                val credit = bankCredits.removeAt(matchIndex)
+                paired += debit.externalId
+                paired += credit.externalId
             }
+        }
+        return paired
+    }
+
+    private fun claimMatchingScheduleItem(
+        tx: OpenFinanceTransaction,
+        displayDescription: String,
+        remainingDueSchedules: MutableList<PaymentScheduleItem>,
+        commitmentNamesByRefId: Map<String, String>,
+    ): PaymentScheduleItem? {
+        val txMonth = YearMonth.fromDate(tx.date)
+        val sameMonthDue = remainingDueSchedules.filter { YearMonth.fromDate(it.dueDate) == txMonth }
+        if (sameMonthDue.isEmpty()) return null
+
+        val descTokens = meaningfulTokens(displayDescription)
+        val byNameAndAmount =
+            sameMonthDue.firstOrNull { schedule ->
+                val name = commitmentNamesByRefId[schedule.refId].orEmpty()
+                val nameTokens = meaningfulTokens(name)
+                val nameOverlap = nameTokens.isNotEmpty() && nameTokens.any { it in descTokens }
+                nameOverlap && abs(schedule.amountCents - tx.amountCents) <= SCHEDULE_AMOUNT_TOLERANCE_CENTS
+            }
+        val matched =
+            byNameAndAmount ?: sameMonthDue.singleOrNull { schedule ->
+                schedule.amountCents == tx.amountCents
+            }
+        if (matched != null) {
+            remainingDueSchedules.remove(matched)
+        }
+        return matched
     }
 
     internal fun formatDisplayDescription(tx: OpenFinanceTransaction): String {
@@ -115,6 +205,11 @@ object OpenFinanceTransactionMapper {
         return false
     }
 
+    private fun isExplicitInternalTransferSignal(description: String): Boolean {
+        val normalized = normalizeTransactionText(description)
+        return INTERNAL_TRANSFER_SIGNALS.any { normalized.contains(it) }
+    }
+
     private fun isHeuristicDuplicate(
         tx: OpenFinanceTransaction,
         description: String,
@@ -123,20 +218,37 @@ object OpenFinanceTransactionMapper {
         existingIncomes: List<IncomeEntry>,
     ): Boolean {
         val normalizedDesc = normalizeTransactionText(description)
+        val descTokens = meaningfulTokens(description)
+        val txMonth = YearMonth.fromDate(tx.date)
         return when (kind) {
             StatementRowKind.EXPENSE ->
                 existingExpenses.any { existing ->
-                    existing.amountCents == tx.amountCents &&
-                        daysApart(existing.occurredAt, tx.date) <= 1 &&
-                        (
-                            existing.occurredAt == tx.date ||
-                                normalizeTransactionText(existing.displayDescription().orEmpty()) == normalizedDesc
-                        )
+                    val existingDesc = normalizeTransactionText(existing.displayDescription().orEmpty())
+                    val sameExactAmount = existing.amountCents == tx.amountCents
+                    val gap = daysApart(existing.occurredAt, tx.date)
+                    val sameDayOrMatchingDesc =
+                        sameExactAmount &&
+                            (
+                                gap <= 1 ||
+                                    (
+                                        gap <= CARD_POSTING_DEDUP_WINDOW_DAYS &&
+                                            (
+                                                existingDesc == normalizedDesc ||
+                                                    meaningfulTokens(existingDesc).any { it in descTokens }
+                                            )
+                                    )
+                            )
+                    val recurringSameMonthMatch =
+                        existing.recurrenceType == RecurrenceType.MONTHLY &&
+                            YearMonth.fromDate(existing.occurredAt) == txMonth &&
+                            sameExactAmount &&
+                            (existingDesc == normalizedDesc || meaningfulTokens(existingDesc).any { it in descTokens })
+                    sameDayOrMatchingDesc || recurringSameMonthMatch
                 }
             StatementRowKind.INCOME, StatementRowKind.REFUND ->
                 existingIncomes.any { existing ->
                     existing.amountCents == tx.amountCents &&
-                        daysApart(existing.receivedAt, tx.date) <= 1
+                        daysApart(existing.receivedAt, tx.date) <= CARD_POSTING_DEDUP_WINDOW_DAYS
                 }
         }
     }
@@ -166,10 +278,31 @@ object OpenFinanceTransactionMapper {
         }?.id
     }
 
+    private fun meaningfulTokens(raw: String): Set<String> =
+        normalizeTransactionText(raw)
+            .split(' ', '-', '/', '*', '.')
+            .map(String::trim)
+            .filter { it.length >= 3 && it !in STOP_TOKENS }
+            .toSet()
+
     private fun daysApart(
         a: LocalDate,
         b: LocalDate,
     ): Int = abs((a.toEpochDays() - b.toEpochDays()).toInt())
+
+    private const val INTERNAL_TRANSFER_WINDOW_DAYS = 2
+    private const val CARD_POSTING_DEDUP_WINDOW_DAYS = 3
+    private const val SCHEDULE_AMOUNT_TOLERANCE_CENTS = 200L
+
+    private val STOP_TOKENS = setOf("pix", "compra", "pagamento", "pagto", "debito", "credito", "ltda", "eireli", "com")
+
+    private val INTERNAL_TRANSFER_SIGNALS =
+        listOf(
+            "transferencia entre contas",
+            "mesma titularidade",
+            "aplicacao automatica",
+            "resgate automatico",
+        )
 
     private val CREDIT_INVOICE_PAYMENT_SIGNALS =
         listOf(

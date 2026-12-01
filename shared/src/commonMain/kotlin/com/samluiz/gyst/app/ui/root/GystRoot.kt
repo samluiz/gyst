@@ -261,16 +261,29 @@ fun GystRoot() {
                                             OpenFinanceRoute(
                                                 s = s,
                                                 service = openFinanceSyncService,
+                                                ledgerMode = state.ledgerMode,
                                                 categories = state.categories,
                                                 creditCards = state.creditCards,
                                                 onBack = { navigator.back() },
+                                                onSetLedgerMode = store::setLedgerMode,
                                                 onSetAutoImport = store::setOpenFinanceAutoImport,
                                                 onSetLiveSync = store::setOpenFinanceLiveAutoSync,
                                                 onSyncNow = {
                                                     store.syncOpenFinance(
                                                         forceRefreshUpstream = true,
+                                                        fullHistory = false,
                                                         successMessage = s.openFinance.syncDoneInfo,
                                                     )
+                                                },
+                                                onSyncFullHistory = {
+                                                    store.syncOpenFinance(
+                                                        forceRefreshUpstream = true,
+                                                        fullHistory = true,
+                                                        successMessage = s.openFinance.syncDoneInfo,
+                                                    )
+                                                },
+                                                onRebuildFromOpenFinance = {
+                                                    store.rebuildLedgerFromOpenFinance(s.openFinance.rebuildDoneInfo)
                                                 },
                                                 onImportCompleted = store::refresh,
                                             )
@@ -330,6 +343,15 @@ fun GystRoot() {
                                                         state = state,
                                                         onSaveIncome = store::saveIncome,
                                                         onMarkSchedulePaid = store::markSchedulePaid,
+                                                        onSyncOpenFinance = {
+                                                            store.syncOpenFinance(
+                                                                forceRefreshUpstream = true,
+                                                                successMessage = s.openFinance.syncDoneInfo,
+                                                            )
+                                                        },
+                                                        onOpenOpenFinance = {
+                                                            navigator.navigate(AppDestination.OpenFinance)
+                                                        },
                                                     )
                                                 MainTab.EXPENSES ->
                                                     DespesasTab(
@@ -417,6 +439,7 @@ fun GystRoot() {
                                                         onOpenOpenFinance = {
                                                             navigator.navigate(AppDestination.OpenFinance)
                                                         },
+                                                        onSetLedgerMode = store::setLedgerMode,
                                                         onSyncOpenFinance = {
                                                             if (state.openFinance.config.autoImportWithoutReview) {
                                                                 store.syncOpenFinance(

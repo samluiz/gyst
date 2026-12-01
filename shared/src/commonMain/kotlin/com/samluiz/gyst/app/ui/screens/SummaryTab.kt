@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AutoGraph
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,6 +39,8 @@ import com.samluiz.gyst.domain.model.CategorySummary
 import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.YearMonth
+import com.samluiz.gyst.domain.openfinance.LedgerMode
+import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import com.samluiz.gyst.domain.usecase.monthBounds
 import com.samluiz.gyst.presentation.MainState
 import kotlinx.datetime.TimeZone
@@ -49,6 +53,8 @@ internal fun ResumoTab(
     state: MainState,
     onSaveIncome: (Long, Boolean) -> Unit,
     onMarkSchedulePaid: (String) -> Unit,
+    onSyncOpenFinance: () -> Unit = {},
+    onOpenOpenFinance: () -> Unit = {},
 ) {
     val summary = state.summary
     var budgetCentsDigits by remember(state.currentMonth, summary?.totalIncomeCents) {
@@ -80,6 +86,16 @@ internal fun ResumoTab(
         }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
+        if (state.ledgerMode == LedgerMode.OPEN_FINANCE) {
+            item {
+                OpenFinanceSummaryStrip(
+                    s = s,
+                    state = state,
+                    onSyncNow = onSyncOpenFinance,
+                    onConfigure = onOpenOpenFinance,
+                )
+            }
+        }
         item {
             BudgetHero(
                 s = s,
@@ -294,6 +310,91 @@ private fun MonthComparisonCard(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             MiniMetric(s.expenses, formatSigned(comparison.spentDeltaCents))
             MiniMetric(s.billings, formatSigned(comparison.commitmentsDeltaCents))
+        }
+    }
+}
+
+@Composable
+private fun OpenFinanceSummaryStrip(
+    s: AppStrings,
+    state: MainState,
+    onSyncNow: () -> Unit,
+    onConfigure: () -> Unit,
+) {
+    val ofState = state.openFinance
+    val of = s.openFinance
+    val enabledAccounts = ofState.accounts.filter { it.enabled }
+    val bankBalanceCents =
+        enabledAccounts
+            .filter { it.type == OpenFinanceAccountType.BANK && it.balanceCents != null }
+            .takeIf { it.isNotEmpty() }
+            ?.sumOf { it.balanceCents ?: 0L }
+
+    PanelCard(
+        title = of.summaryBannerTitle,
+        icon = Icons.Default.AccountBalance,
+        headerTrailing = {
+            if (ofState.config.isConfigured) {
+                IconCompactButton(
+                    icon = Icons.Default.Sync,
+                    contentDescription = of.syncNow,
+                    compact = true,
+                    subtle = true,
+                    enabled = !ofState.isSyncing && !ofState.isConnecting,
+                    onClick = onSyncNow,
+                )
+            } else {
+                CompactPrimaryButton(
+                    text = of.summaryBannerSetup,
+                    compact = true,
+                    squared = true,
+                    onClick = onConfigure,
+                )
+            }
+        },
+    ) {
+        if (ofState.config.isConfigured) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                    Text(
+                        of.accountsCount.replace("{count}", enabledAccounts.size.toString()),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    ofState.lastSyncedAtIso?.let { iso ->
+                        Text(
+                            "${of.lastSynced}: ${formatInstantHuman(iso, s.languageCode)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (bankBalanceCents != null) {
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            of.summaryBannerBalance,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            formatBrl(bankBalanceCents),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        } else {
+            Text(
+                of.subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

@@ -2,6 +2,18 @@
 
 All notable changes are documented here. Versions follow Semantic Versioning.
 
+## [2.3.0] - 2026-12-01
+
+### Fixed
+
+- Migrated Pluggy transactions sync from deprecated `GET /transactions` (`HTTP 410`) to `GET /v2/transactions` with cursor pagination (`next`, `dateFrom`, `dateTo`), enabling full historical pulls across all connected banks.
+
+### Added
+
+- **Dual App Mode (`Manual` vs `Open Finance`):** choose whether Gyst runs manually or in **Open Finance-centered mode** as your single source of truth for real-world transactions while keeping Planning, 12M Forecast, What-If Replan, AI Advisor, and Google Sheets focused on analysis and forecasting.
+- **Bank-grade consistency engine:** ignores `PENDING` authorizations, automatically detects & excludes paired internal transfers across your own connected banks (`±2 days`, same amount), reconciles matching `DUE` subscriptions/installments (`DUE` → `PAID`) to prevent double-counting, expands card-posting deduplication to `±3 days`, and disables synthetic recurring-expense materialization while in Open Finance mode.
+- **Pull full history** and **Replace history from Open Finance** (clean rebuild preserving categories, credit cards, subscriptions, and installments) actions, plus a live Open Finance strip on `Summary` and streamlined sync controls on `Expenses`.
+
 ## [2.2.0] - 2026-12-01
 
 ### Added

@@ -63,6 +63,9 @@ private val sharedModule =
                 creditCardRepository = get(),
                 expenseRepository = get(),
                 incomeRepository = get(),
+                scheduleRepository = get(),
+                subscriptionRepository = get(),
+                installmentRepository = get(),
             )
         }
         single<AiProviderClient> { OpenAiCompatibleProviderClient() }

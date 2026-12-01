@@ -4,6 +4,11 @@ import com.samluiz.gyst.domain.importer.StatementRowKind
 import com.samluiz.gyst.domain.model.PaymentMethod
 import kotlinx.datetime.LocalDate
 
+enum class LedgerMode {
+    MANUAL,
+    OPEN_FINANCE,
+}
+
 enum class OpenFinanceProviderId(val wireId: String) {
     PLUGGY("pluggy"),
 }
@@ -86,6 +91,8 @@ data class OpenFinanceSyncSummary(
     val importedIncomes: Int,
     val skippedDuplicates: Int,
     val skippedNoise: Int,
+    val skippedInternalTransfers: Int = 0,
+    val reconciledCommitments: Int = 0,
     val syncedAtIso: String,
 )
 
@@ -98,6 +105,8 @@ data class OpenFinanceReviewItem(
     val creditCardId: String?,
     val isPossibleDuplicate: Boolean,
     val isInvoiceNoise: Boolean,
+    val isInternalTransfer: Boolean = false,
+    val matchedScheduleItemId: String? = null,
 )
 
 data class OpenFinanceSyncState(
