@@ -3,6 +3,7 @@ package com.samluiz.gyst.data.sync
 import com.samluiz.gyst.domain.export.GoogleSheetsWorkbookSnapshot
 import com.samluiz.gyst.domain.export.ManagedSheetTab
 import com.samluiz.gyst.domain.service.GoogleSheetsErrorCode
+import com.samluiz.gyst.logging.AppLogger
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
@@ -74,13 +75,14 @@ class GoogleSheetsClient(
             }
 
         val pt = workbook.languageCode.lowercase().startsWith("pt")
-        val requests =
+        val coreRequests =
             buildJsonArray {
                 workbook.tabs.forEach { tab ->
                     val existing = existingByTitle[tab.title]
                     val sheetId = existing?.properties?.sheetId ?: addedByTitle[tab.title] ?: return@forEach
                     val colCount = tab.rows.firstOrNull()?.size ?: 1
                     val minRowCount = maxOf(tab.rows.size + 40, existing?.properties?.gridProperties?.rowCount ?: 100)
+                    val minColCount = maxOf(colCount + 8, existing?.properties?.gridProperties?.columnCount ?: 16, 16)
 
                     GoogleSheetsFormatting.appendTabCleanupRequests(
                         requests = this,
@@ -89,9 +91,27 @@ class GoogleSheetsClient(
                         existingConditionalFormatCount = existing?.conditionalFormats?.size ?: 0,
                         hasBasicFilter = existing?.basicFilter != null,
                         minRowCount = minRowCount,
-                        colCount = colCount,
+                        minColCount = minColCount,
+                        managedColCount = colCount,
                     )
                     GoogleSheetsFormatting.appendTabDataAndStyleRequests(
+                        requests = this,
+                        sheetId = sheetId,
+                        tab = tab,
+                    )
+                }
+            }
+
+        if (coreRequests.isNotEmpty()) {
+            executeBatchUpdate(accessToken, spreadsheet.spreadsheetId, coreRequests)
+        }
+
+        val enhancementRequests =
+            buildJsonArray {
+                workbook.tabs.forEach { tab ->
+                    val existing = existingByTitle[tab.title]
+                    val sheetId = existing?.properties?.sheetId ?: addedByTitle[tab.title] ?: return@forEach
+                    GoogleSheetsFormatting.appendTabEnhancementRequests(
                         requests = this,
                         sheetId = sheetId,
                         tab = tab,
@@ -100,17 +120,11 @@ class GoogleSheetsClient(
                 }
             }
 
-        if (requests.isNotEmpty()) {
-            val payload = buildJsonObject { put("requests", requests) }
-            val response =
-                httpClient.post("$SHEETS_BASE_URL/${spreadsheet.spreadsheetId}:batchUpdate") {
-                    header(HttpHeaders.Authorization, "Bearer $accessToken")
-                    header(HttpHeaders.Accept, "application/json")
-                    contentType(ContentType.Application.Json)
-                    setBody(payload.toString())
+        if (enhancementRequests.isNotEmpty()) {
+            runCatching { executeBatchUpdate(accessToken, spreadsheet.spreadsheetId, enhancementRequests) }
+                .onFailure { error ->
+                    AppLogger.w("GoogleSheetsClient", "Non-critical Sheets enhancements failed: ${error.message}")
                 }
-            val body = response.bodyAsText()
-            if (!response.status.isSuccess()) throw classifyHttpError(response.status, body)
         }
 
         return SyncedSpreadsheetInfo(
@@ -119,6 +133,23 @@ class GoogleSheetsClient(
                 spreadsheet.spreadsheetUrl
                     ?: "https://docs.google.com/spreadsheets/d/${spreadsheet.spreadsheetId}/edit",
         )
+    }
+
+    private suspend fun executeBatchUpdate(
+        accessToken: String,
+        spreadsheetId: String,
+        requests: JsonElement,
+    ) {
+        val payload = buildJsonObject { put("requests", requests) }
+        val response =
+            httpClient.post("$SHEETS_BASE_URL/$spreadsheetId:batchUpdate") {
+                header(HttpHeaders.Authorization, "Bearer $accessToken")
+                header(HttpHeaders.Accept, "application/json")
+                contentType(ContentType.Application.Json)
+                setBody(payload.toString())
+            }
+        val body = response.bodyAsText()
+        if (!response.status.isSuccess()) throw classifyHttpError(response.status, body)
     }
 
     private suspend fun fetchSpreadsheetOrNull(
@@ -245,13 +276,31 @@ class GoogleSheetsClient(
                     GoogleSheetsErrorCode.API_NOT_ENABLED
                 else -> GoogleSheetsErrorCode.API_ERROR
             }
-        return GoogleSheetsApiException(code, "Google Sheets API error (${status.value})")
+        val apiMessage = extractApiErrorMessage(body)
+        val detail = if (apiMessage != null) " (${status.value}: $apiMessage)" else " (${status.value})"
+        AppLogger.e("GoogleSheetsClient", "Google Sheets API error$detail")
+        return GoogleSheetsApiException(code, "Google Sheets API error$detail")
     }
+
+    private fun extractApiErrorMessage(body: String): String? =
+        runCatching {
+            json.decodeFromString<GoogleApiErrorEnvelope>(body).error?.message?.take(240)
+        }.getOrNull()
 
     private companion object {
         const val SHEETS_BASE_URL = "https://sheets.googleapis.com/v4/spreadsheets"
     }
 }
+
+@Serializable
+private data class GoogleApiErrorEnvelope(
+    val error: GoogleApiErrorBody? = null,
+)
+
+@Serializable
+private data class GoogleApiErrorBody(
+    val message: String? = null,
+)
 
 @Serializable
 private data class SpreadsheetResponse(

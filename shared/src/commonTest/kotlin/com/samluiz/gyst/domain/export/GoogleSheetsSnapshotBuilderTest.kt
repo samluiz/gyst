@@ -1,5 +1,6 @@
 package com.samluiz.gyst.domain.export
 
+import com.samluiz.gyst.data.sync.GoogleSheetsFormatting
 import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.CategoryType
 import com.samluiz.gyst.domain.model.CreditCard
@@ -13,8 +14,16 @@ import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.YearMonth
 import kotlinx.datetime.LocalDate
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 class GoogleSheetsSnapshotBuilderTest {
@@ -159,5 +168,133 @@ class GoogleSheetsSnapshotBuilderTest {
         assertEquals("-45.90", centsToExactDecimalLiteral(-4_590L))
         assertEquals("-0.05", centsToExactDecimalLiteral(-5L))
         assertEquals(46357L, localDateToSheetsSerial(LocalDate(2026, 12, 1)))
+    }
+
+    @Test
+    fun conditionalFormatRulesNeverSetUnsupportedFontFamilyOrFontSize() {
+        val tab =
+            ManagedSheetTab(
+                role = SheetTabRole.SUMMARY,
+                title = "Resumo",
+                tabColor = SheetRgbColor(0.1, 0.1, 0.1),
+                headerRowIndex = 6,
+                rows = List(9) { List(6) { SheetCell.Text("x") } },
+                totalRowIndex = 8,
+                currencyColumnIndices = setOf(1, 2, 3, 4),
+                percentColumnIndices = setOf(5),
+                signedBalanceColumnIndex = 4,
+            )
+        val requests =
+            buildJsonArray {
+                GoogleSheetsFormatting.appendTabEnhancementRequests(this, sheetId = 1, tab = tab, pt = true)
+            }
+        val conditionalRules = requests.filter { "addConditionalFormatRule" in it.jsonObject }
+        assertTrue(conditionalRules.isNotEmpty())
+        conditionalRules.forEach { req ->
+            val serialized = req.toString()
+            assertFalse(serialized.contains("fontFamily"), "fontFamily is invalid inside conditional format rules")
+            assertFalse(serialized.contains("fontSize"), "fontSize is invalid inside conditional format rules")
+        }
+    }
+
+    @Test
+    fun emitsValidSheetsBatchPayloadsForDataAndCharts() {
+        val summaryTab =
+            ManagedSheetTab(
+                role = SheetTabRole.SUMMARY,
+                title = "Resumo",
+                tabColor = SheetRgbColor(0.1, 0.1, 0.1),
+                headerRowIndex = 6,
+                rows =
+                    List(7) { List(6) { SheetCell.Text("hdr") } } +
+                        listOf(
+                            listOf(
+                                SheetCell.MonthDate(YearMonth(2026, 7)),
+                                SheetCell.CurrencyCents(500_000L),
+                                SheetCell.CurrencyCents(4_590L),
+                                SheetCell.CurrencyCents(0L),
+                                SheetCell.CurrencyCents(495_410L),
+                                SheetCell.Formula("=IF(B8>0,E8/B8,0)"),
+                            ),
+                            listOf(
+                                SheetCell.MonthDate(YearMonth(2026, 6)),
+                                SheetCell.CurrencyCents(400_000L),
+                                SheetCell.CurrencyCents(10_000L),
+                                SheetCell.CurrencyCents(0L),
+                                SheetCell.CurrencyCents(390_000L),
+                                SheetCell.Formula("=IF(B9>0,E9/B9,0)"),
+                            ),
+                            List(6) { SheetCell.Text("Total") },
+                        ),
+                totalRowIndex = 9,
+                currencyColumnIndices = setOf(1, 2, 3, 4),
+                percentColumnIndices = setOf(5),
+                monthDateColumnIndices = setOf(0),
+                signedBalanceColumnIndex = 4,
+            )
+        val categoriesTab =
+            ManagedSheetTab(
+                role = SheetTabRole.CATEGORIES,
+                title = "Categorias",
+                tabColor = SheetRgbColor(0.3, 0.3, 0.9),
+                headerRowIndex = 0,
+                rows =
+                    listOf(
+                        List(5) { SheetCell.Text("hdr") },
+                        listOf(
+                            SheetCell.Text("Food"),
+                            SheetCell.CurrencyCents(1_000L),
+                            SheetCell.CurrencyCents(5_000L),
+                            SheetCell.Formula("=0.5"),
+                            SheetCell.Integer(3L),
+                        ),
+                        listOf(
+                            SheetCell.Text("Home"),
+                            SheetCell.CurrencyCents(1_000L),
+                            SheetCell.CurrencyCents(5_000L),
+                            SheetCell.Formula("=0.5"),
+                            SheetCell.Integer(2L),
+                        ),
+                        List(5) { SheetCell.Text("Total") },
+                    ),
+                totalRowIndex = 3,
+                currencyColumnIndices = setOf(1, 2),
+                percentColumnIndices = setOf(3),
+                integerColumnIndices = setOf(4),
+            )
+
+        val coreRequests =
+            buildJsonArray {
+                GoogleSheetsFormatting.appendTabCleanupRequests(
+                    requests = this,
+                    sheetId = 1,
+                    existingChartIds = listOf(42),
+                    existingConditionalFormatCount = 2,
+                    hasBasicFilter = true,
+                    minRowCount = 100,
+                    minColCount = 16,
+                    managedColCount = 6,
+                )
+                GoogleSheetsFormatting.appendTabDataAndStyleRequests(this, sheetId = 1, tab = summaryTab)
+            }
+        val reparsedCore = Json.parseToJsonElement(coreRequests.toString()).jsonArray
+        assertTrue(reparsedCore.isNotEmpty())
+        assertTrue(coreRequests.toString().contains("\"numberValue\":5000.00"))
+
+        val enhancements =
+            buildJsonArray {
+                GoogleSheetsFormatting.appendTabEnhancementRequests(this, sheetId = 1, tab = summaryTab, pt = true)
+                GoogleSheetsFormatting.appendTabEnhancementRequests(this, sheetId = 2, tab = categoriesTab, pt = true)
+            }
+        val charts = enhancements.mapNotNull { it.jsonObject["addChart"]?.jsonObject?.get("chart")?.jsonObject }
+        assertEquals(2, charts.size)
+        val summaryChart = charts[0]
+        val anchorCell =
+            summaryChart["position"]!!.jsonObject["overlayPosition"]!!.jsonObject["anchorCell"]!!.jsonObject
+        assertEquals(7, anchorCell["rowIndex"]!!.jsonPrimitive.int)
+        val barSeriesAxis =
+            charts[1]["spec"]!!.jsonObject["basicChart"]!!.jsonObject["series"]!!.jsonArray[0]
+                .jsonObject["targetAxis"]!!.jsonPrimitive.content
+        assertEquals("BOTTOM_AXIS", barSeriesAxis)
     }
 }

@@ -49,7 +49,8 @@ internal object GoogleSheetsFormatting {
         existingConditionalFormatCount: Int,
         hasBasicFilter: Boolean,
         minRowCount: Int,
-        colCount: Int,
+        minColCount: Int,
+        managedColCount: Int,
     ) {
         existingChartIds.forEach { chartId ->
             requests.add(buildJsonObject { putJsonObject("deleteEmbeddedObject") { put("objectId", chartId) } })
@@ -69,19 +70,12 @@ internal object GoogleSheetsFormatting {
         }
         requests.add(
             buildJsonObject {
-                putJsonObject("unmergeCells") {
-                    put("range", gridRange(sheetId, 0, 20, 0, colCount.coerceAtLeast(8)))
-                }
-            },
-        )
-        requests.add(
-            buildJsonObject {
                 putJsonObject("updateSheetProperties") {
                     putJsonObject("properties") {
                         put("sheetId", sheetId)
                         putJsonObject("gridProperties") {
                             put("rowCount", minRowCount.coerceAtLeast(100))
-                            put("columnCount", colCount.coerceAtLeast(16))
+                            put("columnCount", minColCount.coerceAtLeast(16))
                         }
                     }
                     put("fields", "gridProperties(rowCount,columnCount)")
@@ -90,8 +84,15 @@ internal object GoogleSheetsFormatting {
         )
         requests.add(
             buildJsonObject {
+                putJsonObject("unmergeCells") {
+                    put("range", gridRange(sheetId, 0, 20, 0, managedColCount.coerceAtLeast(6)))
+                }
+            },
+        )
+        requests.add(
+            buildJsonObject {
                 putJsonObject("updateCells") {
-                    put("range", buildJsonObject { put("sheetId", sheetId) })
+                    put("range", gridRange(sheetId, 0, minRowCount.coerceAtLeast(100), 0, managedColCount))
                     put("fields", "userEnteredValue,userEnteredFormat")
                 }
             },
@@ -102,7 +103,6 @@ internal object GoogleSheetsFormatting {
         requests: JsonArrayBuilder,
         sheetId: Int,
         tab: ManagedSheetTab,
-        pt: Boolean,
     ) {
         val colCount = tab.rows.firstOrNull()?.size ?: 1
         val rowCount = tab.rows.size.coerceAtLeast(1)
@@ -116,7 +116,6 @@ internal object GoogleSheetsFormatting {
 
         appendDimensionHeights(requests, sheetId, tab, rowCount)
         appendBordersRequests(requests, sheetId, tab, rowCount, colCount)
-        appendConditionalFormatRequests(requests, sheetId, tab, rowCount, pt)
 
         if (tab.enableBasicFilter && rowCount > tab.headerRowIndex + 1) {
             requests.add(
@@ -130,8 +129,18 @@ internal object GoogleSheetsFormatting {
             )
         }
 
-        appendChartIfApplicable(requests, sheetId, tab, pt)
         appendColumnWidths(requests, sheetId, tab)
+    }
+
+    fun appendTabEnhancementRequests(
+        requests: JsonArrayBuilder,
+        sheetId: Int,
+        tab: ManagedSheetTab,
+        pt: Boolean,
+    ) {
+        val rowCount = tab.rows.size.coerceAtLeast(1)
+        appendConditionalFormatRequests(requests, sheetId, tab, rowCount, pt)
+        appendChartIfApplicable(requests, sheetId, tab, pt)
     }
 
     private fun sheetPropertiesRequest(
@@ -494,7 +503,7 @@ internal object GoogleSheetsFormatting {
                         sheetId = sheetId,
                         title = if (pt) "Receitas × Despesas × Compromissos" else "Income × Expenses × Commitments",
                         chartType = "COLUMN",
-                        anchorRow = 3,
+                        anchorRow = 7,
                         anchorCol = 7,
                         widthPx = 620,
                         heightPx = 360,
@@ -667,7 +676,10 @@ internal object GoogleSheetsFormatting {
                         }
                         putJsonObject("format") {
                             bgColor?.let { putRgbColor("backgroundColor", it) }
-                            putTextFormat(fontSize = 10, bold = bold, color = textColor)
+                            putJsonObject("textFormat") {
+                                put("bold", bold)
+                                putRgbColor("foregroundColor", textColor)
+                            }
                         }
                     }
                 }

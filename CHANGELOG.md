@@ -2,6 +2,14 @@
 
 All notable changes are documented here. Versions follow Semantic Versioning.
 
+## [2.1.2] - 2026-12-01
+
+### Fixed
+
+- Fixed HTTP 400 error when updating Google Sheets (`Não foi possível atualizar a planilha`) caused by `fontFamily` and `fontSize` inside `addConditionalFormatRule` text formats (disallowed by Google Sheets API v4).
+- Made the `Resumo` savings-rate conditional formatting threshold locale-independent (`20%`) and moved the summary chart anchor below the frozen header rows (`H8`).
+- Decoupled core spreadsheet data/styling updates from optional visual enhancements (conditional rules and charts) so data always syncs reliably, and added structured API error message logging.
+
 ## [2.1.1] - 2026-12-01
 
 ### Fixed
