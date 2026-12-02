@@ -11,9 +11,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,6 +43,7 @@ import com.samluiz.gyst.domain.model.ReserveSource
 import com.samluiz.gyst.domain.model.SavingsReserve
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
+import com.samluiz.gyst.domain.openfinance.BrazilianBankBrand
 import com.samluiz.gyst.domain.openfinance.MerchantCleaner
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityMetadata
 
@@ -56,6 +62,8 @@ internal fun ExpenseDetailDialog(
     card: CreditCard?,
     metadata: OpenFinanceEntityMetadata?,
     isOpenFinanceMode: Boolean,
+    isTrackedAsFixed: Boolean = false,
+    onToggleFixedRecurring: (() -> Unit)? = null,
     onQuickChangeCategory: (String) -> Unit,
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
@@ -67,9 +75,10 @@ internal fun ExpenseDetailDialog(
     val rawFallback = expense.displayDescription().orEmpty()
     val cleanTitle =
         MerchantCleaner.cleanDisplayTitle(
-            rawDescription = rawFallback,
+            rawDescription = metadata?.descriptionRaw ?: rawFallback,
             merchantName = metadata?.merchantName,
             counterpartyName = metadata?.counterpartyName,
+            merchantBusinessName = metadata?.merchantBusinessName,
         ).ifBlank { rawFallback.ifBlank { s.noDescription } }
 
     val cardLastDigits = metadata?.cardLastDigits?.takeIf(String::isNotBlank)
@@ -87,6 +96,10 @@ internal fun ExpenseDetailDialog(
             metadata = metadata,
             cardDisplay = cardDisplay,
         )
+    val isTransferLike =
+        expense.paymentMethod == PaymentMethod.PIX ||
+            expense.paymentMethod == PaymentMethod.TRANSFER ||
+            metadata?.operationType.equals("PIX", ignoreCase = true)
 
     AppDialog(
         title = d.expenseDetailTitle,
@@ -99,7 +112,7 @@ internal fun ExpenseDetailDialog(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 380.dp)
                     .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -126,62 +139,80 @@ internal fun ExpenseDetailDialog(
                 )
             }
 
+            if (onToggleFixedRecurring != null) {
+                CompactPrimaryButton(
+                    text = if (isTrackedAsFixed) d.fixedRecurringActive else d.markAsFixedRecurring,
+                    compact = true,
+                    squared = true,
+                    subtle = !isTrackedAsFixed,
+                    leadingContent = {
+                        Icon(
+                            imageVector = if (isTrackedAsFixed) Icons.Default.Check else Icons.Default.Repeat,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onToggleFixedRecurring,
+                )
+            }
+
             OpenFinanceMetadataBlock(
                 s = s,
                 rows = rows,
                 descriptionRaw = metadata?.descriptionRaw?.takeIf { !it.equals(cleanTitle, ignoreCase = true) },
                 showEmptyHint = isOpenFinanceMode && metadata == null,
             )
+        }
 
-            HairlineDivider()
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+        HairlineDivider()
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CompactPrimaryButton(
+                text = s.edit,
+                compact = true,
+                squared = true,
+                subtle = true,
+                onClick = {
+                    onDismiss()
+                    onEdit()
+                },
+            )
+            CompactPrimaryButton(
+                text = s.duplicate,
+                compact = true,
+                squared = true,
+                subtle = true,
+                onClick = {
+                    onDismiss()
+                    onDuplicate()
+                },
+            )
+            if (onIgnore != null) {
                 CompactPrimaryButton(
-                    text = s.edit,
+                    text = if (isTransferLike) d.markInternalTransfer else s.v3.ignoreTransaction,
                     compact = true,
                     squared = true,
                     subtle = true,
                     onClick = {
                         onDismiss()
-                        onEdit()
-                    },
-                )
-                CompactPrimaryButton(
-                    text = s.duplicate,
-                    compact = true,
-                    squared = true,
-                    subtle = true,
-                    onClick = {
-                        onDismiss()
-                        onDuplicate()
-                    },
-                )
-                if (onIgnore != null) {
-                    CompactPrimaryButton(
-                        text = s.v3.ignoreTransaction,
-                        compact = true,
-                        squared = true,
-                        subtle = true,
-                        onClick = {
-                            onDismiss()
-                            onIgnore()
-                        },
-                    )
-                }
-                CompactPrimaryButton(
-                    text = s.delete,
-                    compact = true,
-                    squared = true,
-                    danger = true,
-                    onClick = {
-                        onDismiss()
-                        onDelete()
+                        onIgnore()
                     },
                 )
             }
+            CompactPrimaryButton(
+                text = s.delete,
+                compact = true,
+                squared = true,
+                danger = true,
+                onClick = {
+                    onDismiss()
+                    onDelete()
+                },
+            )
         }
     }
 }
@@ -193,15 +224,17 @@ internal fun IncomeDetailDialog(
     metadata: OpenFinanceEntityMetadata?,
     isOpenFinanceMode: Boolean,
     onEdit: () -> Unit,
+    onIgnore: (() -> Unit)? = null,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val d = s.v32
     val cleanTitle =
         MerchantCleaner.cleanDisplayTitle(
-            rawDescription = income.description,
+            rawDescription = metadata?.descriptionRaw ?: income.description,
             merchantName = metadata?.merchantName,
             counterpartyName = metadata?.counterpartyName,
+            merchantBusinessName = metadata?.merchantBusinessName,
         ).ifBlank { income.description }
 
     val rows = buildTransactionDetailRows(s = s, metadata = metadata, cardDisplay = null)
@@ -217,7 +250,7 @@ internal fun IncomeDetailDialog(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 380.dp)
                     .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -239,34 +272,46 @@ internal fun IncomeDetailDialog(
                 descriptionRaw = metadata?.descriptionRaw?.takeIf { !it.equals(cleanTitle, ignoreCase = true) },
                 showEmptyHint = isOpenFinanceMode && metadata == null,
             )
+        }
 
-            HairlineDivider()
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+        HairlineDivider()
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CompactPrimaryButton(
+                text = s.edit,
+                compact = true,
+                squared = true,
+                subtle = true,
+                onClick = {
+                    onDismiss()
+                    onEdit()
+                },
+            )
+            if (onIgnore != null) {
                 CompactPrimaryButton(
-                    text = s.edit,
+                    text = d.markInternalTransfer,
                     compact = true,
                     squared = true,
                     subtle = true,
                     onClick = {
                         onDismiss()
-                        onEdit()
-                    },
-                )
-                CompactPrimaryButton(
-                    text = s.delete,
-                    compact = true,
-                    squared = true,
-                    danger = true,
-                    onClick = {
-                        onDismiss()
-                        onDelete()
+                        onIgnore()
                     },
                 )
             }
+            CompactPrimaryButton(
+                text = s.delete,
+                compact = true,
+                squared = true,
+                danger = true,
+                onClick = {
+                    onDismiss()
+                    onDelete()
+                },
+            )
         }
     }
 }
@@ -322,7 +367,7 @@ internal fun InstallmentDetailDialog(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 380.dp)
                     .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -355,44 +400,44 @@ internal fun InstallmentDetailDialog(
                     showEmptyHint = false,
                 )
             }
+        }
 
-            HairlineDivider()
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                CompactPrimaryButton(
-                    text = s.edit,
-                    compact = true,
-                    squared = true,
-                    subtle = true,
-                    onClick = {
-                        onDismiss()
-                        onEdit()
-                    },
-                )
-                CompactPrimaryButton(
-                    text = s.duplicate,
-                    compact = true,
-                    squared = true,
-                    subtle = true,
-                    onClick = {
-                        onDismiss()
-                        onDuplicate()
-                    },
-                )
-                CompactPrimaryButton(
-                    text = s.delete,
-                    compact = true,
-                    squared = true,
-                    danger = true,
-                    onClick = {
-                        onDismiss()
-                        onDelete()
-                    },
-                )
-            }
+        HairlineDivider()
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CompactPrimaryButton(
+                text = s.edit,
+                compact = true,
+                squared = true,
+                subtle = true,
+                onClick = {
+                    onDismiss()
+                    onEdit()
+                },
+            )
+            CompactPrimaryButton(
+                text = s.duplicate,
+                compact = true,
+                squared = true,
+                subtle = true,
+                onClick = {
+                    onDismiss()
+                    onDuplicate()
+                },
+            )
+            CompactPrimaryButton(
+                text = s.delete,
+                compact = true,
+                squared = true,
+                danger = true,
+                onClick = {
+                    onDismiss()
+                    onDelete()
+                },
+            )
         }
     }
 }
@@ -404,6 +449,7 @@ internal fun ReserveDetailDialog(
     linkedGoalName: String?,
     metadata: OpenFinanceEntityMetadata?,
     onLinkGoal: () -> Unit,
+    onHideSynced: (() -> Unit)? = null,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
@@ -457,7 +503,7 @@ internal fun ReserveDetailDialog(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 380.dp)
                     .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -483,44 +529,56 @@ internal fun ReserveDetailDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
 
-            HairlineDivider()
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+        HairlineDivider()
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CompactPrimaryButton(
+                text = g.linkedGoalLabel,
+                compact = true,
+                squared = true,
+                onClick = {
+                    onDismiss()
+                    onLinkGoal()
+                },
+            )
+            if (isSynced && onHideSynced != null) {
                 CompactPrimaryButton(
-                    text = g.linkedGoalLabel,
+                    text = d.hideSyncedReserve,
                     compact = true,
                     squared = true,
+                    danger = true,
                     onClick = {
                         onDismiss()
-                        onLinkGoal()
+                        onHideSynced()
                     },
                 )
-                if (!isSynced) {
-                    CompactPrimaryButton(
-                        text = s.edit,
-                        compact = true,
-                        squared = true,
-                        subtle = true,
-                        onClick = {
-                            onDismiss()
-                            onEdit()
-                        },
-                    )
-                    CompactPrimaryButton(
-                        text = s.delete,
-                        compact = true,
-                        squared = true,
-                        danger = true,
-                        onClick = {
-                            onDismiss()
-                            onDelete()
-                        },
-                    )
-                }
+            }
+            if (!isSynced) {
+                CompactPrimaryButton(
+                    text = s.edit,
+                    compact = true,
+                    squared = true,
+                    subtle = true,
+                    onClick = {
+                        onDismiss()
+                        onEdit()
+                    },
+                )
+                CompactPrimaryButton(
+                    text = s.delete,
+                    compact = true,
+                    squared = true,
+                    danger = true,
+                    onClick = {
+                        onDismiss()
+                        onDelete()
+                    },
+                )
             }
         }
     }
@@ -741,7 +799,7 @@ private fun buildTransactionDetailRows(
             add(DetailRowEntry(d.detailDocument, formatBrazilianDocument(it)))
         }
         metadata?.counterpartyBank?.takeIf(String::isNotBlank)?.let {
-            add(DetailRowEntry(d.detailCounterpartyBank, it))
+            add(DetailRowEntry(d.detailCounterpartyBank, BrazilianBankBrand.formatCompeRoutingInfo(it)))
         }
         if (includeInstallmentFields && metadata?.installmentNumber != null && metadata.totalInstallments != null) {
             add(DetailRowEntry(d.detailInstallment, "${metadata.installmentNumber}/${metadata.totalInstallments}"))

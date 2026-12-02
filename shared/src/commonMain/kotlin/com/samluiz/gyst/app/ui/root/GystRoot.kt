@@ -444,6 +444,16 @@ fun GystRoot() {
                                                         onIgnoreExpense = { expenseId ->
                                                             store.ignoreExpense(expenseId, s.v3.ignoreTransactionDone)
                                                         },
+                                                        onIgnoreIncome = { incomeId ->
+                                                            store.ignoreIncome(incomeId, s.v3.ignoreTransactionDone)
+                                                        },
+                                                        onToggleExpenseFixedRecurring = { expenseId ->
+                                                            store.toggleExpenseAsFixedRecurring(
+                                                                expenseId = expenseId,
+                                                                addedMessage = s.v32.fixedRecurringAdded,
+                                                                removedMessage = s.v32.fixedRecurringRemoved,
+                                                            )
+                                                        },
                                                         onQuickChangeExpenseCategory = store::quickChangeExpenseCategory,
                                                         onReclassifyHistorical = {
                                                             store.reclassifyHistoricalExpenses(s.v32.reclassifyDone)
@@ -468,6 +478,9 @@ fun GystRoot() {
                                                         onSaveReserve = store::saveManualReserve,
                                                         onLinkReserveToGoal = store::linkReserveToGoal,
                                                         onDeleteReserve = store::deleteReserve,
+                                                        onHideSyncedReserve = { reserveId ->
+                                                            store.hideSyncedReserve(reserveId, s.v32.hideSyncedReserveDone)
+                                                        },
                                                         onSaveGoal = store::saveGoal,
                                                         onContributeToGoal = store::contributeToGoal,
                                                         onDeleteGoal = store::deleteGoal,

@@ -63,6 +63,7 @@ internal fun SavingsGoalsTab(
     onSaveReserve: (String?, String, ReserveKind, Long, String?, String?, String?) -> Unit,
     onLinkReserveToGoal: (String, String?) -> Unit,
     onDeleteReserve: (String) -> Unit,
+    onHideSyncedReserve: (String) -> Unit = {},
     onSaveGoal: (String?, String, GoalCategory, Long, Long, Int, YearMonth?) -> Unit,
     onContributeToGoal: (String, Long) -> Unit,
     onDeleteGoal: (String) -> Unit,
@@ -369,6 +370,7 @@ internal fun SavingsGoalsTab(
             linkedGoalName = reserve.linkedGoalId?.let { goalsById[it]?.name },
             metadata = state.metadataFor(OpenFinanceEntityKind.RESERVE, reserve.id),
             onLinkGoal = { linkingReserve = reserve },
+            onHideSynced = { onHideSyncedReserve(reserve.id) },
             onEdit = {
                 editingReserve = reserve
                 showReserveDialog = true

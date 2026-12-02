@@ -2,6 +2,22 @@
 
 All notable changes are documented here. Versions follow Semantic Versioning.
 
+## [3.3.0] - 2026-12-01
+
+### Added
+
+- **Monthly Credit Card Bills Breakdown (`Expenses` & `Summary`):** dedicated editorial **Faturas do mês** section showing the combined total across all connected credit cards, a proportional multi-segment color breakdown bar, per-card share percentages, exact closing/due dates, automatic differentiation of multiple cards from the same bank (by account holder first name or last 4 digits), and 1-tap filtering of each card's transactions.
+- **4-Layer Automatic Classification Engine (Brand + IBGE CNAE + Pluggy Category + Guaranteed `Outros`):** maps official Brazilian IBGE CNAE codes (e.g. `35xx` electricity → `Moradia`, `68xx` real estate/rent → `Moradia`, `4772` cosmetics → `Vestuário`), expands Pluggy `providerCategory` synonyms (`Electricity`, `Healthcare`, `Services`, `Water`, `Telecommunications`, etc.), auto-creates a safe `Outros` fallback category when absent, promotes real merchant/counterparty names on generic descriptors (`Pagamento de Pix QR Code` → `Equatorial Piaui`), and runs automatically on sync and on 1-tap `Reclassificar histórico`.
+- **Dynamic Connected-Account Internal Transfer Detection:** reads account `owner` and `taxNumber` dynamically from Pluggy `/accounts` (zero hardcoded names) to automatically detect and retroactively clean self-transfers and household cross-account Pix transfers across connected banks—plus a 1-tap `Transferência interna (ignorar)` action in expense and income details.
+- **Non-Card Essential Recurring Bills (`Aluguel`, `Luz`, `Água`, `Internet`, `Condomínio`):** automatically detects essential monthly utility & housing bills (with seasonal ±45% tolerance for utilities) and adds a 1-tap **"Marcar como conta fixa mensal"** toggle inside `Detalhes da despesa` so any non-card bill feeds `Fixos`, `Próximas cobranças`, and the 12-month forecast without double-counting the current cycle.
+- **Detail Inspector & AI Consultant Polish:** translates Brazilian COMPE bank codes (`001` → `Banco do Brasil (001)`, `237` → `Bradesco (237)`), pins action buttons cleanly at the bottom of detail modals, lets users permanently hide any synced reserve, and feeds the monthly credit card bills breakdown into the **AI Financial Consultant**.
+
+### Fixed
+
+- Removed checking-account `"Reserva automática"` (`automaticallyInvestedBalance`) entries from `Reservas & Investimentos` and automatically cleans up legacy `pluggy:autoinv:*` rows so checking balances are never double-counted as savings/investments.
+- Fixed missing credit card installments across older connected banks by scanning a 45-day lookback + 45-day lookahead window on credit accounts, supporting `PARC k/N` and `k de N` formats plus persisted `entityMetadata`, and completely hiding the manual detected-installments banner when Open Finance auto-import is enabled.
+- Fixed open credit card bill calculation prioritizing Pluggy's actual current open bill (`GET /bills`) and current billing cycle spend instead of total future-installment card balance.
+
 ## [3.2.0] - 2026-12-01
 
 ### Added

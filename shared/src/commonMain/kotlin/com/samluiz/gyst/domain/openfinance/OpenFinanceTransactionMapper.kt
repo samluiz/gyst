@@ -52,6 +52,7 @@ object OpenFinanceTransactionMapper {
                 .sortedByDescending { it.date }
 
         val internalTransferIds = detectInternalTransferExternalIds(posted)
+        val connectedAccounts = accountsById.values.toList()
         val remainingDueSchedules =
             dueScheduleItems
                 .filter { it.status == ScheduleStatus.DUE }
@@ -67,7 +68,24 @@ object OpenFinanceTransactionMapper {
             val invoiceNoise = isInvoicePaymentNoise(tx, isCreditAccount, hasConnectedCreditCard)
             val internalTransfer =
                 tx.externalId in internalTransferIds ||
-                    (!isCreditAccount && isExplicitInternalTransferSignal(tx.description))
+                    (
+                        !isCreditAccount &&
+                            (
+                                isExplicitInternalTransferSignal(tx.description) ||
+                                    isConnectedOwnerTransfer(
+                                        description = "${tx.descriptionRaw ?: tx.description} $displayDescription",
+                                        counterpartyName = tx.counterpartyName,
+                                        counterpartyDocument = tx.counterpartyDocument,
+                                        operationType = tx.operationType,
+                                        connectedAccounts = connectedAccounts,
+                                    ) ||
+                                    matchesCrossSyncOppositeTransfer(
+                                        tx = tx,
+                                        existingExpenses = existingExpenses,
+                                        existingIncomes = existingIncomes,
+                                    )
+                            )
+                    )
             val duplicate = isHeuristicDuplicate(tx, displayDescription, kind, existingExpenses, existingIncomes)
             val paymentMethod =
                 if (isCreditAccount) {
@@ -91,13 +109,16 @@ object OpenFinanceTransactionMapper {
             val categoryId =
                 if (kind == StatementRowKind.EXPENSE) {
                     matchedSchedule?.categoryId
-                        ?: matcher.matchCategoryId(description = displayDescription)
-                        ?: BrazilianMerchantBrain.suggestCategoryId(
+                        ?: BrazilianMerchantBrain.resolveBestCategoryId(
                             description = "${tx.descriptionRaw ?: tx.description} $displayDescription",
-                            merchantName = tx.merchantName ?: tx.merchantBusinessName,
+                            merchantName = tx.merchantName,
+                            businessName = tx.merchantBusinessName,
+                            counterpartyName = tx.counterpartyName,
+                            cnae = tx.merchantCnae,
+                            providerCategory = tx.providerCategory,
                             categories = categories,
                         )
-                        ?: matchProviderCategory(tx.providerCategory, categories)
+                        ?: matcher.matchCategoryId(description = displayDescription)
                         ?: fallbackCategoryId
                 } else {
                     null
@@ -189,10 +210,9 @@ object OpenFinanceTransactionMapper {
                     if (tx.installmentNumber != null && tx.totalInstallments != null) {
                         tx.installmentNumber to tx.totalInstallments
                     } else {
-                        val m = STRUCTURED_INSTALLMENT_REGEX.find(rawDesc) ?: return@forEach
-                        val n = (m.groupValues[1].ifBlank { m.groupValues[3] }).toIntOrNull() ?: return@forEach
-                        val t = (m.groupValues[2].ifBlank { m.groupValues[4] }).toIntOrNull() ?: return@forEach
-                        n to t
+                        parseInstallmentFraction(tx.descriptionRaw ?: rawDesc)
+                            ?: parseInstallmentFraction(rawDesc)
+                            ?: return@forEach
                     }
                 val num = parsedPair.first
                 val total = parsedPair.second
@@ -201,6 +221,7 @@ object OpenFinanceTransactionMapper {
                 val cleanName =
                     rawDesc
                         .replace(STRUCTURED_INSTALLMENT_REGEX, "")
+                        .replace(INSTALLMENT_DE_REGEX, "")
                         .replace(Regex("\\s{2,}"), " ")
                         .trim(' ', '-', '/', '(', ')')
                         .ifBlank { tx.description }
@@ -304,6 +325,7 @@ object OpenFinanceTransactionMapper {
                 merchantName = tx.merchantName,
                 counterpartyName = tx.counterpartyName,
                 isPixIncome = tx.direction == OpenFinanceDirection.CREDIT && tx.operationType.equals("PIX", ignoreCase = true),
+                merchantBusinessName = tx.merchantBusinessName,
             ).ifBlank { raw }
         val num = tx.installmentNumber
         val total = tx.totalInstallments
@@ -311,6 +333,116 @@ object OpenFinanceTransactionMapper {
         val suffix = "$num/$total"
         return if (base.contains(suffix)) base else "$base ($suffix)"
     }
+
+    /**
+     * Dynamically detects transfers between connected accounts owned by the user or household
+     * members whose accounts are connected in Open Finance (never hardcoded — strictly derived
+     * from Pluggy account `ownerName` and `ownerTaxNumber`).
+     */
+    fun isConnectedOwnerTransfer(
+        description: String,
+        counterpartyName: String?,
+        counterpartyDocument: String?,
+        operationType: String?,
+        connectedAccounts: List<OpenFinanceAccount>,
+    ): Boolean {
+        if (connectedAccounts.isEmpty()) return false
+        val normDesc = normalizeTransactionText(description)
+        val normOp = operationType?.uppercase().orEmpty()
+        val isTransferLike =
+            normOp.contains("PIX") ||
+                normOp.contains("TED") ||
+                normOp.contains("DOC") ||
+                normOp.contains("TRANSFER") ||
+                normDesc.contains("pix") ||
+                normDesc.contains("transferencia") ||
+                normDesc.contains("ted ") ||
+                normDesc.contains("doc ")
+        if (!isTransferLike) return false
+
+        val cpDocDigits = counterpartyDocument?.filter(Char::isDigit).orEmpty()
+        val cpNameNorm = normalizeTransactionText(counterpartyName.orEmpty())
+        val searchText = "$normDesc $cpNameNorm"
+
+        return connectedAccounts.any { acc ->
+            val ownerDocDigits = acc.ownerTaxNumber?.filter(Char::isDigit).orEmpty()
+            val docMatch =
+                when {
+                    cpDocDigits.length >= 11 && ownerDocDigits.length >= 11 -> cpDocDigits == ownerDocDigits
+                    // Masked Brazilian CPF (e.g. ***.456.789-**) matches middle 6 digits of owner's 11-digit CPF
+                    cpDocDigits.length == 6 && ownerDocDigits.length == 11 ->
+                        ownerDocDigits.substring(3, 9) == cpDocDigits
+                    else -> false
+                }
+            if (docMatch) return@any true
+
+            val ownerTokens = meaningfulPersonNameTokens(acc.ownerName.orEmpty())
+            if (ownerTokens.size < 2) return@any false
+            val firstToken = ownerTokens.first()
+            val textTokens = meaningfulPersonNameTokens(searchText).toSet()
+            if (firstToken !in textTokens) return@any false
+            val matchedCount = ownerTokens.count { token -> token in textTokens }
+            matchedCount >= 2
+        }
+    }
+
+    internal fun parseInstallmentFraction(raw: String): Pair<Int, Int>? {
+        STRUCTURED_INSTALLMENT_REGEX.find(raw)?.let { m ->
+            val n = (m.groupValues[1].ifBlank { m.groupValues[3] }).toIntOrNull()
+            val t = (m.groupValues[2].ifBlank { m.groupValues[4] }).toIntOrNull()
+            if (n != null && t != null) return n to t
+        }
+        INSTALLMENT_DE_REGEX.find(raw)?.let { m ->
+            val n = m.groupValues[1].toIntOrNull()
+            val t = m.groupValues[2].toIntOrNull()
+            if (n != null && t != null) return n to t
+        }
+        return null
+    }
+
+    private fun matchesCrossSyncOppositeTransfer(
+        tx: OpenFinanceTransaction,
+        existingExpenses: List<Expense>,
+        existingIncomes: List<IncomeEntry>,
+    ): Boolean {
+        val normDesc = normalizeTransactionText(tx.description)
+        val normOp = tx.operationType?.uppercase().orEmpty()
+        val isTransferLike =
+            normOp.contains("PIX") ||
+                normOp.contains("TED") ||
+                normOp.contains("TRANSFER") ||
+                normDesc.contains("pix") ||
+                normDesc.contains("transferencia")
+        if (!isTransferLike) return false
+        return when (tx.direction) {
+            OpenFinanceDirection.DEBIT ->
+                existingIncomes.any { inc ->
+                    inc.amountCents == tx.amountCents &&
+                        daysApart(inc.receivedAt, tx.date) <= INTERNAL_TRANSFER_WINDOW_DAYS &&
+                        (
+                            normalizeTransactionText(inc.description).contains("pix") ||
+                                normalizeTransactionText(inc.description).contains("transferencia")
+                        )
+                }
+            OpenFinanceDirection.CREDIT ->
+                existingExpenses.any { exp ->
+                    exp.paymentMethod != PaymentMethod.CREDIT &&
+                        exp.amountCents == tx.amountCents &&
+                        daysApart(exp.occurredAt, tx.date) <= INTERNAL_TRANSFER_WINDOW_DAYS &&
+                        (
+                            exp.paymentMethod == PaymentMethod.PIX ||
+                                exp.paymentMethod == PaymentMethod.TRANSFER ||
+                                normalizeTransactionText(exp.displayDescription().orEmpty()).contains("pix")
+                        )
+                }
+        }
+    }
+
+    private fun meaningfulPersonNameTokens(raw: String): List<String> =
+        normalizeTransactionText(raw)
+            .split(' ', '-', '/', '*', '.', '|')
+            .map(String::trim)
+            .filter { it.length >= 3 && it !in PERSON_NAME_CONNECTORS }
 
     private fun classifyKind(
         tx: OpenFinanceTransaction,
@@ -408,10 +540,13 @@ object OpenFinanceTransactionMapper {
                 ?.value
                 ?: return null
 
-        return categories.firstOrNull { cat ->
-            val normalizedCat = normalizeTransactionText(cat.name)
-            targetKeywords.any { keyword -> normalizedCat.contains(keyword) }
-        }?.id
+        for (keyword in targetKeywords) {
+            categories.firstOrNull { cat ->
+                val normalizedCat = normalizeTransactionText(cat.name)
+                normalizedCat == keyword || normalizedCat.contains(keyword)
+            }?.let { return it.id }
+        }
+        return null
     }
 
     private fun meaningfulTokens(raw: String): Set<String> =
@@ -451,7 +586,12 @@ object OpenFinanceTransactionMapper {
             "payment received",
         )
 
-    private val STRUCTURED_INSTALLMENT_REGEX = Regex("(?:\\((\\d{1,2})/(\\d{1,2})\\)|\\b(\\d{1,2})/(\\d{1,2})\\b)")
+    private val STRUCTURED_INSTALLMENT_REGEX =
+        Regex("(?:\\((\\d{1,2})/(\\d{1,2})\\)|(?:parc(?:ela)?\\.?\\s*)?\\b(\\d{1,2})/(\\d{1,2})\\b)", RegexOption.IGNORE_CASE)
+    private val INSTALLMENT_DE_REGEX =
+        Regex("(?:parc(?:ela)?\\.?\\s*)?\\b(\\d{1,2})\\s+de\\s+(\\d{1,2})\\b", RegexOption.IGNORE_CASE)
+    private val PERSON_NAME_CONNECTORS =
+        setOf("de", "da", "do", "das", "dos", "pix", "enviado", "recebido", "transferencia", "pelo", "pela", "para")
 
     private val BANK_INVOICE_PAYMENT_SIGNALS =
         listOf(
@@ -483,27 +623,66 @@ object OpenFinanceTransactionMapper {
         mapOf(
             "groceries" to listOf("mercado", "supermercado", "alimentacao", "grocery"),
             "supermarket" to listOf("mercado", "supermercado", "alimentacao", "grocery"),
-            "eating out" to listOf("lanche", "restaurante", "delivery", "alimentacao", "food"),
+            "eating out" to listOf("delivery", "lanche", "restaurante", "alimentacao", "food"),
             "food delivery" to listOf("delivery", "lanche", "restaurante", "alimentacao"),
-            "restaurant" to listOf("restaurante", "lanche", "alimentacao", "food"),
+            "fast food" to listOf("delivery", "lanche", "restaurante", "alimentacao"),
+            "bakery" to listOf("delivery", "lanche", "mercado", "alimentacao"),
+            "coffee" to listOf("delivery", "lanche", "alimentacao"),
+            "restaurant" to listOf("delivery", "restaurante", "lanche", "alimentacao", "food"),
+            "food" to listOf("delivery", "mercado", "alimentacao", "food"),
             "pharmacy" to listOf("saude", "farmacia", "health"),
             "healthcare" to listOf("saude", "medico", "health"),
             "health" to listOf("saude", "health"),
+            "hospital" to listOf("saude", "medico", "health"),
+            "medical" to listOf("saude", "medico", "health"),
+            "dentist" to listOf("saude", "medico", "health"),
+            "electricity" to listOf("moradia", "casa", "contas", "utilities"),
+            "energy" to listOf("moradia", "casa", "contas", "utilities"),
+            "water" to listOf("moradia", "casa", "contas", "utilities"),
             "housing" to listOf("moradia", "casa", "aluguel", "housing"),
+            "rent" to listOf("moradia", "casa", "aluguel", "housing"),
+            "real estate" to listOf("moradia", "casa", "aluguel", "housing"),
+            "condominium" to listOf("moradia", "casa", "aluguel", "housing"),
             "utilities" to listOf("moradia", "contas", "casa", "utilities"),
-            "telecommunications" to listOf("internet", "celular", "moradia", "telecom"),
-            "internet" to listOf("internet", "moradia"),
+            "telecommunications" to listOf("assinatura", "internet", "celular", "moradia", "telecom"),
+            "telecommunication" to listOf("assinatura", "internet", "celular", "moradia", "telecom"),
+            "mobile" to listOf("assinatura", "internet", "celular", "moradia"),
+            "internet" to listOf("moradia", "assinatura", "internet"),
             "transportation" to listOf("carro", "transporte", "uber", "combustivel", "transport"),
             "automotive" to listOf("carro", "transporte", "combustivel", "auto"),
-            "gas" to listOf("carro", "combustivel", "transporte"),
-            "entertainment" to listOf("lazer", "entretenimento", "entertainment"),
-            "shopping" to listOf("vestuario", "compras", "shopping"),
-            "clothing" to listOf("vestuario", "roupa", "shopping"),
+            "parking" to listOf("carro", "transporte", "estacionamento"),
+            "toll" to listOf("carro", "transporte"),
+            "taxi" to listOf("carro", "transporte", "uber"),
+            "ride" to listOf("carro", "transporte", "uber"),
+            "fuel" to listOf("carro", "combustivel", "transporte"),
+            "gas" to listOf("carro", "combustivel", "moradia", "transporte"),
+            "entertainment" to listOf("lazer", "entretenimento", "assinatura", "entertainment"),
+            "beauty" to listOf("vestuario", "beleza", "saude", "compras"),
+            "cosmetics" to listOf("vestuario", "beleza", "saude", "compras"),
+            "personal care" to listOf("vestuario", "beleza", "saude", "compras"),
+            "clothing" to listOf("vestuario", "roupa", "compras", "shopping"),
+            "fashion" to listOf("vestuario", "roupa", "compras", "shopping"),
+            "shopping" to listOf("compras", "vestuario", "outros", "shopping"),
+            "electronics" to listOf("compras", "tecnologia", "outros"),
+            "home appliances" to listOf("moradia", "casa", "compras", "outros"),
+            "furniture" to listOf("moradia", "casa", "compras", "outros"),
             "digital services" to listOf("assinatura", "tecnologia", "produtividade", "digital"),
-            "software" to listOf("tecnologia", "produtividade", "assinatura"),
-            "pets" to listOf("pet", "veterinario"),
+            "streaming" to listOf("assinatura", "streaming", "lazer"),
+            "subscription" to listOf("assinatura", "streaming"),
+            "software" to listOf("assinatura", "tecnologia", "produtividade"),
+            "fitness" to listOf("assinatura", "saude", "lazer"),
+            "gym" to listOf("assinatura", "saude", "lazer"),
+            "services" to listOf("outros", "servicos", "moradia", "assinatura"),
+            "insurance" to listOf("carro", "saude", "moradia", "outros"),
+            "tax" to listOf("outros", "moradia", "carro"),
+            "travel" to listOf("lazer", "viagem", "outros"),
+            "airline" to listOf("lazer", "viagem", "outros"),
+            "lodging" to listOf("lazer", "viagem", "outros"),
+            "hotel" to listOf("lazer", "viagem", "outros"),
+            "pets" to listOf("pet", "veterinario", "outros"),
             "investments" to listOf("investimento", "reserva", "investment"),
             "education" to listOf("educacao", "curso", "education"),
+            "books" to listOf("educacao", "lazer", "outros"),
         )
 }
 

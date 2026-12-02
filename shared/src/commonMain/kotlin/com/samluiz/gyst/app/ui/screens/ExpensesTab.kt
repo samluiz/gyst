@@ -1,6 +1,7 @@
 package com.samluiz.gyst.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,7 +30,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
@@ -64,11 +69,13 @@ import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
+import com.samluiz.gyst.domain.model.normalizeTransactionText
 import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.openfinance.MerchantCleaner
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityMetadata
 import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
+import com.samluiz.gyst.domain.usecase.OpenCardBillSummary
 import com.samluiz.gyst.presentation.BulkRecategorizePrompt
 import com.samluiz.gyst.presentation.MainState
 import kotlinx.coroutines.launch
@@ -115,6 +122,8 @@ internal fun DespesasTab(
     onAcceptAllDetectedInstallments: () -> Unit = {},
     onDismissDetectedInstallment: (String) -> Unit = {},
     onIgnoreExpense: (String) -> Unit = {},
+    onIgnoreIncome: (String) -> Unit = {},
+    onToggleExpenseFixedRecurring: (String) -> Unit = {},
     onQuickChangeExpenseCategory: (String, String) -> Unit = { _, _ -> },
     onReclassifyHistorical: () -> Unit = {},
 ) {
@@ -318,8 +327,10 @@ internal fun DespesasTab(
                     ExpensesSectionList(
                         s = s,
                         isOpenFinanceMode = isOpenFinanceMode,
+                        hideInstallmentsBanner = isOpenFinanceMode && state.openFinance.config.autoImportWithoutReview,
                         allExpenses = state.expenses,
                         filteredExpenses = filteredExpenses,
+                        openCardBills = state.openCardBills,
                         categoryById = categoryById,
                         categoryIndexById = categoryIndexById,
                         cardById = cardById,
@@ -400,14 +411,31 @@ internal fun DespesasTab(
     inspectingExpenseId?.let { targetId ->
         val expense = state.expenses.firstOrNull { it.id == targetId }
         if (expense != null) {
+            val expMeta = state.metadataFor(OpenFinanceEntityKind.EXPENSE, expense.id)
+            val cleanExpTitle =
+                MerchantCleaner.cleanDisplayTitle(
+                    rawDescription = expMeta?.descriptionRaw ?: expense.displayDescription().orEmpty(),
+                    merchantName = expMeta?.merchantName,
+                    counterpartyName = expMeta?.counterpartyName,
+                    merchantBusinessName = expMeta?.merchantBusinessName,
+                ).ifBlank { expense.displayDescription().orEmpty() }
+            val normExp = normalizeTransactionText(cleanExpTitle)
+            val isTrackedAsFixed =
+                normExp.isNotBlank() &&
+                    visibleSubscriptions.any { sub ->
+                        val subNorm = normalizeTransactionText(sub.name)
+                        subNorm == normExp || (normExp.length >= 4 && (subNorm.contains(normExp) || normExp.contains(subNorm)))
+                    }
             ExpenseDetailDialog(
                 s = s,
                 expense = expense,
                 category = categoryById[expense.categoryId],
                 categories = state.categories,
                 card = expense.creditCardId?.let { cardById[it] },
-                metadata = state.metadataFor(OpenFinanceEntityKind.EXPENSE, expense.id),
+                metadata = expMeta,
                 isOpenFinanceMode = isOpenFinanceMode,
+                isTrackedAsFixed = isTrackedAsFixed,
+                onToggleFixedRecurring = { onToggleExpenseFixedRecurring(expense.id) },
                 onQuickChangeCategory = { newCatId -> onQuickChangeExpenseCategory(expense.id, newCatId) },
                 onEdit = { dialogs.editingExpenseId = expense.id },
                 onDuplicate = { onDuplicateExpense(expense.id) },
@@ -429,6 +457,7 @@ internal fun DespesasTab(
                 metadata = state.metadataFor(OpenFinanceEntityKind.INCOME, income.id),
                 isOpenFinanceMode = isOpenFinanceMode,
                 onEdit = { dialogs.editingIncomeId = income.id },
+                onIgnore = if (isOpenFinanceMode) ({ onIgnoreIncome(income.id) }) else null,
                 onDelete = { onDeleteIncomeEntry(income.id) },
                 onDismiss = { inspectingIncomeId = null },
             )
@@ -650,8 +679,10 @@ private fun EditorialLedgerToolbar(
 private fun ExpensesSectionList(
     s: AppStrings,
     isOpenFinanceMode: Boolean,
+    hideInstallmentsBanner: Boolean,
     allExpenses: List<Expense>,
     filteredExpenses: List<Expense>,
+    openCardBills: List<OpenCardBillSummary>,
     categoryById: Map<String, Category>,
     categoryIndexById: Map<String, Int>,
     cardById: Map<String, CreditCard>,
@@ -683,6 +714,8 @@ private fun ExpensesSectionList(
     val palette = LocalGystPalette.current
     val activeCategoryIds = remember(allExpenses) { allExpenses.map { it.categoryId }.distinct() }
     val activeCardIds = remember(allExpenses) { allExpenses.mapNotNull { it.creditCardId }.distinct() }
+    val billsWithActivity = remember(openCardBills) { openCardBills.filter { it.displayAmountCents > 0L } }
+    var billsExpanded by remember { mutableStateOf(true) }
     val groupedExpenses =
         remember(filteredExpenses) {
             filteredExpenses
@@ -723,7 +756,7 @@ private fun ExpensesSectionList(
             }
         }
 
-        if (detectedInstallments.isNotEmpty()) {
+        if (!hideInstallmentsBanner && detectedInstallments.isNotEmpty()) {
             val topDetected = detectedInstallments.first()
             PanelCard(
                 title = s.v3.detectedInstallmentsTitle,
@@ -812,6 +845,20 @@ private fun ExpensesSectionList(
         }
 
         LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), state = listState) {
+            if (billsWithActivity.isNotEmpty()) {
+                item(key = "monthly-card-bills") {
+                    MonthlyCardBillsBreakdownCard(
+                        s = s,
+                        bills = billsWithActivity,
+                        selectedCardId = selectedCardFilter,
+                        expanded = billsExpanded,
+                        onToggleExpanded = { billsExpanded = !billsExpanded },
+                        onSelectCard = { cardId ->
+                            onSelectCardFilter(if (selectedCardFilter == cardId) null else cardId)
+                        },
+                    )
+                }
+            }
             if (filteredExpenses.isEmpty()) {
                 item { EmptyListPlaceholder(s.noRecords) }
             } else {
@@ -829,9 +876,10 @@ private fun ExpensesSectionList(
                         val rawDesc = item.displayDescription().orEmpty()
                         val cleanTitle =
                             MerchantCleaner.cleanDisplayTitle(
-                                rawDescription = rawDesc,
+                                rawDescription = meta?.descriptionRaw ?: rawDesc,
                                 merchantName = meta?.merchantName,
                                 counterpartyName = meta?.counterpartyName,
+                                merchantBusinessName = meta?.merchantBusinessName,
                             ).ifBlank { rawDesc.ifBlank { s.noDescription } }
                         val methodLabel = paymentMethodLabel(item.paymentMethod, s)
                         val cardSuffix =
@@ -944,9 +992,10 @@ private fun IncomesSectionList(
                     val meta = metadataFor(item.id)
                     val cleanTitle =
                         MerchantCleaner.cleanDisplayTitle(
-                            rawDescription = item.description,
+                            rawDescription = meta?.descriptionRaw ?: item.description,
                             merchantName = meta?.merchantName,
                             counterpartyName = meta?.counterpartyName,
+                            merchantBusinessName = meta?.merchantBusinessName,
                         ).ifBlank { item.description }
                     val bankSuffix = meta?.institutionName?.takeIf(String::isNotBlank)?.let { " • $it" }.orEmpty()
                     val subtitle = "${incomeKindLabel(item.kind, s)}$bankSuffix"
@@ -1259,6 +1308,159 @@ private fun EditorialLedgerRow(
                     DropdownMenuItem(text = { Text(s.v3.ignoreTransaction) }, onClick = onIgnore)
                 }
                 DropdownMenuItem(text = { Text(s.delete) }, onClick = onDelete)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthlyCardBillsBreakdownCard(
+    s: AppStrings,
+    bills: List<OpenCardBillSummary>,
+    selectedCardId: String?,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    onSelectCard: (String) -> Unit,
+) {
+    val palette = LocalGystPalette.current
+    val sorted = remember(bills) { bills.sortedByDescending { it.displayAmountCents } }
+    val totalCents = remember(sorted) { sorted.sumOf { it.displayAmountCents } }
+    if (totalCents <= 0L) return
+
+    PanelCard(
+        title = s.v32.monthlyBillsTitle,
+        icon = Icons.Default.CreditCard,
+        modifier = Modifier.padding(bottom = 6.dp),
+        headerTrailing = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clickable(onClick = onToggleExpanded),
+            ) {
+                Text(
+                    text = formatBrl(totalCents),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        },
+    ) {
+        // Proportional multi-segment distribution bar across cards
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(palette.hairline),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            sorted.forEachIndexed { idx, bill ->
+                val weight = (bill.displayAmountCents.toFloat() / totalCents.toFloat()).coerceAtLeast(0.03f)
+                val segColor = palette.chartSeries[idx % palette.chartSeries.size]
+                val dimmed = selectedCardId != null && selectedCardId != bill.cardId
+                Box(
+                    modifier =
+                        Modifier
+                            .weight(weight)
+                            .fillMaxHeight()
+                            .background(if (dimmed) segColor.copy(alpha = 0.28f) else segColor),
+                )
+            }
+        }
+
+        if (expanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                sorted.forEachIndexed { idx, bill ->
+                    val segColor = palette.chartSeries[idx % palette.chartSeries.size]
+                    val sharePct = ((bill.displayAmountCents * 100L) / totalCents).toInt().coerceIn(0, 100)
+                    val isSelected = selectedCardId == bill.cardId
+                    val datesLabel =
+                        buildList {
+                            bill.closingDate?.let {
+                                add(s.v32.billClosesOn.replace("{date}", formatLocalDateShort(it, s.languageCode)))
+                            } ?: add(s.v3.closesInDays.replace("{days}", bill.daysUntilClosing.toString()))
+                            bill.dueDate?.let {
+                                add(s.v32.billDueOn.replace("{date}", formatLocalDateShort(it, s.languageCode)))
+                            } ?: add(s.v3.dueInDays.replace("{days}", bill.daysUntilDue.toString()))
+                        }.joinToString(" • ")
+
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (isSelected) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                )
+                                .border(
+                                    width = if (isSelected) 1.dp else 0.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else Color.Transparent,
+                                    shape = RoundedCornerShape(8.dp),
+                                )
+                                .clickable { onSelectCard(bill.cardId) }
+                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(segColor),
+                        )
+                        BankBrandBadge(
+                            brandId = null,
+                            institutionName = bill.institutionName ?: bill.cardName,
+                            size = 20.dp,
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = bill.displayName,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = datesLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = formatBrl(bill.displayAmountCents),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "$sharePct%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (idx < sorted.lastIndex) {
+                        HairlineDivider(color = palette.hairline.copy(alpha = 0.5f))
+                    }
+                }
             }
         }
     }

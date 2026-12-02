@@ -63,6 +63,8 @@ data class OpenFinanceAccount(
     val creditLimitCents: Long? = null,
     val availableCreditLimitCents: Long? = null,
     val autoInvestedBalanceCents: Long? = null,
+    val ownerName: String? = null,
+    val ownerTaxNumber: String? = null,
 )
 
 data class OpenFinanceInvestment(

@@ -13,9 +13,13 @@ import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.model.normalizeTransactionText
+import com.samluiz.gyst.domain.openfinance.BrazilianMerchantBrain
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBill
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityMetadata
+import com.samluiz.gyst.domain.openfinance.OpenFinanceTransactionMapper
 import kotlinx.datetime.LocalDate
 import kotlin.math.abs
 
@@ -65,9 +69,33 @@ data class OpenCardBillSummary(
     val liveBalanceCents: Long?,
     val daysUntilClosing: Int,
     val daysUntilDue: Int,
+    val openBillAmountCents: Long? = null,
+    val institutionName: String? = null,
+    val ownerLabel: String? = null,
+    val cardLastDigits: String? = null,
+    val creditLimitCents: Long? = null,
+    val closingDate: LocalDate? = null,
+    val dueDate: LocalDate? = null,
 ) {
+    /**
+     * Current month's bill total: prefers the bank's exact open bill from Pluggy `GET /bills`,
+     * then current billing cycle credit purchases, falling back to live card balance only if needed.
+     */
     val displayAmountCents: Long
-        get() = liveBalanceCents?.takeIf { it > 0L } ?: cycleSpendCents
+        get() =
+            openBillAmountCents?.takeIf { it > 0L }
+                ?: liveBalanceCents?.takeIf { it > 0L }
+                ?: cycleSpendCents
+
+    val displayName: String
+        get() =
+            when {
+                !ownerLabel.isNullOrBlank() && !cardName.contains(ownerLabel, ignoreCase = true) ->
+                    "$cardName • $ownerLabel"
+                !cardLastDigits.isNullOrBlank() && !cardName.contains(cardLastDigits) ->
+                    "$cardName •••• $cardLastDigits"
+                else -> cardName
+            }
 }
 
 data class GoalProgressSummary(
@@ -91,7 +119,10 @@ data class GoalProgressSummary(
  * detection, variable spend baselines, and financial goal progress.
  */
 object FinancialAnalytics {
-    private val INSTALLMENT_REGEX = Regex("(?:\\((\\d{1,2})/(\\d{1,2})\\)|\\b(\\d{1,2})/(\\d{1,2})\\b)")
+    private val INSTALLMENT_REGEX =
+        Regex("(?:\\((\\d{1,2})/(\\d{1,2})\\)|(?:parc(?:ela)?\\.?\\s*)?\\b(\\d{1,2})/(\\d{1,2})\\b)", RegexOption.IGNORE_CASE)
+    private val INSTALLMENT_DE_REGEX =
+        Regex("(?:parc(?:ela)?\\.?\\s*)?\\b(\\d{1,2})\\s+de\\s+(\\d{1,2})\\b", RegexOption.IGNORE_CASE)
 
     /**
      * Computes category drift vs trailing months. When [elapsedCycleDays] is provided for an active
@@ -294,6 +325,7 @@ object FinancialAnalytics {
         trailingCyclesExpenses: List<List<Expense>>,
         existingSubscriptions: List<Subscription>,
         existingInstallments: List<InstallmentPlan>,
+        entityMetadata: Map<String, OpenFinanceEntityMetadata> = emptyMap(),
     ): List<DetectedRecurringBill> {
         val trackedNames =
             buildSet {
@@ -326,9 +358,19 @@ object FinancialAnalytics {
                         .mapNotNull { cycleGroup -> cycleGroup.maxByOrNull { it.second.amountCents }?.second }
                 val avg = reps.sumOf { it.amountCents } / reps.size.toLong()
                 if (avg <= 0L) return@mapNotNull null
-                val consistent = reps.all { abs(it.amountCents - avg) * 100L <= avg * 15L }
-                if (!consistent) return@mapNotNull null
                 val latest = reps.maxByOrNull { it.occurredAt } ?: return@mapNotNull null
+                val latestMeta = entityMetadata["${OpenFinanceEntityKind.EXPENSE.name}:${latest.id}"]
+                val isUtility =
+                    BrazilianMerchantBrain.isEssentialRecurringBill(
+                        description = latest.displayDescription().orEmpty(),
+                        businessName = latestMeta?.merchantBusinessName,
+                        counterpartyName = latestMeta?.counterpartyName,
+                        cnae = latestMeta?.merchantCnae,
+                        providerCategory = latestMeta?.providerCategory,
+                    )
+                val tolerancePct = if (isUtility) 45L else 15L
+                val consistent = reps.all { abs(it.amountCents - avg) * 100L <= avg * tolerancePct }
+                if (!consistent) return@mapNotNull null
                 val typicalDay = (reps.sumOf { it.occurredAt.day } / reps.size).coerceIn(1, 28)
                 DetectedRecurringBill(
                     key = "$norm|$avg",
@@ -344,13 +386,15 @@ object FinancialAnalytics {
     }
 
     /**
-     * Scans recent credit card expenses containing installment indicators (e.g. `Mercado Livre (3/10)`)
-     * and suggests active [InstallmentPlan] entries not already tracked in [existingPlans].
+     * Scans recent credit card expenses containing installment indicators (either via Pluggy
+     * `entityMetadata` or text patterns like `(3/10)`, `PARC 3/10`, `3 de 10`) and returns active
+     * [InstallmentPlan] candidates not already tracked in [existingPlans].
      */
     fun detectOpenFinanceInstallments(
         recentExpenses: List<Expense>,
         existingPlans: List<InstallmentPlan>,
         currentMonth: YearMonth,
+        entityMetadata: Map<String, OpenFinanceEntityMetadata> = emptyMap(),
     ): List<DetectedOpenFinanceInstallment> {
         val existingNormNames =
             existingPlans
@@ -362,15 +406,24 @@ object FinancialAnalytics {
             .filter { it.paymentMethod == PaymentMethod.CREDIT && it.amountCents > 0L }
             .sortedByDescending { it.occurredAt }
             .forEach { exp ->
+                val meta = entityMetadata["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"]
                 val rawDesc = exp.displayDescription().orEmpty()
-                val match = INSTALLMENT_REGEX.find(rawDesc) ?: return@forEach
-                val num = (match.groupValues[1].ifBlank { match.groupValues[3] }).toIntOrNull() ?: return@forEach
-                val total = (match.groupValues[2].ifBlank { match.groupValues[4] }).toIntOrNull() ?: return@forEach
+                val parsedPair =
+                    if (meta?.installmentNumber != null && meta.totalInstallments != null) {
+                        meta.installmentNumber to meta.totalInstallments
+                    } else {
+                        OpenFinanceTransactionMapper.parseInstallmentFraction(meta?.descriptionRaw ?: rawDesc)
+                            ?: OpenFinanceTransactionMapper.parseInstallmentFraction(rawDesc)
+                            ?: return@forEach
+                    }
+                val num = parsedPair.first
+                val total = parsedPair.second
                 if (total < 2 || total > 48 || num < 1 || num >= total) return@forEach
 
                 val cleanName =
                     rawDesc
-                        .replace(match.value, "")
+                        .replace(INSTALLMENT_REGEX, "")
+                        .replace(INSTALLMENT_DE_REGEX, "")
                         .replace(Regex("\\s{2,}"), " ")
                         .trim(' ', '-', '/', '(', ')')
                         .ifBlank { rawDesc }
@@ -425,10 +478,13 @@ object FinancialAnalytics {
             creditBills
                 .groupBy { it.accountId }
                 .mapValues { (_, bills) ->
-                    bills.firstOrNull { it.dueDate >= today } ?: bills.maxByOrNull { it.dueDate }
+                    bills.filter { it.dueDate >= today }.minByOrNull { it.dueDate }
+                        ?: bills.maxByOrNull { it.dueDate }
                 }
+        val activeCards = cards.filter { it.active }
+        val cardNameCounts = activeCards.groupingBy { normalizeTransactionText(it.name) }.eachCount()
 
-        return cards.filter { it.active }.map { card ->
+        return activeCards.map { card ->
             val linkedAccount = creditAccountByCardId[card.id]
             val latestBill = linkedAccount?.let { latestBillByAccountId[it.id] }
             val effectiveClosingDay = latestBill?.closingDate?.day ?: linkedAccount?.creditClosingDay ?: card.closingDay
@@ -443,13 +499,23 @@ object FinancialAnalytics {
                             it.occurredAt <= today
                     }
                     .sumOf { it.amountCents }
-            val nextClosing = nextOccurrenceOfDay(today, effectiveClosingDay)
+            val nextClosing =
+                latestBill?.closingDate?.takeIf { it >= today }
+                    ?: nextOccurrenceOfDay(today, effectiveClosingDay)
             val nextDue =
                 latestBill?.dueDate?.takeIf { it >= today }
                     ?: nextOccurrenceOfDay(today, effectiveDueDay)
-            val liveBalance =
-                linkedAccount?.balanceCents?.let(::abs)?.takeIf { it > 0L }
-                    ?: latestBill?.totalAmountCents?.takeIf { it > 0L }
+            val openBillAmount = latestBill?.totalAmountCents?.takeIf { it > 0L }
+            val liveBalance = linkedAccount?.balanceCents?.let(::abs)?.takeIf { it > 0L }
+            val isDuplicateName = (cardNameCounts[normalizeTransactionText(card.name)] ?: 0) > 1
+            val ownerFirst =
+                linkedAccount?.ownerName
+                    ?.trim()
+                    ?.split(' ')
+                    ?.firstOrNull { it.length >= 2 }
+                    ?.lowercase()
+                    ?.replaceFirstChar { it.titlecase() }
+            val lastDigits = linkedAccount?.number?.filter(Char::isDigit)?.takeLast(4)?.takeIf { it.length == 4 }
             OpenCardBillSummary(
                 cardId = card.id,
                 cardName = card.name,
@@ -459,6 +525,13 @@ object FinancialAnalytics {
                 liveBalanceCents = liveBalance,
                 daysUntilClosing = (nextClosing.toEpochDays() - today.toEpochDays()).toInt().coerceAtLeast(0),
                 daysUntilDue = (nextDue.toEpochDays() - today.toEpochDays()).toInt().coerceAtLeast(0),
+                openBillAmountCents = openBillAmount,
+                institutionName = linkedAccount?.institutionName,
+                ownerLabel = if (isDuplicateName) ownerFirst else null,
+                cardLastDigits = lastDigits,
+                creditLimitCents = linkedAccount?.creditLimitCents?.takeIf { it > 0L },
+                closingDate = nextClosing,
+                dueDate = nextDue,
             )
         }
     }

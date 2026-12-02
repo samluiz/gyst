@@ -186,6 +186,8 @@ class PluggyOpenFinanceClient(
             val number =
                 obj["number"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
                     ?: bankData?.get("transferNumber")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+            val ownerName = obj["owner"]?.asPrimitiveOrNull()?.contentOrNull?.trim()?.takeIf(String::isNotBlank)
+            val ownerTaxNumber = obj["taxNumber"]?.asPrimitiveOrNull()?.contentOrNull?.trim()?.takeIf(String::isNotBlank)
             OpenFinanceAccount(
                 id = accountId,
                 itemId = item.itemId,
@@ -201,6 +203,8 @@ class PluggyOpenFinanceClient(
                 creditLimitCents = creditLimitCents,
                 availableCreditLimitCents = availableCreditLimitCents,
                 autoInvestedBalanceCents = autoInvestedCents,
+                ownerName = ownerName,
+                ownerTaxNumber = ownerTaxNumber,
             )
         }
     }

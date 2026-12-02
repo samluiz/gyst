@@ -69,6 +69,8 @@ interface OpenFinanceSyncService {
         brandId: String?,
     ) = Unit
 
+    suspend fun hideSyncedReserve(externalId: String) = Unit
+
     suspend fun clearCredentials()
 
     suspend fun syncNow(

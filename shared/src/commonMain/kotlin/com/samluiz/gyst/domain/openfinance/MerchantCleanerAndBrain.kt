@@ -6,38 +6,72 @@ import com.samluiz.gyst.domain.model.normalizeTransactionText
 /**
  * Turns noisy Brazilian Open Finance / bank statement strings (e.g.
  * `"Compra no débito|59960960Josi..."`, `"Transferência enviada pelo Pix|Ellen..."`,
- * `"Magalu*Magalu Magazi"`, `"Compra no débito|SUBWAY"`) into crisp, human-readable titles
- * while keeping the original raw descriptor preserved in [OpenFinanceEntityMetadata.descriptionRaw].
+ * `"Pagamento de Pix QR Code"` + `"EQUATORIAL PIAUI..."`, `"Magalu*Magalu Magazi"`)
+ * into crisp, human-readable titles while keeping the original raw descriptor preserved
+ * in [OpenFinanceEntityMetadata.descriptionRaw].
  */
 object MerchantCleaner {
     private val INSTALLMENT_SUFFIX_REGEX = Regex("\\s*\\((\\d{1,2}/\\d{1,2})\\)\\s*$")
     private val LEADING_NOISE_PREFIXES =
         listOf(
             Regex(
-                "^(?:compra\\s+no\\s+d[eé]bito|compra\\s+d[eé]bito|compra\\s+no\\s+cr[eé]dito|compra\\s+cart[aã]o)\\s*[|:\\-–]\\s*",
+                "^(?:compra\\s+no\\s+d[eé]bito|compra\\s+d[eé]bito|" +
+                    "compra\\s+no\\s+cr[eé]dito|compra\\s+cart[aã]o)\\s*[|:\\-–]?\\s*",
                 RegexOption.IGNORE_CASE,
             ),
             Regex(
                 "^(?:transfer[eê]ncia\\s+enviada\\s+pelo\\s+pix|" +
                     "transfer[eê]ncia\\s+recebida\\s+pelo\\s+pix|" +
-                    "pix\\s+enviado|pix\\s+recebido)\\s*[|:\\-–]\\s*",
+                    "pagamento\\s+de\\s+pix\\s+qr\\s+code|" +
+                    "pagamento\\s+com\\s+pix|" +
+                    "pix\\s+enviado|pix\\s+recebido)\\s*[|:\\-–]?\\s*",
                 RegexOption.IGNORE_CASE,
             ),
             Regex(
-                "^(?:pagamento\\s+de\\s+boleto|pagamento\\s+efetuado|pagto\\s+eletronico|compra\\s+com\\s+cart[aã]o)\\s*[|:\\-–]?\\s*",
+                "^(?:pagamento\\s+de\\s+boleto|pagamento\\s+efetuado|" +
+                    "pagto\\s+eletronico|compra\\s+com\\s+cart[aã]o)\\s*[|:\\-–]?\\s*",
                 RegexOption.IGNORE_CASE,
             ),
             Regex("^(?:pag|mp|mercpago|ebn|dl|pg|int|ec)\\s*\\*\\s*", RegexOption.IGNORE_CASE),
         )
     private val PIX_SENT_REGEX =
-        Regex("^(?:transfer[eê]ncia\\s+enviada\\s+pelo\\s+pix|pix\\s+enviado)", RegexOption.IGNORE_CASE)
+        Regex(
+            "^(?:transfer[eê]ncia\\s+enviada\\s+pelo\\s+pix|pix\\s+enviado|" +
+                "pagamento\\s+com\\s+pix|pagamento\\s+de\\s+pix)",
+            RegexOption.IGNORE_CASE,
+        )
     private val PIX_RECEIVED_REGEX =
         Regex("^(?:transfer[eê]ncia\\s+recebida\\s+pelo\\s+pix|pix\\s+recebido)", RegexOption.IGNORE_CASE)
     private val IFD_PREFIX_REGEX = Regex("^ifd\\s*\\*\\s*", RegexOption.IGNORE_CASE)
     private val LEADING_TERMINAL_DIGITS_REGEX = Regex("^\\d{5,}[\\s\\-_.]*")
     private val DUPLICATE_STAR_PREFIX_REGEX = Regex("^([A-Za-zÀ-ÿ0-9]{3,})\\*\\1(?:\\b|\\s|\\*)", RegexOption.IGNORE_CASE)
+    private val LEGAL_ENTITY_SUFFIX_REGEX =
+        Regex(
+            "\\s+(?:ltda\\.?|ltd\\.?|s\\.?/?a\\.?|eireli|me|epp|s/s|s\\.s\\.|" +
+                "instituicao\\s+de\\s+pagamento|pagamentos?)\\s*$",
+            RegexOption.IGNORE_CASE,
+        )
+    private val GENERIC_PLACEHOLDERS =
+        setOf(
+            "pagamento",
+            "pagamento de pix",
+            "pagamento de pix qr code",
+            "pix qr code",
+            "qr code",
+            "pix",
+            "pix enviado",
+            "pix recebido",
+            "pagamento de boleto",
+            "boleto",
+            "compra no debito",
+            "compra no credito",
+            "transferencia",
+            "transferencia enviada",
+            "transferencia recebida",
+            "pagamento efetuado",
+        )
     private val PRESERVE_UPPER =
-        setOf("PIX", "CDB", "LCI", "LCA", "IPVA", "IPTU", "SUS", "BTG", "XP", "BB", "TIM", "KFC", "BK", "IOF", "IR")
+        setOf("PIX", "CDB", "LCI", "LCA", "IPVA", "IPTU", "SUS", "BTG", "XP", "BB", "TIM", "KFC", "BK", "IOF", "IR", "QR")
     private val LOWER_CONNECTORS = setOf("de", "da", "do", "das", "dos", "e", "em", "no", "na", "pelo", "pela", "com")
 
     fun cleanDisplayTitle(
@@ -45,9 +79,13 @@ object MerchantCleaner {
         merchantName: String? = null,
         counterpartyName: String? = null,
         isPixIncome: Boolean = false,
+        merchantBusinessName: String? = null,
     ): String {
         val raw = rawDescription.trim()
-        if (raw.isBlank()) return merchantName?.trim().orEmpty()
+        val structuredCandidate =
+            listOf(merchantName, counterpartyName, merchantBusinessName)
+                .firstNotNullOfOrNull { it?.trim()?.takeIf(String::isNotBlank) }
+        if (raw.isBlank()) return structuredCandidate?.let(::stripLegalSuffixes)?.let(::smartTitleCase).orEmpty()
 
         val suffixMatch = INSTALLMENT_SUFFIX_REGEX.find(raw)
         val installmentSuffix = suffixMatch?.groupValues?.getOrNull(1)?.let { " ($it)" }.orEmpty()
@@ -66,11 +104,10 @@ object MerchantCleaner {
         // Collapse `Magalu*Magalu Magazi` -> `Magalu`
         val dupStar = DUPLICATE_STAR_PREFIX_REGEX.find(working)
         if (dupStar != null) {
-            val brand = dupStar.groupValues[1]
-            working = brand
+            working = dupStar.groupValues[1]
         }
 
-        // Strip noisy bank prefixes (`Compra no débito|`, `Transferência enviada pelo Pix|`, etc.)
+        // Strip noisy bank prefixes (`Compra no débito|`, `Pix enviado `, `Pagamento de Pix QR Code`, etc.)
         LEADING_NOISE_PREFIXES.forEach { rx ->
             working = working.replace(rx, "").trim()
         }
@@ -87,23 +124,43 @@ object MerchantCleaner {
 
         // Strip leading 5+ digit POS terminal / authorization codes (e.g. `59960960Josi` -> `Josi`)
         working = working.replace(LEADING_TERMINAL_DIGITS_REGEX, "").trim()
-
-        // Prefer structured merchant/counterparty if cleaned string became empty or purely numeric
-        if (working.isBlank() || working.all { it.isDigit() || it == '-' || it == '/' }) {
-            working = merchantName?.takeIf(String::isNotBlank) ?: counterpartyName?.takeIf(String::isNotBlank) ?: raw
-        }
-
-        // Replace remaining `*` separators with spaces
         working = working.replace('*', ' ').replace(Regex("\\s{2,}"), " ").trim(' ', '-', '/', '.')
 
+        // Promote structured merchant / counterparty when bank description is empty, numeric, or generic
+        val normalizedWorking = normalizeTransactionText(working)
+        val isGenericOrEmpty =
+            working.isBlank() ||
+                working.all { it.isDigit() || it == '-' || it == '/' } ||
+                normalizedWorking in GENERIC_PLACEHOLDERS ||
+                normalizedWorking.startsWith("qr code")
+        if (isGenericOrEmpty && structuredCandidate != null) {
+            working = structuredCandidate
+        } else if (working.isBlank()) {
+            working = raw
+        }
+
+        working = stripLegalSuffixes(working)
         val formatted = smartTitleCase(working)
+        val hasMerchantIdentity = structuredCandidate != null && isGenericOrEmpty
         val prefixed =
             when {
+                hasMerchantIdentity -> formatted
                 isPixSent && !formatted.startsWith("Pix", ignoreCase = true) -> "Pix • $formatted"
                 isPixRecv && !formatted.startsWith("Pix", ignoreCase = true) -> "Pix • $formatted"
                 else -> formatted
             }
         return "$prefixed$installmentSuffix".trim()
+    }
+
+    private fun stripLegalSuffixes(input: String): String {
+        var result = input.trim()
+        repeat(2) {
+            val trimmed = result.replace(LEGAL_ENTITY_SUFFIX_REGEX, "").trim(' ', '-', ',', '.')
+            if (trimmed.isNotBlank() && trimmed != result) {
+                result = trimmed
+            }
+        }
+        return result
     }
 
     private fun smartTitleCase(input: String): String {
@@ -129,8 +186,8 @@ object MerchantCleaner {
 }
 
 /**
- * Offline Brazilian merchant intelligence for automatic categorization + safe `Outros` fallback
- * (preventing unknown transactions from being dumped into an arbitrary first category like `Ajuda`).
+ * Offline Brazilian merchant, IBGE CNAE, and Open Finance category intelligence for automatic
+ * categorization, essential recurring bill detection, and safe `Outros` fallback.
  */
 object BrazilianMerchantBrain {
     private data class BrandRule(
@@ -138,8 +195,61 @@ object BrazilianMerchantBrain {
         val categoryKeywords: List<String>,
     )
 
+    private data class CnaePrefixRule(
+        val prefixes: List<String>,
+        val categoryKeywords: List<String>,
+    )
+
     private val RULES =
         listOf(
+            // Moradia, Aluguel & Contas Essenciais (high precision: match before generic rules)
+            BrandRule(
+                merchantKeywords =
+                    listOf(
+                        "aluguel",
+                        "condominio",
+                        "quintoandar",
+                        "imoveis",
+                        "imobiliaria",
+                        "corretora de imoveis",
+                        "administradora de imoveis",
+                        "enel",
+                        "cemig",
+                        "copel",
+                        "cpfl",
+                        "celesc",
+                        "equatorial",
+                        "neoenergia",
+                        "energisa",
+                        "light servicos",
+                        "distribuidora de energia",
+                        "energia eletrica",
+                        "sabesp",
+                        "sanepar",
+                        "copasa",
+                        "cedae",
+                        "agespisa",
+                        "embasa",
+                        "cagece",
+                        "compesa",
+                        "cosanpa",
+                        "saneamento",
+                        "aguas de",
+                        "aguas do",
+                        "comgas",
+                        "ultragaz",
+                        "supergasbras",
+                        "vivo fibra",
+                        "claro resid",
+                        "tim fibra",
+                        "oi fibra",
+                        "brisanet",
+                        "desktop internet",
+                        "fibra optica",
+                        "iptu",
+                    ),
+                categoryKeywords = listOf("moradia", "casa", "aluguel", "contas", "internet", "housing", "utilities"),
+            ),
             // Farmácia & Saúde
             BrandRule(
                 merchantKeywords =
@@ -155,6 +265,8 @@ object BrazilianMerchantBrain {
                         "unimed",
                         "amil",
                         "sulamerica",
+                        "hapvida",
+                        "notredame",
                         "fleury",
                         "dasa",
                         "hospital",
@@ -162,8 +274,10 @@ object BrazilianMerchantBrain {
                         "odonto",
                         "dentista",
                         "laboratorio",
-                        "sabim",
                         "sabin",
+                        "otica",
+                        "psicolog",
+                        "fisioterap",
                     ),
                 categoryKeywords = listOf("saude", "farmacia", "health", "medico"),
             ),
@@ -220,10 +334,13 @@ object BrazilianMerchantBrain {
                         "bistek",
                         "condor",
                         "savegnago",
+                        "mateus super",
+                        "mix mateus",
+                        "atacarejo",
                     ),
                 categoryKeywords = listOf("mercado", "supermercado", "alimentacao", "grocery"),
             ),
-            // Assinaturas & Digital & Academia
+            // Assinaturas, Telecom & Academia
             BrandRule(
                 merchantKeywords =
                     listOf(
@@ -252,6 +369,11 @@ object BrazilianMerchantBrain {
                         "smart fit",
                         "bluefit",
                         "academia",
+                        "crossfit",
+                        "pilates",
+                        "vivo ",
+                        "claro ",
+                        "tim ",
                     ),
                 categoryKeywords = listOf("assinatura", "streaming", "tecnologia", "digital", "subscription"),
             ),
@@ -287,32 +409,6 @@ object BrazilianMerchantBrain {
                     ),
                 categoryKeywords = listOf("carro", "transporte", "combustivel", "uber", "transport", "auto"),
             ),
-            // Moradia & Contas
-            BrandRule(
-                merchantKeywords =
-                    listOf(
-                        "aluguel",
-                        "condominio",
-                        "quintoandar",
-                        "enel",
-                        "cemig",
-                        "copel",
-                        "cpfl",
-                        "celesc",
-                        "equatorial",
-                        "sabesp",
-                        "sanepar",
-                        "copasa",
-                        "cedae",
-                        "comgas",
-                        "vivo",
-                        "claro",
-                        "tim ",
-                        "fibra",
-                        "iptu",
-                    ),
-                categoryKeywords = listOf("moradia", "casa", "aluguel", "contas", "internet", "housing", "utilities"),
-            ),
             // Vestuário & Beleza
             BrandRule(
                 merchantKeywords =
@@ -335,6 +431,11 @@ object BrazilianMerchantBrain {
                         "sephora",
                         "arezzo",
                         "schutz",
+                        "moda ",
+                        "calcados",
+                        "perfumaria",
+                        "cosmeticos",
+                        "produtos de beleza",
                     ),
                 categoryKeywords = listOf("vestuario", "roupa", "beleza", "compras", "shopping", "clothing"),
             ),
@@ -359,6 +460,9 @@ object BrazilianMerchantBrain {
                         "kalunga",
                         "petz",
                         "cobasi",
+                        "pet shop",
+                        "petshop",
+                        "lojinha",
                     ),
                 categoryKeywords = listOf("compras", "lazer", "casa", "vestuario", "shopping", "outros"),
             ),
@@ -373,7 +477,7 @@ object BrazilianMerchantBrain {
                         "xp invest",
                         "btg pactual",
                         "nuinvest",
-                        "corretora",
+                        "corretora de valores",
                         "aplicacao",
                         "caixinha",
                     ),
@@ -396,28 +500,185 @@ object BrazilianMerchantBrain {
             ),
         )
 
+    /**
+     * Official Brazilian IBGE CNAE prefix classification (used when Pluggy supplies `merchant.cnae`,
+     * e.g. `3514000` Electricity -> Moradia, `6821801` Real Estate -> Moradia, `4772500` Cosmetics -> Vestuário).
+     */
+    private val CNAE_PREFIX_RULES =
+        listOf(
+            // Energia elétrica, gás, água, saneamento, imobiliárias e condomínios
+            CnaePrefixRule(
+                prefixes = listOf("35", "36", "37", "68", "8112"),
+                categoryKeywords = listOf("moradia", "casa", "aluguel", "contas", "housing", "utilities"),
+            ),
+            // Farmácias, hospitais, clínicas, odontologia, laboratórios
+            CnaePrefixRule(
+                prefixes = listOf("4771", "86"),
+                categoryKeywords = listOf("saude", "farmacia", "health", "medico"),
+            ),
+            // Cosméticos, perfumaria, vestuário, calçados, salões/esmalterias
+            CnaePrefixRule(
+                prefixes = listOf("4772", "4781", "4782", "9602"),
+                categoryKeywords = listOf("vestuario", "roupa", "beleza", "compras", "shopping", "clothing"),
+            ),
+            // Supermercados, minimercados, hortifruti, açougues, padarias
+            CnaePrefixRule(
+                prefixes = listOf("4711", "4712", "4721", "4722", "4724"),
+                categoryKeywords = listOf("mercado", "supermercado", "alimentacao", "grocery"),
+            ),
+            // Restaurantes, lanchonetes, bares, delivery
+            CnaePrefixRule(
+                prefixes = listOf("56"),
+                categoryKeywords = listOf("delivery", "lanche", "restaurante", "alimentacao", "food"),
+            ),
+            // Combustíveis, oficinas, autopeças, estacionamento, transporte
+            CnaePrefixRule(
+                prefixes = listOf("4731", "4520", "4530", "4921", "4923", "5223"),
+                categoryKeywords = listOf("carro", "transporte", "combustivel", "transport", "auto"),
+            ),
+            // Telecomunicações, software, streaming, academias
+            CnaePrefixRule(
+                prefixes = listOf("61", "62", "63", "59", "9313"),
+                categoryKeywords = listOf("assinatura", "streaming", "tecnologia", "internet", "subscription"),
+            ),
+            // Educação
+            CnaePrefixRule(
+                prefixes = listOf("85"),
+                categoryKeywords = listOf("educacao", "curso", "estudo", "education"),
+            ),
+            // Eletrônicos, eletrodomésticos, móveis, varejo geral
+            CnaePrefixRule(
+                prefixes = listOf("4751", "4752", "4753", "4754", "4757", "4761"),
+                categoryKeywords = listOf("compras", "casa", "lazer", "outros", "shopping"),
+            ),
+            // Veterinária & Pet
+            CnaePrefixRule(
+                prefixes = listOf("75"),
+                categoryKeywords = listOf("pet", "veterinario", "outros"),
+            ),
+        )
+
+    private val ESSENTIAL_RECURRING_CNAE_PREFIXES = listOf("35", "36", "37", "68", "8112", "61")
+    private val ESSENTIAL_RECURRING_PROVIDER_CATEGORIES =
+        setOf("electricity", "water", "gas", "utilities", "housing", "rent", "telecommunications", "internet")
+    private val ESSENTIAL_RECURRING_KEYWORDS =
+        listOf(
+            "aluguel",
+            "condominio",
+            "imoveis",
+            "imobiliaria",
+            "corretora de imoveis",
+            "administradora de imoveis",
+            "equatorial",
+            "enel",
+            "cemig",
+            "copel",
+            "cpfl",
+            "celesc",
+            "neoenergia",
+            "energisa",
+            "distribuidora de energia",
+            "sabesp",
+            "sanepar",
+            "copasa",
+            "cedae",
+            "agespisa",
+            "embasa",
+            "cagece",
+            "saneamento",
+            "comgas",
+            "vivo fibra",
+            "claro resid",
+            "tim fibra",
+            "oi fibra",
+            "brisanet",
+        )
+
     private val FALLBACK_CATEGORY_KEYWORDS = listOf("outros", "outro", "other", "geral", "diversos", "variados", "sem categoria")
 
     fun suggestCategoryId(
         description: String,
         merchantName: String? = null,
         categories: List<Category>,
+        businessName: String? = null,
+        counterpartyName: String? = null,
     ): String? {
         if (categories.isEmpty()) return null
-        val combined = " ${normalizeTransactionText("$description ${merchantName.orEmpty()}")} "
+        val combined =
+            " ${normalizeTransactionText(
+                "$description ${merchantName.orEmpty()} ${businessName.orEmpty()} ${counterpartyName.orEmpty()}",
+            )} "
         for (rule in RULES) {
             val matchedMerchant = rule.merchantKeywords.any { kw -> combined.contains(normalizeTransactionText(kw)) }
             if (!matchedMerchant) continue
-            for (catKw in rule.categoryKeywords) {
-                val kwNorm = normalizeTransactionText(catKw)
-                categories.firstOrNull { cat ->
-                    val catNorm = normalizeTransactionText(cat.name)
-                    catNorm == kwNorm || catNorm.contains(kwNorm)
-                }?.let { return it.id }
+            matchCategoryKeywords(rule.categoryKeywords, categories)?.let { return it }
+        }
+        return null
+    }
+
+    fun suggestCategoryByCnae(
+        cnae: String?,
+        categories: List<Category>,
+    ): String? {
+        val digits = cnae?.filter(Char::isDigit)?.takeIf { it.length >= 2 } ?: return null
+        if (categories.isEmpty()) return null
+        for (rule in CNAE_PREFIX_RULES) {
+            if (rule.prefixes.any { digits.startsWith(it) }) {
+                matchCategoryKeywords(rule.categoryKeywords, categories)?.let { return it }
             }
         }
         return null
     }
+
+    /**
+     * Unified 3-layer automatic classifier (Brand rules -> IBGE CNAE -> Pluggy provider category).
+     * Used consistently across live Open Finance sync and historical reclassification.
+     */
+    fun resolveBestCategoryId(
+        description: String,
+        merchantName: String?,
+        businessName: String?,
+        counterpartyName: String?,
+        cnae: String?,
+        providerCategory: String?,
+        categories: List<Category>,
+    ): String? =
+        suggestCategoryId(
+            description = description,
+            merchantName = merchantName,
+            categories = categories,
+            businessName = businessName,
+            counterpartyName = counterpartyName,
+        )
+            ?: suggestCategoryByCnae(cnae = cnae, categories = categories)
+            ?: OpenFinanceTransactionMapper.matchProviderCategory(providerCategory = providerCategory, categories = categories)
+
+    /**
+     * Returns true when a bank transaction represents an essential recurring monthly household bill
+     * (rent/real estate, electricity, water, sanitation, gas, condo fee, home internet) so it can
+     * be projected automatically even on the first synced cycle or with seasonal amount swings.
+     */
+    fun isEssentialRecurringBill(
+        description: String,
+        businessName: String? = null,
+        counterpartyName: String? = null,
+        cnae: String? = null,
+        providerCategory: String? = null,
+    ): Boolean {
+        val digits = cnae?.filter(Char::isDigit).orEmpty()
+        if (digits.length >= 2 && ESSENTIAL_RECURRING_CNAE_PREFIXES.any { digits.startsWith(it) }) return true
+        val normProvider = normalizeTransactionText(providerCategory.orEmpty())
+        if (normProvider.isNotBlank() && ESSENTIAL_RECURRING_PROVIDER_CATEGORIES.any { normProvider.contains(it) }) return true
+        val combined =
+            " ${normalizeTransactionText("$description ${businessName.orEmpty()} ${counterpartyName.orEmpty()}")} "
+        return ESSENTIAL_RECURRING_KEYWORDS.any { kw -> combined.contains(normalizeTransactionText(kw)) }
+    }
+
+    fun hasDedicatedFallbackCategory(categories: List<Category>): Boolean =
+        categories.any { cat ->
+            val norm = normalizeTransactionText(cat.name)
+            FALLBACK_CATEGORY_KEYWORDS.any { kw -> norm == kw || norm.contains(kw) }
+        }
 
     /**
      * Picks a sensible generic fallback category (`Outros` / `Other` / `Geral`) instead of blindly
@@ -432,5 +693,19 @@ object BrazilianMerchantBrain {
             }?.let { return it.id }
         }
         return categories.lastOrNull()?.id
+    }
+
+    private fun matchCategoryKeywords(
+        keywords: List<String>,
+        categories: List<Category>,
+    ): String? {
+        for (catKw in keywords) {
+            val kwNorm = normalizeTransactionText(catKw)
+            categories.firstOrNull { cat ->
+                val catNorm = normalizeTransactionText(cat.name)
+                catNorm == kwNorm || catNorm.contains(kwNorm)
+            }?.let { return it.id }
+        }
+        return null
     }
 }

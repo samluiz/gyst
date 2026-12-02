@@ -28,7 +28,7 @@ val resolvedVersionName: String =
     normalizeSemVerOrNull(providers.gradleProperty("app.version").orNull)
         ?: normalizeSemVerOrNull(System.getenv("APP_VERSION"))
         ?: normalizeSemVerOrNull(System.getenv("GITHUB_REF_NAME"))
-        ?: "3.2.0"
+        ?: "3.3.0"
 val resolvedVersionCode: Int = providers.gradleProperty("app.versionCode").orNull?.toIntOrNull()
     ?: parseVersionCode(resolvedVersionName)
 

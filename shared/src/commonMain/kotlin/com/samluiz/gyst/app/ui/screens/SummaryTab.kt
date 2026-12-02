@@ -18,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Sync
@@ -689,16 +688,35 @@ private fun OpenCardBillsSection(
     onOpenCard: (String) -> Unit,
 ) {
     val palette = LocalGystPalette.current
-    EditorialSection(eyebrow = s.v3.openCardBillsTitle) {
+    val activeBills = remember(bills) { bills.filter { it.displayAmountCents > 0L }.sortedByDescending { it.displayAmountCents } }
+    if (activeBills.isEmpty()) return
+    val totalCents = remember(activeBills) { activeBills.sumOf { it.displayAmountCents } }
+    EditorialSection(
+        eyebrow = s.v32.monthlyBillsTitle,
+        trailing = {
+            Text(
+                text = formatBrl(totalCents),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            bills.forEach { bill ->
+            activeBills.forEach { bill ->
+                val closeLabel =
+                    bill.closingDate?.let { s.v32.billClosesOn.replace("{date}", formatLocalDateShort(it, s.languageCode)) }
+                        ?: s.v3.closesInDays.replace("{days}", bill.daysUntilClosing.toString())
+                val dueLabel =
+                    bill.dueDate?.let { s.v32.billDueOn.replace("{date}", formatLocalDateShort(it, s.languageCode)) }
+                        ?: s.v3.dueInDays.replace("{days}", bill.daysUntilDue.toString())
                 Column(
                     modifier =
                         Modifier
-                            .widthIn(min = 162.dp, max = 210.dp)
+                            .widthIn(min = 172.dp, max = 225.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surface)
                             .border(1.dp, palette.hairline, RoundedCornerShape(10.dp))
@@ -710,14 +728,13 @@ private fun OpenCardBillsSection(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        androidx.compose.material3.Icon(
-                            imageVector = Icons.Default.CreditCard,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.widthIn(max = 14.dp),
+                        BankBrandBadge(
+                            brandId = null,
+                            institutionName = bill.institutionName ?: bill.cardName,
+                            size = 18.dp,
                         )
                         Text(
-                            text = bill.cardName,
+                            text = bill.displayName,
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -730,9 +747,7 @@ private fun OpenCardBillsSection(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text =
-                            "${s.v3.closesInDays.replace("{days}", bill.daysUntilClosing.toString())} • " +
-                                s.v3.dueInDays.replace("{days}", bill.daysUntilDue.toString()),
+                        text = "$closeLabel • $dueLabel",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

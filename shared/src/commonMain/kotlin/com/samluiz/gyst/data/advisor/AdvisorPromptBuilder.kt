@@ -83,6 +83,16 @@ internal object AdvisorPromptBuilder {
                     "estimated_completion=\"${goal.estimatedCompletionMonth?.let { formatMonth(it, locale) } ?: locale.none}\" " +
                     "monthly_gap=\"${goal.monthlyGapCents?.let { formatMoney(it, locale) } ?: locale.none}\" />"
             }.ifBlank { "    <none />" }
+        val cardBillsTotalCents = context.openCardBills.sumOf { it.billAmountCents }
+        val cardBills =
+            context.openCardBills.joinToString("\n") { bill ->
+                val share = ratioPercent(bill.billAmountCents, cardBillsTotalCents, locale)
+                "    <card name=\"${xmlEscape(bill.cardName)}\" " +
+                    "bill=\"${formatMoney(bill.billAmountCents, locale)}\" " +
+                    "share_of_bills=\"$share\" " +
+                    "closes=\"${bill.closingDate ?: locale.none}\" " +
+                    "due=\"${bill.dueDate ?: locale.none}\" />"
+            }.ifBlank { "    <none />" }
         val comparison =
             context.previousMonthComparison?.let { previous ->
                 "  <previous_month date=\"${formatMonth(previous.previousMonth, locale)}\" " +
@@ -121,6 +131,9 @@ internal object AdvisorPromptBuilder {
             appendLine("  <savings_goals>")
             appendLine(goals)
             appendLine("  </savings_goals>")
+            append("  <credit_card_bills total=\"").append(formatMoney(cardBillsTotalCents, locale)).appendLine("\">")
+            appendLine(cardBills)
+            appendLine("  </credit_card_bills>")
             appendLine("  <categories>")
             appendLine(categories)
             appendLine("  </categories>")

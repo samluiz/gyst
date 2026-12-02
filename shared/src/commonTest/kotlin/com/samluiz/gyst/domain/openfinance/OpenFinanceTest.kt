@@ -577,6 +577,63 @@ class OpenFinanceTest {
             assertEquals("102% CDI", inv.rateDisplay)
             assertEquals(LocalDate(2028, 6, 15), inv.dueDate)
         }
+
+    @Test
+    fun detectsDynamicConnectedOwnerTransfersAndExpandedInstallmentFormats() {
+        val connectedAccounts =
+            listOf(
+                OpenFinanceAccount(
+                    id = "acc-1",
+                    itemId = "item-1",
+                    institutionName = "Itaú",
+                    name = "Conta",
+                    type = OpenFinanceAccountType.BANK,
+                    ownerName = "MARIA CLARA PEREIRA",
+                    ownerTaxNumber = "12345678901",
+                ),
+                OpenFinanceAccount(
+                    id = "acc-2",
+                    itemId = "item-2",
+                    institutionName = "Nubank",
+                    name = "Conta",
+                    type = OpenFinanceAccountType.BANK,
+                    ownerName = "JOAO PEDRO COSTA",
+                    ownerTaxNumber = "98765432100",
+                ),
+            )
+
+        assertTrue(
+            OpenFinanceTransactionMapper.isConnectedOwnerTransfer(
+                description = "Pix enviado Joao Pedro Costa",
+                counterpartyName = "JOAO PEDRO COSTA",
+                counterpartyDocument = null,
+                operationType = "PIX",
+                connectedAccounts = connectedAccounts,
+            ),
+        )
+        assertTrue(
+            OpenFinanceTransactionMapper.isConnectedOwnerTransfer(
+                description = "Transferencia enviada pelo Pix",
+                counterpartyName = "Outro Nome",
+                counterpartyDocument = "***.456.789-**",
+                operationType = "PIX",
+                connectedAccounts = connectedAccounts,
+            ),
+        )
+        assertFalse(
+            OpenFinanceTransactionMapper.isConnectedOwnerTransfer(
+                description = "Pix enviado Padaria Sao Joao",
+                counterpartyName = "PADARIA SAO JOAO LTDA",
+                counterpartyDocument = "11222333000199",
+                operationType = "PIX",
+                connectedAccounts = connectedAccounts,
+            ),
+        )
+
+        assertEquals(3 to 12, OpenFinanceTransactionMapper.parseInstallmentFraction("ANUIDADE PARC 3/12"))
+        assertEquals(2 to 10, OpenFinanceTransactionMapper.parseInstallmentFraction("LOJA X Parcela 02 de 10"))
+        assertEquals(1 to 6, OpenFinanceTransactionMapper.parseInstallmentFraction("Mercado Livre (1/6)"))
+    }
 }
 
 private class FakeOpenFinanceProvider : OpenFinanceProvider {

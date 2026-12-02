@@ -130,6 +130,53 @@ enum class BrazilianBankBrand(
     companion object {
         private val GENERIC_PROXY_TOKENS = setOf("meupluggy", "meu pluggy", "pluggy", "open finance")
 
+        private val COMPE_BANK_NAMES =
+            mapOf(
+                "001" to "Banco do Brasil",
+                "004" to "Banco do Nordeste",
+                "033" to "Santander",
+                "041" to "Banrisul",
+                "070" to "BRB",
+                "077" to "Inter",
+                "102" to "XP",
+                "104" to "Caixa",
+                "197" to "Stone",
+                "208" to "BTG Pactual",
+                "212" to "Original",
+                "237" to "Bradesco",
+                "260" to "Nubank",
+                "290" to "PagBank",
+                "318" to "BMG",
+                "323" to "Mercado Pago",
+                "336" to "C6 Bank",
+                "341" to "Itaú",
+                "348" to "XP",
+                "380" to "PicPay",
+                "403" to "Cora",
+                "422" to "Safra",
+                "623" to "Banco Pan",
+                "655" to "Neon",
+                "735" to "Neon",
+                "748" to "Sicredi",
+                "756" to "Sicoob",
+            )
+
+        private val LEADING_BANK_CODE_REGEX = Regex("^(\\d{1,3})(?=\\s*$|\\s*[•\\-/])")
+
+        /**
+         * Translates leading Brazilian COMPE routing codes (e.g. `"001"` -> `"Banco do Brasil (001)"`,
+         * `"237 • Ag 3099"` -> `"Bradesco (237) • Ag 3099"`) into human-readable labels.
+         */
+        fun formatCompeRoutingInfo(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return trimmed
+            val match = LEADING_BANK_CODE_REGEX.find(trimmed) ?: return trimmed
+            val padded = match.groupValues[1].padStart(3, '0')
+            val bankName = COMPE_BANK_NAMES[padded] ?: return trimmed
+            val rest = trimmed.substring(match.range.last + 1)
+            return "$bankName ($padded)$rest"
+        }
+
         fun fromId(id: String?): BrazilianBankBrand? = entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) }
 
         fun isGenericProxyName(raw: String?): Boolean {

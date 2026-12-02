@@ -101,6 +101,13 @@ data class AdvisorGoalContext(
     val monthlyGapCents: Long?,
 )
 
+data class AdvisorCardBillContext(
+    val cardName: String,
+    val billAmountCents: Long,
+    val closingDate: String?,
+    val dueDate: String?,
+)
+
 data class AdvisorFinancialContext(
     val month: YearMonth,
     val summary: MonthlySummary?,
@@ -121,6 +128,7 @@ data class AdvisorFinancialContext(
     val totalGoalAllocationCents: Long = 0L,
     val reserves: List<AdvisorReserveContext> = emptyList(),
     val goals: List<AdvisorGoalContext> = emptyList(),
+    val openCardBills: List<AdvisorCardBillContext> = emptyList(),
 )
 
 data class AdvisorState(

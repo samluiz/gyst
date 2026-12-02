@@ -69,6 +69,7 @@ private val sharedModule =
                 installmentRepository = get(),
                 savingsRepository = get(),
                 createInstallmentPlanUseCase = get(),
+                upsertSubscriptionUseCase = get(),
             )
         }
         single<AiProviderClient> { OpenAiCompatibleProviderClient() }

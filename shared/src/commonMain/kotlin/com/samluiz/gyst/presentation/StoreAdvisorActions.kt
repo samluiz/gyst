@@ -2,6 +2,7 @@ package com.samluiz.gyst.presentation
 
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.displayDescription
+import com.samluiz.gyst.domain.service.AdvisorCardBillContext
 import com.samluiz.gyst.domain.service.AdvisorCategoryContext
 import com.samluiz.gyst.domain.service.AdvisorCommitmentContext
 import com.samluiz.gyst.domain.service.AdvisorConfig
@@ -166,6 +167,18 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
         } else {
             null
         }
+    val cardBillContexts =
+        openCardBills
+            .filter { it.displayAmountCents > 0L }
+            .sortedByDescending { it.displayAmountCents }
+            .map { bill ->
+                AdvisorCardBillContext(
+                    cardName = bill.displayName,
+                    billAmountCents = bill.displayAmountCents,
+                    closingDate = bill.closingDate?.toString(),
+                    dueDate = bill.dueDate?.toString(),
+                )
+            }
     return com.samluiz.gyst.domain.service.AdvisorFinancialContext(
         month = currentMonth,
         summary = summary,
@@ -186,5 +199,6 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
         totalGoalAllocationCents = totalGoalAllocationCents,
         reserves = reserveContexts,
         goals = goalContexts,
+        openCardBills = cardBillContexts,
     )
 }

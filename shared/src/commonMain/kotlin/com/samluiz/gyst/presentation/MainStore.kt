@@ -5,8 +5,10 @@ import com.samluiz.gyst.domain.model.*
 import com.samluiz.gyst.domain.openfinance.BrazilianMerchantBrain
 import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.openfinance.MerchantCleaner
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
 import com.samluiz.gyst.domain.openfinance.OpenFinanceRepository
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
+import com.samluiz.gyst.domain.openfinance.OpenFinanceTransactionMapper
 import com.samluiz.gyst.domain.repository.*
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.service.AdvisorService
@@ -41,6 +43,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
+import kotlin.math.abs
 import kotlin.time.Clock
 
 private const val EXPENSES_PAGE_SIZE = 50L
@@ -492,61 +495,226 @@ class MainStore(
 
     fun reclassifyHistoricalExpenses(doneMessageTemplate: String) {
         scope.launchSafely {
-            val categories = categoryRepository.list()
+            var categories = categoryRepository.list()
             if (categories.isEmpty()) return@launchSafely
+            if (!BrazilianMerchantBrain.hasDedicatedFallbackCategory(categories)) {
+                runCatching {
+                    categoryRepository.upsert(Category(id = "cat_outros", name = "Outros", type = CategoryType.VARIABLE))
+                }
+                categories = categoryRepository.list()
+            }
+            // Remove legacy checking-balance `Reserva automática` entries immediately too
+            savingsRepository
+                ?.listReserves()
+                .orEmpty()
+                .filter { it.externalId?.startsWith("pluggy:autoinv:") == true }
+                .forEach { stale -> runCatching { savingsRepository?.deleteReserve(stale.id) } }
+
             val allExpenses = expenseRepository.listAll()
+            val allIncomes = incomeRepository.listAll()
             val allMeta =
                 openFinanceRepository?.listAllEntityMetadata().orEmpty()
                     .associateBy { "${it.entityKind.name}:${it.entityId}" }
+            val connectedAccounts = openFinanceSyncService?.state?.value?.accounts.orEmpty()
             val fallbackCatId = BrazilianMerchantBrain.pickSafeFallbackCategoryId(categories)
             val firstCatId = categories.firstOrNull()?.id
             var updatedCount = 0
+
+            val removedExpenseIds = mutableSetOf<String>()
+            val removedIncomeIds = mutableSetOf<String>()
+            val remainingIncomes = allIncomes.toMutableList()
+
+            // 1. Dynamically remove internal transfers between connected accounts (owner match or cross-account Pix pairs)
             allExpenses.forEach { expense ->
-                val meta = allMeta["EXPENSE:${expense.id}"]
+                if (expense.paymentMethod == PaymentMethod.CREDIT) return@forEach
+                val meta = allMeta["${OpenFinanceEntityKind.EXPENSE.name}:${expense.id}"]
                 val rawDesc = meta?.descriptionRaw ?: expense.displayDescription().orEmpty()
-                val cleanedTitle =
-                    MerchantCleaner.cleanDisplayTitle(
-                        rawDescription = rawDesc,
-                        merchantName = meta?.merchantName,
+                val isOwnerSelfTransfer =
+                    OpenFinanceTransactionMapper.isConnectedOwnerTransfer(
+                        description = rawDesc,
                         counterpartyName = meta?.counterpartyName,
-                    ).ifBlank { expense.displayDescription().orEmpty() }
-                val suggestedCat =
-                    BrazilianMerchantBrain.suggestCategoryId(
-                        description = "$rawDesc $cleanedTitle",
-                        merchantName = meta?.merchantName ?: meta?.merchantBusinessName ?: expense.merchant,
-                        categories = categories,
+                        counterpartyDocument = meta?.counterpartyDocument,
+                        operationType = meta?.operationType,
+                        connectedAccounts = connectedAccounts,
                     )
-                val targetCatId =
-                    when {
-                        suggestedCat != null -> suggestedCat
-                        // Move uncategorized items that were dumped into an arbitrary first category (e.g. Ajuda)
-                        firstCatId != null &&
-                            fallbackCatId != null &&
-                            firstCatId != fallbackCatId &&
-                            expense.categoryId == firstCatId &&
-                            (
-                                rawDesc.contains("pix", ignoreCase = true) ||
-                                    rawDesc.contains("compra", ignoreCase = true) ||
-                                    rawDesc.contains("|")
-                            ) -> fallbackCatId
-                        else -> expense.categoryId
-                    }
-                val titleChanged = cleanedTitle.isNotBlank() && cleanedTitle != expense.note
-                val catChanged = targetCatId != expense.categoryId
-                if (titleChanged || catChanged) {
-                    expenseRepository.upsert(
-                        expense.copy(
-                            categoryId = targetCatId,
-                            note = cleanedTitle.ifBlank { expense.note },
-                            merchant = cleanedTitle.ifBlank { expense.merchant },
-                        ),
-                    )
+                if (isOwnerSelfTransfer) {
+                    expenseRepository.delete(expense.id)
+                    removedExpenseIds += expense.id
                     updatedCount++
+                    // Also remove a paired incoming transfer if present in incomes
+                    val pairIdx =
+                        remainingIncomes.indexOfFirst { inc ->
+                            inc.amountCents == expense.amountCents &&
+                                abs((inc.receivedAt.toEpochDays() - expense.occurredAt.toEpochDays()).toInt()) <= 2
+                        }
+                    if (pairIdx >= 0) {
+                        val paired = remainingIncomes.removeAt(pairIdx)
+                        incomeRepository.delete(paired.id)
+                        removedIncomeIds += paired.id
+                    }
+                    return@forEach
+                }
+                val isPixOrTransfer =
+                    expense.paymentMethod == PaymentMethod.PIX ||
+                        expense.paymentMethod == PaymentMethod.TRANSFER ||
+                        meta?.operationType.equals("PIX", ignoreCase = true) ||
+                        normalizeTransactionText(rawDesc).contains("pix")
+                if (isPixOrTransfer && meta?.institutionName != null) {
+                    val pairIdx =
+                        remainingIncomes.indexOfFirst { inc ->
+                            val incMeta = allMeta["${OpenFinanceEntityKind.INCOME.name}:${inc.id}"]
+                            inc.amountCents == expense.amountCents &&
+                                abs((inc.receivedAt.toEpochDays() - expense.occurredAt.toEpochDays()).toInt()) <= 2 &&
+                                incMeta?.institutionName != null &&
+                                !incMeta.institutionName.equals(meta.institutionName, ignoreCase = true) &&
+                                (
+                                    incMeta.operationType.equals("PIX", ignoreCase = true) ||
+                                        normalizeTransactionText(inc.description).contains("pix")
+                                )
+                        }
+                    if (pairIdx >= 0) {
+                        val paired = remainingIncomes.removeAt(pairIdx)
+                        expenseRepository.delete(expense.id)
+                        incomeRepository.delete(paired.id)
+                        removedExpenseIds += expense.id
+                        removedIncomeIds += paired.id
+                        updatedCount++
+                    }
                 }
             }
+
+            // 2. Clean titles & reclassify remaining expenses via Brand + IBGE CNAE + Pluggy providerCategory + Outros fallback
+            allExpenses
+                .filterNot { it.id in removedExpenseIds }
+                .forEach { expense ->
+                    val meta = allMeta["${OpenFinanceEntityKind.EXPENSE.name}:${expense.id}"]
+                    val rawDesc = meta?.descriptionRaw ?: expense.displayDescription().orEmpty()
+                    val cleanedTitle =
+                        MerchantCleaner.cleanDisplayTitle(
+                            rawDescription = rawDesc,
+                            merchantName = meta?.merchantName,
+                            counterpartyName = meta?.counterpartyName,
+                            merchantBusinessName = meta?.merchantBusinessName,
+                        ).ifBlank { expense.displayDescription().orEmpty() }
+                    val suggestedCat =
+                        BrazilianMerchantBrain.resolveBestCategoryId(
+                            description = "$rawDesc $cleanedTitle",
+                            merchantName = meta?.merchantName,
+                            businessName = meta?.merchantBusinessName,
+                            counterpartyName = meta?.counterpartyName,
+                            cnae = meta?.merchantCnae,
+                            providerCategory = meta?.providerCategory,
+                            categories = categories,
+                        )
+                    val targetCatId =
+                        when {
+                            suggestedCat != null -> suggestedCat
+                            firstCatId != null &&
+                                fallbackCatId != null &&
+                                firstCatId != fallbackCatId &&
+                                expense.categoryId == firstCatId -> fallbackCatId
+                            else -> expense.categoryId
+                        }
+                    val titleChanged = cleanedTitle.isNotBlank() && cleanedTitle != expense.note
+                    val catChanged = targetCatId != expense.categoryId
+                    if (titleChanged || catChanged) {
+                        expenseRepository.upsert(
+                            expense.copy(
+                                categoryId = targetCatId,
+                                note = cleanedTitle.ifBlank { expense.note },
+                                merchant = cleanedTitle.ifBlank { expense.merchant },
+                            ),
+                        )
+                        updatedCount++
+                    }
+                }
             _state.update {
                 it.copy(infoMessage = doneMessageTemplate.replace("{count}", updatedCount.toString()))
             }
+            refreshInternal(showSkeleton = false)
+        }
+    }
+
+    fun toggleExpenseAsFixedRecurring(
+        expenseId: String,
+        addedMessage: String,
+        removedMessage: String,
+    ) {
+        scope.launchSafely {
+            val expense = expenseRepository.getById(expenseId) ?: return@launchSafely
+            val meta = openFinanceRepository?.findEntityMetadata(OpenFinanceEntityKind.EXPENSE, expenseId)
+            val cleanName =
+                MerchantCleaner.cleanDisplayTitle(
+                    rawDescription = meta?.descriptionRaw ?: expense.displayDescription().orEmpty(),
+                    merchantName = meta?.merchantName,
+                    counterpartyName = meta?.counterpartyName,
+                    merchantBusinessName = meta?.merchantBusinessName,
+                ).ifBlank { expense.displayDescription().orEmpty().ifBlank { "Conta fixa" } }.take(80)
+            val normName = normalizeTransactionText(cleanName)
+            val existingSub =
+                subscriptionRepository.listActive().firstOrNull { sub ->
+                    val subNorm = normalizeTransactionText(sub.name)
+                    subNorm == normName || (normName.length >= 4 && (subNorm.contains(normName) || normName.contains(subNorm)))
+                }
+            if (existingSub != null) {
+                subscriptionRepository.deactivate(existingSub.id)
+                _state.update { it.copy(infoMessage = removedMessage) }
+            } else {
+                val subId = id("sub")
+                val txMonth = YearMonth.fromDate(expense.occurredAt)
+                upsertSubscriptionUseCase(
+                    subscription =
+                        Subscription(
+                            id = subId,
+                            name = cleanName,
+                            amountCents = expense.amountCents,
+                            billingDay = expense.occurredAt.day.coerceIn(1, 28),
+                            categoryId = expense.categoryId,
+                            startYearMonth = txMonth,
+                            active = true,
+                        ),
+                    monthsAhead = 12,
+                    scheduleStartYearMonth = _state.value.currentMonth,
+                    persistSubscription = true,
+                )
+                // Mark this cycle's occurrence PAID so the posted expense does not double-count
+                val (mStart, mEnd) = monthBounds(txMonth)
+                scheduleRepository
+                    .byDateRange(mStart, mEnd)
+                    .firstOrNull { it.refId == subId }
+                    ?.let { sched ->
+                        scheduleRepository.markStatus(sched.id, ScheduleStatus.PAID, Clock.System.now().toString())
+                    }
+                _state.update { it.copy(infoMessage = addedMessage) }
+            }
+            refreshInternal(showSkeleton = false)
+        }
+    }
+
+    fun hideSyncedReserve(
+        reserveId: String,
+        doneMessage: String,
+    ) {
+        scope.launchSafely {
+            val repo = savingsRepository ?: return@launchSafely
+            val reserve = repo.listReserves().firstOrNull { it.id == reserveId } ?: return@launchSafely
+            val extId = reserve.externalId
+            if (!extId.isNullOrBlank()) {
+                openFinanceSyncService?.hideSyncedReserve(extId)
+            }
+            repo.deleteReserve(reserveId)
+            _state.update { it.copy(infoMessage = doneMessage) }
+            refreshInternal(showSkeleton = false)
+        }
+    }
+
+    fun ignoreIncome(
+        incomeId: String,
+        infoMessage: String,
+    ) {
+        scope.launchSafely {
+            incomeRepository.delete(incomeId)
+            _state.update { it.copy(infoMessage = infoMessage) }
             refreshInternal(showSkeleton = false)
         }
     }
@@ -1378,21 +1546,73 @@ class MainStore(
                 today = now,
                 creditBills = openFinanceSnapshot.creditBills,
             )
+        val entityMetadataMap =
+            openFinanceRepository?.listAllEntityMetadata().orEmpty()
+                .associateBy { "${it.entityKind.name}:${it.entityId}" }
+        val persistedLedgerMode =
+            StoreOpenFinanceActions.parseLedgerMode(
+                settingsRepository.getString(StoreOpenFinanceActions.KEY_LEDGER_MODE),
+            )
         val detectedFromLedger =
             FinancialAnalytics.detectOpenFinanceInstallments(
                 recentExpenses = recentExpensesForCards,
                 existingPlans = installments,
                 currentMonth = currentMonth,
+                entityMetadata = entityMetadataMap,
             )
-        val detectedInstallments =
+        val rawDetectedInstallments =
             (openFinanceSnapshot.detectedInstallments + detectedFromLedger)
                 .distinctBy { it.key }
                 .filterNot { it.key in dismissedInstallmentKeys }
+        val isAutoOpenFinance =
+            persistedLedgerMode == LedgerMode.OPEN_FINANCE && openFinanceSnapshot.config.autoImportWithoutReview
+        val effectiveInstallments =
+            if (isAutoOpenFinance && rawDetectedInstallments.isNotEmpty()) {
+                rawDetectedInstallments.forEach { candidate ->
+                    runCatching {
+                        val planId = id("inst")
+                        createInstallmentPlanUseCase(
+                            InstallmentPlan(
+                                id = planId,
+                                name = candidate.name.take(80),
+                                totalInstallments = candidate.totalInstallments,
+                                totalAmountCents = candidate.monthlyAmountCents * candidate.totalInstallments.toLong(),
+                                monthlyAmountCents = candidate.monthlyAmountCents,
+                                startYearMonth = candidate.startYearMonth,
+                                endYearMonth = candidate.endYearMonth,
+                                categoryId = candidate.categoryId,
+                                active = true,
+                            ),
+                        )
+                        val sourceExp =
+                            recentExpensesForCards.firstOrNull { exp ->
+                                exp.paymentMethod == PaymentMethod.CREDIT &&
+                                    exp.amountCents == candidate.monthlyAmountCents &&
+                                    normalizeTransactionText(exp.displayDescription().orEmpty())
+                                        .contains(normalizeTransactionText(candidate.name))
+                            }
+                        val sourceMeta = sourceExp?.let { entityMetadataMap["${OpenFinanceEntityKind.EXPENSE.name}:${it.id}"] }
+                        if (sourceMeta != null) {
+                            openFinanceRepository?.upsertEntityMetadata(
+                                sourceMeta.copy(
+                                    entityKind = OpenFinanceEntityKind.INSTALLMENT,
+                                    entityId = planId,
+                                ),
+                            )
+                        }
+                    }
+                }
+                installmentRepository.list()
+            } else {
+                installments
+            }
+        val detectedInstallments = if (isAutoOpenFinance) emptyList() else rawDetectedInstallments
         val detectedRecurringBills =
             FinancialAnalytics.detectRecurringBills(
                 trailingCyclesExpenses = listOf(currentMonthAllExpenses) + trailingExpensesList,
                 existingSubscriptions = subs,
-                existingInstallments = installments,
+                existingInstallments = effectiveInstallments,
+                entityMetadata = entityMetadataMap,
             ).filterNot { it.key in dismissedRecurringKeys }
         val currentCycleMerchantNorms =
             currentMonthAllExpenses
@@ -1405,23 +1625,17 @@ class MainStore(
                 normBill.isNotBlank() &&
                     currentCycleMerchantNorms.none { cur -> cur == normBill || cur.contains(normBill) || normBill.contains(cur) }
             }
-        val entityMetadataMap =
-            openFinanceRepository?.listAllEntityMetadata().orEmpty()
-                .associateBy { "${it.entityKind.name}:${it.entityId}" }
+        val visibleReserves = savingsReserves.filterNot { it.externalId?.startsWith("pluggy:autoinv:") == true }
         val goalProgress =
             FinancialAnalytics.computeGoalProgress(
                 goals = savingsGoals,
-                reserves = savingsReserves,
+                reserves = visibleReserves,
                 monthlyIncomeCents = summary.totalIncomeCents,
                 currentCycleMonth = currentMonth,
             )
         val totalSavedCents =
-            savingsReserves.filter { it.active }.sumOf { it.balanceCents.coerceAtLeast(0L) } +
+            visibleReserves.filter { it.active }.sumOf { it.balanceCents.coerceAtLeast(0L) } +
                 savingsGoals.filter { it.active }.sumOf { it.allocatedCents.coerceAtLeast(0L) }
-        val persistedLedgerMode =
-            StoreOpenFinanceActions.parseLedgerMode(
-                settingsRepository.getString(StoreOpenFinanceActions.KEY_LEDGER_MODE),
-            )
         val slowQueries =
             perf
                 .filter { it.second >= SLOW_QUERY_MS }
@@ -1444,8 +1658,8 @@ class MainStore(
                 creditCards = data.creditCards,
                 upcomingDues = dues,
                 subscriptions = subs,
-                installments = installments,
-                savingsReserves = savingsReserves,
+                installments = effectiveInstallments,
+                savingsReserves = visibleReserves,
                 savingsGoals = savingsGoals,
                 goalProgress = goalProgress,
                 totalSavedCents = totalSavedCents,
