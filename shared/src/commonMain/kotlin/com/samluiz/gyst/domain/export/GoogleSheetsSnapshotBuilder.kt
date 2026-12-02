@@ -338,6 +338,7 @@ object GoogleSheetsSnapshotBuilder {
                             when {
                                 displayedAmountCents <= 0L -> if (pt) "Sem fatura" else "No statement"
                                 matchedBill?.isPaid == true -> if (pt) "Paga" else "Paid"
+                                matchedBill?.isProjected == true -> if (pt) "Prevista" else "Forecast"
                                 else -> if (pt) "Em aberto" else "Open"
                             }
                         } else {

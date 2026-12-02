@@ -306,6 +306,17 @@ private fun FuturePlanningTab(
             if (effectiveForecast.isEmpty()) {
                 Text(s.noRecords, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
+                val breakdownText =
+                    if (useRealisticForecast && state.variableSpendBaselineCents > 0L) {
+                        s.v32.forecastRealisticBreakdown.replace("{baseline}", formatBrl(state.variableSpendBaselineCents))
+                    } else {
+                        s.v32.forecastFixedBreakdown
+                    }
+                Text(
+                    text = breakdownText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 val visibleMonths = effectiveForecast.take(6)
                 visibleMonths.forEachIndexed { index, month ->
                     val simulatedFree =

@@ -1503,8 +1503,18 @@ private fun MonthlyCardBillsBreakdownCard(
                                     },
                             )
                             if (hasAmount) {
-                                val statusText = if (bill.isPaid) s.v32.billStatusPaid else s.v32.billStatusOpen
-                                val statusColor = if (bill.isPaid) palette.positive else palette.warning
+                                val statusText =
+                                    when {
+                                        bill.isPaid -> s.v32.billStatusPaid
+                                        bill.isProjected -> s.v32.billStatusForecast
+                                        else -> s.v32.billStatusOpen
+                                    }
+                                val statusColor =
+                                    when {
+                                        bill.isPaid -> palette.positive
+                                        bill.isProjected -> MaterialTheme.colorScheme.primary
+                                        else -> palette.warning
+                                    }
                                 Text(
                                     text = "$statusText • $sharePct%",
                                     style = MaterialTheme.typography.labelSmall,

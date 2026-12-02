@@ -4,6 +4,8 @@ import com.samluiz.gyst.app.GystThemePreset
 import com.samluiz.gyst.domain.model.BudgetAllocation
 import com.samluiz.gyst.domain.model.BudgetCycleMode
 import com.samluiz.gyst.domain.model.BudgetMonth
+import com.samluiz.gyst.domain.model.Category
+import com.samluiz.gyst.domain.model.CategoryType
 import com.samluiz.gyst.domain.model.CreditCard
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
@@ -13,11 +15,14 @@ import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.PaymentScheduleItem
 import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
+import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBill
 import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBillPayment
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityMetadata
 import com.samluiz.gyst.domain.repository.BudgetRepository
 import com.samluiz.gyst.domain.repository.ExpenseRepository
 import com.samluiz.gyst.domain.repository.IncomeRepository
@@ -423,6 +428,307 @@ class FinancialAnalyticsTest {
             assertEquals(800_000L, pastSummary.plannedIncomeCents)
             assertTrue(pastSummary.remainingTotalCents == 650_000L)
         }
+
+    @Test
+    fun variableSpendBaselineExcludesOpenFinanceFixedBillsSubscriptionsAndInstallments() {
+        val fixedCat = Category("cat-subs", "Assinaturas", CategoryType.FIXED)
+        val variableCat = Category("cat-var", "Mercado", CategoryType.VARIABLE)
+        val homeCat = Category("cat-home", "Moradia", CategoryType.VARIABLE)
+        val carCat = Category("cat-car", "Carro", CategoryType.VARIABLE)
+
+        val subs =
+            listOf(
+                Subscription("sub-rent", "Renascer Administradora", 55_195L, 27, homeCat.id, active = true, YearMonth(2026, 1)),
+                Subscription("sub-canceled-fuel", "Posto Evandro", 15_000L, 10, carCat.id, active = false, YearMonth(2026, 1)),
+            )
+        val installments =
+            listOf(
+                InstallmentPlan(
+                    id = "inst-magalu",
+                    name = "Magalu",
+                    totalInstallments = 10,
+                    totalAmountCents = 235_220L,
+                    monthlyAmountCents = 23_522L,
+                    startYearMonth = YearMonth(2026, 12),
+                    endYearMonth = YearMonth(2027, 9),
+                    categoryId = variableCat.id,
+                    active = true,
+                ),
+            )
+        val cycleExpenses =
+            listOf(
+                // Active subscription matched by canonical name (no scheduleItemId, as from Open Finance)
+                expense(
+                    id = "e-rent",
+                    date = LocalDate(2026, 11, 27),
+                    cents = 55_195L,
+                    categoryId = homeCat.id,
+                    note = "Renascer Administradora",
+                    method = PaymentMethod.DEBIT,
+                ),
+                // Fixed category subscription
+                expense(
+                    id = "e-yt",
+                    date = LocalDate(2026, 11, 4),
+                    cents = 5_390L,
+                    categoryId = fixedCat.id,
+                    note = "Google YouTube",
+                    method = PaymentMethod.CREDIT,
+                ),
+                // Installment with fraction in description
+                expense(
+                    id = "e-globo",
+                    date = LocalDate(2026, 11, 11),
+                    cents = 33_300L,
+                    categoryId = variableCat.id,
+                    note = "Drogaria Globo 1/3",
+                    method = PaymentMethod.CREDIT,
+                ),
+                // Installment matched by plan + metadata
+                expense(
+                    id = "e-magalu",
+                    date = LocalDate(2026, 11, 12),
+                    cents = 23_522L,
+                    categoryId = variableCat.id,
+                    note = "Magalu",
+                    method = PaymentMethod.CREDIT,
+                ),
+                // Canceled false-positive subscription (fuel): MUST remain in variable spend!
+                expense(
+                    id = "e-fuel",
+                    date = LocalDate(2026, 11, 15),
+                    cents = 15_000L,
+                    categoryId = carCat.id,
+                    note = "Posto Evandro",
+                    method = PaymentMethod.DEBIT,
+                ),
+                // Regular discretionary variable spend: MUST remain!
+                expense(
+                    id = "e-market",
+                    date = LocalDate(2026, 11, 20),
+                    cents = 42_000L,
+                    categoryId = variableCat.id,
+                    note = "Supermercado",
+                    method = PaymentMethod.CREDIT,
+                ),
+            )
+        val metadata =
+            mapOf(
+                "${OpenFinanceEntityKind.EXPENSE.name}:e-magalu" to
+                    OpenFinanceEntityMetadata(
+                        entityKind = OpenFinanceEntityKind.EXPENSE,
+                        entityId = "e-magalu",
+                        installmentNumber = 1,
+                        totalInstallments = 10,
+                        syncedAtIso = "2026-12-01T00:00:00Z",
+                    ),
+            )
+
+        val baseline =
+            FinancialAnalytics.computeVariableSpendBaselineCents(
+                trailingCyclesExpenses = listOf(cycleExpenses),
+                subscriptions = subs,
+                installments = installments,
+                categories = listOf(fixedCat, variableCat, homeCat, carCat),
+                entityMetadata = metadata,
+            )
+
+        assertEquals(57_000L, baseline)
+    }
+
+    @Test
+    fun computeOpenCardBillsProjectsFutureInstallmentsAndCardSubscriptionsPerCardWithoutDuplicatingPostedBills() {
+        val today = LocalDate(2026, 12, 2)
+        val cycleConfig = FinancialCycleConfig(mode = BudgetCycleMode.PENULTIMATE_BUSINESS_DAY)
+        val cardGold = CreditCard("card-gold", "Nubank gold", 26, 3, true)
+        val cardPlat = CreditCard("card-plat", "Nubank platinum", 1, 8, true)
+        val cardMp = CreditCard("card-mp", "Mercado Pago", 29, 4, true)
+        val cards = listOf(cardGold, cardPlat, cardMp)
+        val accounts =
+            listOf(
+                OpenFinanceAccount(
+                    id = "acc-gold",
+                    itemId = "i1",
+                    institutionName = "Nubank",
+                    name = "gold",
+                    number = "3987",
+                    type = OpenFinanceAccountType.CREDIT,
+                    mappedCreditCardId = cardGold.id,
+                    creditClosingDay = 26,
+                    creditDueDay = 3,
+                ),
+                OpenFinanceAccount(
+                    id = "acc-plat",
+                    itemId = "i2",
+                    institutionName = "Nubank",
+                    name = "platinum",
+                    number = "9737",
+                    type = OpenFinanceAccountType.CREDIT,
+                    mappedCreditCardId = cardPlat.id,
+                    creditClosingDay = 1,
+                    creditDueDay = 8,
+                ),
+                OpenFinanceAccount(
+                    id = "acc-mp",
+                    itemId = "i3",
+                    institutionName = "Mercado Pago",
+                    name = "Mercado Pago",
+                    number = "2941",
+                    type = OpenFinanceAccountType.CREDIT,
+                    mappedCreditCardId = cardMp.id,
+                    creditClosingDay = 29,
+                    creditDueDay = 4,
+                ),
+            )
+        val instGlobo =
+            InstallmentPlan(
+                id = "inst-globo",
+                name = "Drogaria Globo Parnaib",
+                totalInstallments = 3,
+                totalAmountCents = 99_900L,
+                monthlyAmountCents = 33_300L,
+                startYearMonth = YearMonth(2026, 12),
+                endYearMonth = YearMonth(2027, 2),
+                categoryId = "cat-health",
+                active = true,
+            )
+        val instMagalu =
+            InstallmentPlan(
+                id = "inst-magalu",
+                name = "Magalu",
+                totalInstallments = 10,
+                totalAmountCents = 235_220L,
+                monthlyAmountCents = 23_522L,
+                startYearMonth = YearMonth(2026, 12),
+                endYearMonth = YearMonth(2027, 9),
+                categoryId = "cat-cloth",
+                active = true,
+            )
+        val subYt = Subscription("sub-yt", "YouTube Premium", 5_390L, 2, "cat-subs", true, YearMonth(2026, 2))
+        val subRent = Subscription("sub-rent", "Renascer Administradora", 55_195L, 27, "cat-home", true, YearMonth(2026, 11))
+
+        val recentLookupExpenses =
+            listOf(
+                expense(
+                    id = "e-magalu-1",
+                    date = LocalDate(2026, 12, 8),
+                    cents = 23_522L,
+                    categoryId = "cat-cloth",
+                    note = "Magalu (1/10)",
+                    method = PaymentMethod.CREDIT,
+                ).copy(creditCardId = cardPlat.id),
+                expense(
+                    id = "e-yt-dec",
+                    date = LocalDate(2026, 12, 4),
+                    cents = 5_390L,
+                    categoryId = "cat-subs",
+                    note = "Google YouTube",
+                    method = PaymentMethod.CREDIT,
+                ).copy(creditCardId = cardMp.id),
+                expense(
+                    id = "e-rent-dec",
+                    date = LocalDate(2026, 11, 27),
+                    cents = 55_195L,
+                    categoryId = "cat-home",
+                    note = "Renascer Administradora",
+                    method = PaymentMethod.PIX,
+                ),
+            )
+        val entityMetadata =
+            mapOf(
+                "${OpenFinanceEntityKind.INSTALLMENT.name}:${instGlobo.id}" to
+                    OpenFinanceEntityMetadata(
+                        entityKind = OpenFinanceEntityKind.INSTALLMENT,
+                        entityId = instGlobo.id,
+                        institutionName = "Nubank",
+                        accountName = "gold",
+                        cardLastDigits = "3987",
+                        syncedAtIso = "2026-12-01T00:00:00Z",
+                    ),
+            )
+        val febSchedules =
+            listOf(
+                PaymentScheduleItem(
+                    "s-globo-feb",
+                    ScheduleKind.INSTALLMENT,
+                    instGlobo.id,
+                    "cat-health",
+                    LocalDate(2027, 2, 1),
+                    33_300L,
+                    ScheduleStatus.DUE,
+                ),
+                PaymentScheduleItem(
+                    "s-magalu-feb",
+                    ScheduleKind.INSTALLMENT,
+                    instMagalu.id,
+                    "cat-cloth",
+                    LocalDate(2027, 2, 1),
+                    23_522L,
+                    ScheduleStatus.DUE,
+                ),
+                PaymentScheduleItem(
+                    "s-yt-feb",
+                    ScheduleKind.SUBSCRIPTION,
+                    subYt.id,
+                    "cat-subs",
+                    LocalDate(2027, 2, 2),
+                    5_390L,
+                    ScheduleStatus.DUE,
+                ),
+                PaymentScheduleItem(
+                    "s-rent-feb",
+                    ScheduleKind.SUBSCRIPTION,
+                    subRent.id,
+                    "cat-home",
+                    LocalDate(2027, 2, 27),
+                    55_195L,
+                    ScheduleStatus.DUE,
+                ),
+            )
+
+        // Future month (Feb 2027): each card forecasts its DUE installments & card subscriptions,
+        // while non-card Pix rent is excluded from credit card bills!
+        val febBills =
+            FinancialAnalytics.computeOpenCardBills(
+                cards = cards,
+                expenses = emptyList(),
+                openFinanceAccounts = accounts,
+                today = today,
+                selectedMonth = YearMonth(2027, 2),
+                cycleConfig = cycleConfig,
+                selectedMonthSchedules = febSchedules,
+                installments = listOf(instGlobo, instMagalu),
+                subscriptions = listOf(subYt, subRent),
+                entityMetadata = entityMetadata,
+                cardLookupExpenses = recentLookupExpenses,
+            ).associateBy { it.cardId }
+
+        assertEquals(33_300L, febBills[cardGold.id]?.displayAmountCents)
+        assertTrue(febBills[cardGold.id]?.isProjected == true)
+        assertEquals(23_522L, febBills[cardPlat.id]?.displayAmountCents)
+        assertTrue(febBills[cardPlat.id]?.isProjected == true)
+        assertEquals(5_390L, febBills[cardMp.id]?.displayAmountCents)
+        assertTrue(febBills[cardMp.id]?.isProjected == true)
+
+        // Current month (Dec 2026): NEVER adds projected schedules (strictly Pluggy truth)
+        val decBills =
+            FinancialAnalytics.computeOpenCardBills(
+                cards = cards,
+                expenses = emptyList(),
+                openFinanceAccounts = accounts,
+                today = today,
+                selectedMonth = YearMonth(2026, 12),
+                cycleConfig = cycleConfig,
+                selectedMonthSchedules = febSchedules,
+                installments = listOf(instGlobo, instMagalu),
+                subscriptions = listOf(subYt, subRent),
+                entityMetadata = entityMetadata,
+                cardLookupExpenses = recentLookupExpenses,
+            ).associateBy { it.cardId }
+
+        assertEquals(0L, decBills[cardGold.id]?.displayAmountCents)
+        assertFalse(decBills[cardGold.id]?.isProjected == true)
+    }
 }
 
 private class StubBudgetRepository(

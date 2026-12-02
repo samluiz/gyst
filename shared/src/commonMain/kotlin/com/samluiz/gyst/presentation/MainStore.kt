@@ -6,6 +6,7 @@ import com.samluiz.gyst.domain.openfinance.BrazilianMerchantBrain
 import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.openfinance.MerchantCleaner
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityMetadata
 import com.samluiz.gyst.domain.openfinance.OpenFinanceRepository
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.openfinance.OpenFinanceTransactionMapper
@@ -41,6 +42,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
 import kotlin.math.abs
@@ -1360,6 +1362,9 @@ class MainStore(
 
         val trailingMonths = listOf(currentMonth.plusMonths(-1), currentMonth.plusMonths(-2), currentMonth.plusMonths(-3))
         val trailingBounds = trailingMonths.map { ym -> FinancialCycle.bounds(ym, cycleConfig) }
+        val activeCycleMonth = FinancialCycle.cycleMonthForDate(now, cycleConfig)
+        val isFutureSelectedMonth = currentMonth > activeCycleMonth
+        val (selectedMonthStart, selectedMonthEnd) = monthBounds(currentMonth)
         val trailingBaseData =
             coroutineScope {
                 val currentAllDeferred =
@@ -1392,16 +1397,61 @@ class MainStore(
                             }
                         }
                     }
-                Triple(
-                    currentAllDeferred.await(),
-                    trailingExpDeferred.map { it.await() },
-                    trailingIncDeferred.map { it.await() },
+                val categoriesDeferred = async { profiled("list_categories") { categoryRepository.list() } }
+                val subsDeferred = async { profiled("list_subscriptions") { subscriptionRepository.list() } }
+                val installmentsDeferred = async { profiled("list_installments") { installmentRepository.list() } }
+                val metadataDeferred =
+                    async {
+                        openFinanceRepository?.listAllEntityMetadata().orEmpty()
+                            .associateBy { "${it.entityKind.name}:${it.entityId}" }
+                    }
+                val futureSchedulesDeferred =
+                    async {
+                        if (isFutureSelectedMonth) {
+                            scheduleRepository.byDateRange(selectedMonthStart, selectedMonthEnd)
+                        } else {
+                            emptyList()
+                        }
+                    }
+                val cardLookupExpensesDeferred =
+                    async {
+                        if (isFutureSelectedMonth) {
+                            expenseRepository.byDateRange(
+                                from = now.minus(DatePeriod(days = 90)),
+                                to = now.plus(DatePeriod(days = 45)),
+                            )
+                        } else {
+                            emptyList()
+                        }
+                    }
+                PreRefreshBundle(
+                    currentMonthAllExpenses = currentAllDeferred.await(),
+                    trailingExpenses = trailingExpDeferred.map { it.await() },
+                    trailingIncomes = trailingIncDeferred.map { it.await() },
+                    categories = categoriesDeferred.await(),
+                    subscriptions = subsDeferred.await(),
+                    installments = installmentsDeferred.await(),
+                    entityMetadata = metadataDeferred.await(),
+                    selectedMonthSchedules = futureSchedulesDeferred.await(),
+                    recentCardLookupExpenses = cardLookupExpensesDeferred.await(),
                 )
             }
-        val currentMonthAllExpenses = trailingBaseData.first
-        val trailingExpensesList = trailingBaseData.second
-        val trailingIncomesList = trailingBaseData.third
-        val variableSpendBaselineCents = FinancialAnalytics.computeVariableSpendBaselineCents(trailingExpensesList)
+        val currentMonthAllExpenses = trailingBaseData.currentMonthAllExpenses
+        val trailingExpensesList = trailingBaseData.trailingExpenses
+        val trailingIncomesList = trailingBaseData.trailingIncomes
+        val categories = trailingBaseData.categories
+        val subs = trailingBaseData.subscriptions
+        val installments = trailingBaseData.installments
+        val entityMetadataMap = trailingBaseData.entityMetadata
+        val selectedMonthSchedules = trailingBaseData.selectedMonthSchedules
+        val variableSpendBaselineCents =
+            FinancialAnalytics.computeVariableSpendBaselineCents(
+                trailingCyclesExpenses = trailingExpensesList,
+                subscriptions = subs,
+                installments = installments,
+                categories = categories,
+                entityMetadata = entityMetadataMap,
+            )
         val fallbackIncomeCents = FinancialAnalytics.computeTrailingMedianIncomeCents(trailingIncomesList)
 
         val data =
@@ -1430,18 +1480,7 @@ class MainStore(
                             )
                         }
                     }
-                val categoriesDeferred = async { profiled("list_categories") { categoryRepository.list() } }
                 val monthBudgetDeferred = async { profiled("find_budget_month") { budgetRepository.findByYearMonth(currentMonth) } }
-                val expensesDeferred =
-                    async {
-                        profiled("list_expenses") {
-                            if (cycleConfig.isCustomCycle) {
-                                expenseRepository.byDateRange(cycleStart, cycleEnd)
-                            } else {
-                                expenseRepository.byMonth(currentMonth)
-                            }
-                        }
-                    }
                 val incomesDeferred =
                     async {
                         profiled("list_incomes") {
@@ -1456,8 +1495,6 @@ class MainStore(
                     async { profiled("list_credit_cards") { creditCardRepository.listActive() } }
                 val duesDeferred =
                     async { profiled("list_dues_14d") { scheduleRepository.byDateRange(now, now.plus(DatePeriod(days = 14))) } }
-                val subsDeferred = async { profiled("list_subscriptions") { subscriptionRepository.list() } }
-                val installmentsDeferred = async { profiled("list_installments") { installmentRepository.list() } }
                 val languageDeferred = async { profiled("load_language") { settingsRepository.getString("app.language") ?: "system" } }
                 val themeModeDeferred = async { profiled("load_theme") { normalizeThemeMode(settingsRepository.getString("app.theme")) } }
                 val historyDeferred =
@@ -1465,14 +1502,14 @@ class MainStore(
                 RefreshBundle(
                     summary = summaryDeferred.await(),
                     forecast = forecastDeferred.await(),
-                    categories = categoriesDeferred.await(),
+                    categories = categories,
                     monthBudget = monthBudgetDeferred.await(),
-                    expenses = expensesDeferred.await(),
+                    expenses = currentMonthAllExpenses,
                     incomes = incomesDeferred.await(),
                     creditCards = creditCardsDeferred.await(),
                     dues = duesDeferred.await(),
-                    subscriptions = subsDeferred.await(),
-                    installments = installmentsDeferred.await(),
+                    subscriptions = subs,
+                    installments = installments,
                     language = languageDeferred.await(),
                     themeMode = themeModeDeferred.await(),
                     history = historyDeferred.await(),
@@ -1480,12 +1517,9 @@ class MainStore(
             }
         val summary = data.summary
         val forecast = data.forecast
-        val categories = data.categories
         val monthBudget = data.monthBudget
         val expenses = data.expenses
         val dues = data.dues
-        val subs = data.subscriptions
-        val installments = data.installments
         val language = data.language
         val themeMode = data.themeMode
         val history = data.history
@@ -1504,7 +1538,6 @@ class MainStore(
                 }.map { it.await() }
             }
         val previousSummary = trailingSummariesList.first()
-        val activeCycleMonth = FinancialCycle.cycleMonthForDate(now, cycleConfig)
         val isActiveCycle = currentMonth == activeCycleMonth
         val (elapsedCycleDays, _) = FinancialCycle.elapsedAndTotalDays(currentMonth, now, cycleConfig)
         val comparison =
@@ -1537,6 +1570,12 @@ class MainStore(
                 cycleConfig = cycleConfig,
             )
         val recentExpensesForCards = currentMonthAllExpenses + trailingExpensesList.firstOrNull().orEmpty()
+        val cardLookupExpenses =
+            if (isFutureSelectedMonth) {
+                (currentMonthAllExpenses + trailingBaseData.recentCardLookupExpenses).distinctBy { it.id }
+            } else {
+                recentExpensesForCards
+            }
         val openFinanceSnapshot = openFinanceSyncService?.state?.value ?: _state.value.openFinance
         val openCardBills =
             FinancialAnalytics.computeOpenCardBills(
@@ -1547,10 +1586,12 @@ class MainStore(
                 creditBills = openFinanceSnapshot.creditBills,
                 selectedMonth = currentMonth,
                 cycleConfig = cycleConfig,
+                selectedMonthSchedules = selectedMonthSchedules,
+                installments = installments,
+                subscriptions = subs,
+                entityMetadata = entityMetadataMap,
+                cardLookupExpenses = cardLookupExpenses,
             )
-        val entityMetadataMap =
-            openFinanceRepository?.listAllEntityMetadata().orEmpty()
-                .associateBy { "${it.entityKind.name}:${it.entityId}" }
         val persistedLedgerMode =
             StoreOpenFinanceActions.parseLedgerMode(
                 settingsRepository.getString(StoreOpenFinanceActions.KEY_LEDGER_MODE),
@@ -1776,6 +1817,18 @@ class MainStore(
         return value?.trim()?.takeIf { it.isNotBlank() }?.take(MAX_TEXT_FIELD_LENGTH)
     }
 }
+
+private data class PreRefreshBundle(
+    val currentMonthAllExpenses: List<Expense>,
+    val trailingExpenses: List<List<Expense>>,
+    val trailingIncomes: List<Long>,
+    val categories: List<Category>,
+    val subscriptions: List<Subscription>,
+    val installments: List<InstallmentPlan>,
+    val entityMetadata: Map<String, OpenFinanceEntityMetadata>,
+    val selectedMonthSchedules: List<PaymentScheduleItem>,
+    val recentCardLookupExpenses: List<Expense>,
+)
 
 private data class RefreshBundle(
     val summary: MonthlySummary,

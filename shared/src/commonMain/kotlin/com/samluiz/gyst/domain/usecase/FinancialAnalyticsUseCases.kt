@@ -1,5 +1,7 @@
 package com.samluiz.gyst.domain.usecase
 
+import com.samluiz.gyst.domain.model.Category
+import com.samluiz.gyst.domain.model.CategoryType
 import com.samluiz.gyst.domain.model.CreditCard
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.FinancialCycle
@@ -7,13 +9,18 @@ import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.MonthComparison
 import com.samluiz.gyst.domain.model.PaymentMethod
+import com.samluiz.gyst.domain.model.PaymentScheduleItem
+import com.samluiz.gyst.domain.model.RecurrenceType
 import com.samluiz.gyst.domain.model.SavingsGoal
 import com.samluiz.gyst.domain.model.SavingsReserve
+import com.samluiz.gyst.domain.model.ScheduleKind
+import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.model.normalizeTransactionText
 import com.samluiz.gyst.domain.openfinance.BrazilianMerchantBrain
+import com.samluiz.gyst.domain.openfinance.MerchantCleaner
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBill
@@ -81,17 +88,27 @@ data class OpenCardBillSummary(
     val dueDate: LocalDate? = null,
     val paidAmountCents: Long = 0L,
     val isPaid: Boolean = false,
+    val projectedScheduleCents: Long = 0L,
+    val projectedItemsCount: Int = 0,
 ) {
     /**
+     * True when this future-month card bill includes projected DUE installment or subscription
+     * schedules because Pluggy has not issued a statement for that future month yet.
+     */
+    val isProjected: Boolean
+        get() = openBillAmountCents == null && projectedScheduleCents > 0L
+
+    /**
      * Selected month's credit card bill total strictly from Pluggy's `/bills` or the cycle's
-     * billed/open transactions (or recorded bill payment for zeroed historical closed bills).
+     * billed/open transactions (plus projected DUE card schedules on future months where no bill
+     * exists yet, or recorded bill payment for zeroed historical closed bills).
      * NEVER falls back to [liveBalanceCents] (total used credit limit across future installments):
-     * if Pluggy sends no bill and no transactions, this stays `0L`.
+     * if Pluggy sends no bill, no transactions, and no scheduled card commitments, this stays `0L`.
      */
     val displayAmountCents: Long
         get() =
             openBillAmountCents?.takeIf { it > 0L }
-                ?: cycleSpendCents.takeIf { it > 0L }
+                ?: (cycleSpendCents + projectedScheduleCents).takeIf { it > 0L }
                 ?: paidAmountCents.takeIf { isPaid && it > 0L }
                 ?: 0L
 
@@ -293,14 +310,41 @@ object FinancialAnalytics {
 
     /**
      * Computes trailing median non-commitment variable spend (in `Long` cents) across the given
-     * trailing cycles so the 12-month realistic forecast reflects actual spending habits.
+     * trailing cycles so the 12-month realistic forecast reflects discretionary spending habits
+     * without double-counting fixed bills, subscriptions, or installments (even when imported via
+     * Open Finance without a `scheduleItemId` link).
      */
-    fun computeVariableSpendBaselineCents(trailingCyclesExpenses: List<List<Expense>>): Long {
+    fun computeVariableSpendBaselineCents(
+        trailingCyclesExpenses: List<List<Expense>>,
+        subscriptions: List<Subscription> = emptyList(),
+        installments: List<InstallmentPlan> = emptyList(),
+        categories: List<Category> = emptyList(),
+        entityMetadata: Map<String, OpenFinanceEntityMetadata> = emptyMap(),
+    ): Long {
+        val fixedCategoryIds =
+            categories
+                .filter { it.type == CategoryType.FIXED }
+                .mapTo(mutableSetOf()) { it.id }
+        val activeSubMatchers =
+            subscriptions
+                .filter { it.active }
+                .map { CommitmentMatcher.from(it.name, it.amountCents) }
+        val installmentMatchers =
+            installments.map { CommitmentMatcher.from(it.name, it.monthlyAmountCents) }
+
         val totals =
             trailingCyclesExpenses
                 .map { cycleList ->
                     cycleList
-                        .filter { it.scheduleItemId == null }
+                        .filterNot { exp ->
+                            isFixedOrInstallmentExpense(
+                                expense = exp,
+                                fixedCategoryIds = fixedCategoryIds,
+                                activeSubMatchers = activeSubMatchers,
+                                installmentMatchers = installmentMatchers,
+                                metadata = entityMetadata["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"],
+                            )
+                        }
                         .sumOf { it.amountCents }
                 }
                 .filter { it > 0L }
@@ -480,15 +524,35 @@ object FinancialAnalytics {
         creditBills: List<OpenFinanceCreditBill> = emptyList(),
         selectedMonth: YearMonth = FinancialCycle.cycleMonthForDate(today, FinancialCycleConfig()),
         cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
+        selectedMonthSchedules: List<PaymentScheduleItem> = emptyList(),
+        installments: List<InstallmentPlan> = emptyList(),
+        subscriptions: List<Subscription> = emptyList(),
+        entityMetadata: Map<String, OpenFinanceEntityMetadata> = emptyMap(),
+        cardLookupExpenses: List<Expense> = expenses,
     ): List<OpenCardBillSummary> {
         val (cycleStart, cycleEnd) = FinancialCycle.bounds(selectedMonth, cycleConfig)
-        val creditAccountByCardId =
+        val activeCycleMonth = FinancialCycle.cycleMonthForDate(today, cycleConfig)
+        val isFutureMonth = selectedMonth > activeCycleMonth
+        val creditAccounts =
             openFinanceAccounts
                 .filter { it.enabled && it.type == OpenFinanceAccountType.CREDIT && it.mappedCreditCardId != null }
-                .associateBy { it.mappedCreditCardId!! }
+        val creditAccountByCardId = creditAccounts.associateBy { it.mappedCreditCardId!! }
         val billsByAccountId = creditBills.groupBy { it.accountId }
         val activeCards = cards.filter { it.active }
         val cardNameCounts = activeCards.groupingBy { normalizeTransactionText(it.name) }.eachCount()
+        val projectedByCardId =
+            if (isFutureMonth && selectedMonthSchedules.isNotEmpty()) {
+                computeProjectedCardSchedules(
+                    selectedMonthSchedules = selectedMonthSchedules,
+                    installments = installments,
+                    subscriptions = subscriptions,
+                    creditAccounts = creditAccounts,
+                    entityMetadata = entityMetadata,
+                    cardLookupExpenses = cardLookupExpenses,
+                )
+            } else {
+                emptyMap()
+            }
 
         return activeCards.map { card ->
             val linkedAccount = creditAccountByCardId[card.id]
@@ -520,13 +584,22 @@ object FinancialAnalytics {
                     }
                     .sumOf { it.amountCents }
 
+            val openBillAmount = matchedBill?.totalAmountCents?.takeIf { it > 0L }
+            val (projectedCents, projectedCount) =
+                if (isFutureMonth && openBillAmount == null) {
+                    projectedByCardId[card.id] ?: (0L to 0)
+                } else {
+                    0L to 0
+                }
+
             val hasScheduleEvidence =
                 matchedBill != null ||
                     latestBill != null ||
                     linkedAccount == null ||
                     linkedAccount.creditClosingDay != null ||
                     linkedAccount.creditDueDay != null ||
-                    cycleSpend > 0L
+                    cycleSpend > 0L ||
+                    projectedCents > 0L
 
             val billDueDate: LocalDate? =
                 when {
@@ -564,7 +637,6 @@ object FinancialAnalytics {
                 matchedBill?.hasFullPaymentFlag == true ||
                     windowPayments.any { it.valueType.equals("FULL_PAYMENT", ignoreCase = true) }
 
-            val openBillAmount = matchedBill?.totalAmountCents?.takeIf { it > 0L }
             val referenceAmount = openBillAmount ?: cycleSpend
             val zeroedClosedBill =
                 matchedBill != null &&
@@ -605,9 +677,230 @@ object FinancialAnalytics {
                 dueDate = billDueDate,
                 paidAmountCents = paidInWindowCents,
                 isPaid = isPaid,
+                projectedScheduleCents = projectedCents,
+                projectedItemsCount = projectedCount,
             )
         }
     }
+
+    private data class CommitmentMatcher(
+        val canonicalKey: String,
+        val normalizedName: String,
+        val strongTokens: Set<String>,
+        val amountCents: Long,
+    ) {
+        companion object {
+            fun from(
+                name: String,
+                amountCents: Long,
+            ): CommitmentMatcher {
+                val canonical = MerchantCleaner.canonicalMerchantKey(name)
+                val normalized = normalizeTransactionText(name)
+                val tokens =
+                    normalized
+                        .split(' ')
+                        .filter { it.length >= 4 && it !in GENERIC_COMMITMENT_TOKENS }
+                        .toSet()
+                return CommitmentMatcher(canonical, normalized, tokens, amountCents)
+            }
+        }
+    }
+
+    private fun isFixedOrInstallmentExpense(
+        expense: Expense,
+        fixedCategoryIds: Set<String>,
+        activeSubMatchers: List<CommitmentMatcher>,
+        installmentMatchers: List<CommitmentMatcher>,
+        metadata: OpenFinanceEntityMetadata?,
+    ): Boolean {
+        if (expense.scheduleItemId != null) return true
+        if (expense.recurrenceType != RecurrenceType.ONE_TIME) return true
+        if (expense.categoryId in fixedCategoryIds) return true
+        if (metadata?.installmentNumber != null || metadata?.totalInstallments != null) return true
+
+        val rawDesc = metadata?.descriptionRaw ?: expense.displayDescription().orEmpty()
+        val displayDesc = expense.displayDescription().orEmpty()
+        if (OpenFinanceTransactionMapper.parseInstallmentFraction(rawDesc) != null ||
+            OpenFinanceTransactionMapper.parseInstallmentFraction(displayDesc) != null
+        ) {
+            return true
+        }
+
+        val expCanonical = MerchantCleaner.canonicalMerchantKey(rawDesc.ifBlank { displayDesc })
+        val expNorm = normalizeTransactionText("$rawDesc $displayDesc")
+        val matchesInstallment =
+            installmentMatchers.any { matcher ->
+                val tol = maxOf(500L, (matcher.amountCents * 15L) / 100L)
+                abs(expense.amountCents - matcher.amountCents) <= tol &&
+                    matchesCommitmentName(expCanonical, expNorm, matcher)
+            }
+        if (matchesInstallment) return true
+
+        return activeSubMatchers.any { matcher ->
+            val tol = maxOf(1_000L, (matcher.amountCents * 40L) / 100L)
+            abs(expense.amountCents - matcher.amountCents) <= tol &&
+                matchesCommitmentName(expCanonical, expNorm, matcher)
+        }
+    }
+
+    private fun computeProjectedCardSchedules(
+        selectedMonthSchedules: List<PaymentScheduleItem>,
+        installments: List<InstallmentPlan>,
+        subscriptions: List<Subscription>,
+        creditAccounts: List<OpenFinanceAccount>,
+        entityMetadata: Map<String, OpenFinanceEntityMetadata>,
+        cardLookupExpenses: List<Expense>,
+    ): Map<String, Pair<Long, Int>> {
+        val activeInstallmentsById = installments.filter { it.active }.associateBy { it.id }
+        val activeSubsById = subscriptions.filter { it.active }.associateBy { it.id }
+        val sortedLookupExpenses = cardLookupExpenses.sortedByDescending { it.occurredAt }
+        val totals = mutableMapOf<String, Pair<Long, Int>>()
+
+        selectedMonthSchedules
+            .filter { it.status == ScheduleStatus.DUE && it.amountCents > 0L }
+            .forEach { sched ->
+                val cardId =
+                    when (sched.kind) {
+                        ScheduleKind.INSTALLMENT -> {
+                            val plan = activeInstallmentsById[sched.refId] ?: return@forEach
+                            resolveCommitmentCreditCardId(
+                                entityKind = OpenFinanceEntityKind.INSTALLMENT,
+                                refId = plan.id,
+                                commitmentName = plan.name,
+                                amountCents = sched.amountCents,
+                                creditAccounts = creditAccounts,
+                                entityMetadata = entityMetadata,
+                                sortedLookupExpenses = sortedLookupExpenses,
+                            )
+                        }
+                        ScheduleKind.SUBSCRIPTION -> {
+                            val sub = activeSubsById[sched.refId] ?: return@forEach
+                            resolveCommitmentCreditCardId(
+                                entityKind = null,
+                                refId = sub.id,
+                                commitmentName = sub.name,
+                                amountCents = sched.amountCents,
+                                creditAccounts = creditAccounts,
+                                entityMetadata = entityMetadata,
+                                sortedLookupExpenses = sortedLookupExpenses,
+                            )
+                        }
+                    } ?: return@forEach
+
+                val prev = totals[cardId] ?: (0L to 0)
+                totals[cardId] = (prev.first + sched.amountCents) to (prev.second + 1)
+            }
+        return totals
+    }
+
+    private fun resolveCommitmentCreditCardId(
+        entityKind: OpenFinanceEntityKind?,
+        refId: String,
+        commitmentName: String,
+        amountCents: Long,
+        creditAccounts: List<OpenFinanceAccount>,
+        entityMetadata: Map<String, OpenFinanceEntityMetadata>,
+        sortedLookupExpenses: List<Expense>,
+    ): String? {
+        val meta = entityKind?.let { entityMetadata["${it.name}:$refId"] }
+        if (meta != null) {
+            val digits = meta.cardLastDigits?.filter(Char::isDigit)?.takeLast(4)?.takeIf { it.length == 4 }
+            if (digits != null) {
+                val byDigits =
+                    creditAccounts.firstOrNull { acc ->
+                        acc.number?.filter(Char::isDigit)?.takeLast(4) == digits
+                    }
+                if (byDigits?.mappedCreditCardId != null) return byDigits.mappedCreditCardId
+            }
+            val metaInst = meta.institutionName?.let(::normalizeTransactionText)
+            val metaAcc = meta.accountName?.let(::normalizeTransactionText)
+            if (!metaInst.isNullOrBlank() && !metaAcc.isNullOrBlank()) {
+                val byName =
+                    creditAccounts.firstOrNull { acc ->
+                        normalizeTransactionText(acc.institutionName) == metaInst &&
+                            normalizeTransactionText(acc.name) == metaAcc
+                    }
+                if (byName?.mappedCreditCardId != null) return byName.mappedCreditCardId
+            }
+        }
+
+        val matcher = CommitmentMatcher.from(commitmentName, amountCents)
+        val tol = maxOf(500L, (amountCents * 25L) / 100L)
+        val latestMatch =
+            sortedLookupExpenses.firstOrNull { exp ->
+                abs(exp.amountCents - amountCents) <= tol &&
+                    run {
+                        val expMeta = entityMetadata["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"]
+                        val raw = expMeta?.descriptionRaw ?: exp.displayDescription().orEmpty()
+                        val disp = exp.displayDescription().orEmpty()
+                        matchesCommitmentName(
+                            expCanonical = MerchantCleaner.canonicalMerchantKey(raw.ifBlank { disp }),
+                            expNorm = normalizeTransactionText("$raw $disp"),
+                            matcher = matcher,
+                        )
+                    }
+            }
+        return if (latestMatch?.paymentMethod == PaymentMethod.CREDIT) {
+            latestMatch.creditCardId
+        } else {
+            null
+        }
+    }
+
+    private fun matchesCommitmentName(
+        expCanonical: String,
+        expNorm: String,
+        matcher: CommitmentMatcher,
+    ): Boolean {
+        if (expCanonical.length >= 3 && matcher.canonicalKey.length >= 3 &&
+            (
+                expCanonical == matcher.canonicalKey ||
+                    expCanonical.contains(matcher.canonicalKey) ||
+                    matcher.canonicalKey.contains(expCanonical)
+            )
+        ) {
+            return true
+        }
+        if (expNorm.length >= 4 && matcher.normalizedName.length >= 4 &&
+            (expNorm.contains(matcher.normalizedName) || matcher.normalizedName.contains(expNorm))
+        ) {
+            return true
+        }
+        if (matcher.strongTokens.isNotEmpty()) {
+            val expTokens = expNorm.split(' ').filter { it.length >= 4 && it !in GENERIC_COMMITMENT_TOKENS }.toSet()
+            if (expTokens.any { it in matcher.strongTokens }) return true
+        }
+        return false
+    }
+
+    private val GENERIC_COMMITMENT_TOKENS =
+        setOf(
+            "pagamento",
+            "compra",
+            "debito",
+            "credito",
+            "transferencia",
+            "recebida",
+            "enviada",
+            "enviado",
+            "fatura",
+            "conta",
+            "mensal",
+            "assinatura",
+            "subscription",
+            "premium",
+            "parcela",
+            "google",
+            "apple",
+            "brasil",
+            "servicos",
+            "ltda",
+            "pagamentos",
+            "instituicao",
+            "banco",
+            "loja",
+            "lojas",
+        )
 
     private fun resolveDueDateInCycle(
         selectedMonth: YearMonth,
