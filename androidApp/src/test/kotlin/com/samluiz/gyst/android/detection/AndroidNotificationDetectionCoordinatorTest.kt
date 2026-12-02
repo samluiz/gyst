@@ -213,7 +213,48 @@ class AndroidNotificationDetectionCoordinatorTest {
             assertNotNull(requestedPermission)
         }
 
-    private fun createFixture(scope: TestScope): CoordinatorFixture {
+    @Test
+    fun `open finance mode suppresses legacy suggestions cancels stale alerts and triggers realtime sync`() =
+        runTest {
+            var realtimeTriggerCount = 0
+            val fixture =
+                createFixture(
+                    scope = this,
+                    onOpenFinanceRealtimeSignal = { realtimeTriggerCount++ },
+                )
+            fixture.enableBankDetection()
+
+            // First create a legacy suggestion while still in MANUAL mode
+            fixture.coordinator.onPosted(bankPurchaseEnvelope(key = "manual-1", notificationId = 1))
+            advanceUntilIdle()
+            assertEquals(1, fixture.notifier.notified.size)
+            val legacyId = fixture.coordinator.state.value.pendingSuggestions.single().id
+
+            // Switch to Open Finance mode -> refreshes cancel legacy alerts
+            fixture.settings.setString("app.ledger_mode", "OPEN_FINANCE")
+            fixture.coordinator.refresh()
+            assertTrue(legacyId in fixture.notifier.cancelled)
+
+            // Subsequent bank notification must NOT create a suggestion or notify legacy review,
+            // and MUST fire the Open Finance realtime refresh hook instead.
+            fixture.coordinator.onPosted(
+                bankPurchaseEnvelope(
+                    key = "of-live-2",
+                    notificationId = 2,
+                    text = "Compra aprovada no PIX de R$ 85,00 em Restaurante Novo",
+                ),
+            )
+            advanceUntilIdle()
+
+            assertEquals(1, fixture.coordinator.state.value.pendingSuggestions.size)
+            assertEquals(1, fixture.notifier.notified.size)
+            assertEquals(1, realtimeTriggerCount)
+        }
+
+    private fun createFixture(
+        scope: TestScope,
+        onOpenFinanceRealtimeSignal: (suspend () -> Unit)? = null,
+    ): CoordinatorFixture {
         val settings = InMemorySettingsRepository()
         val monitored = InMemoryMonitoredApplicationRepository()
         val candidates = InMemoryCandidateRepository()
@@ -243,6 +284,7 @@ class AndroidNotificationDetectionCoordinatorTest {
                 permissionGateway = permissions,
                 applicationCatalog = catalog,
                 notifier = notifier,
+                onOpenFinanceRealtimeSignal = onOpenFinanceRealtimeSignal,
                 candidateFactory = NotificationCandidateFactory(TimeZone.UTC),
                 scope = scope,
             )

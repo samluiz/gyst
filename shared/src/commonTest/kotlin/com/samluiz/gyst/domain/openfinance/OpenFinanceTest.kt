@@ -2253,6 +2253,253 @@ class OpenFinanceTest {
         assertEquals(YearMonth(2026, 12), detected.first().startYearMonth)
         assertEquals(YearMonth(2027, 9), detected.first().endYearMonth)
     }
+
+    @Test
+    fun incrementalSyncEmitsActivityEventsWithoutDuplicatesAndSkipsInitialOrRebuildSpam() =
+        runTest {
+            val capturedBatches = mutableListOf<List<OpenFinanceActivityEvent>>()
+            val recordingNotifier =
+                object : OpenFinanceActivityNotifier {
+                    override suspend fun notifyEvents(events: List<OpenFinanceActivityEvent>) {
+                        capturedBatches += events
+                    }
+                }
+            var nuBankBalance = 100_000L
+            var itauBankBalance = 200_000L
+            var refreshCalls = 0
+            var currentTxs =
+                listOf(
+                    OpenFinanceTransaction(
+                        externalId = "tx-initial-1",
+                        accountId = "acc-nu-bank",
+                        itemId = "item-nu",
+                        institutionName = "Nubank",
+                        accountType = OpenFinanceAccountType.BANK,
+                        date = LocalDate(2026, 12, 1),
+                        description = "Supermercado Inicial",
+                        amountCents = 12_000L,
+                        direction = OpenFinanceDirection.DEBIT,
+                        operationType = "CARTAO_DEBITO",
+                    ),
+                )
+            val dynamicProvider =
+                object : OpenFinanceProvider {
+                    override val id: OpenFinanceProviderId = OpenFinanceProviderId.PLUGGY
+
+                    override suspend fun authenticate(
+                        clientId: String,
+                        clientSecret: String,
+                    ): String = "api-key"
+
+                    override suspend fun requestItemRefresh(
+                        apiKey: String,
+                        itemId: String,
+                    ) {
+                        refreshCalls++
+                    }
+
+                    override suspend fun fetchItem(
+                        apiKey: String,
+                        itemId: String,
+                    ): OpenFinanceItemInfo =
+                        if (itemId == "item-nu") {
+                            OpenFinanceItemInfo("item-nu", "Nubank", "UPDATED")
+                        } else {
+                            OpenFinanceItemInfo("item-itau", "Itaú", "UPDATED")
+                        }
+
+                    override suspend fun fetchAccounts(
+                        apiKey: String,
+                        item: OpenFinanceItemInfo,
+                    ): List<OpenFinanceAccount> =
+                        if (item.itemId == "item-nu") {
+                            listOf(
+                                OpenFinanceAccount(
+                                    id = "acc-nu-bank",
+                                    itemId = "item-nu",
+                                    institutionName = "Nubank",
+                                    name = "Nu Conta",
+                                    type = OpenFinanceAccountType.BANK,
+                                    balanceCents = nuBankBalance,
+                                    ownerName = "MARIA DEMO",
+                                ),
+                                OpenFinanceAccount(
+                                    id = "acc-nu-card",
+                                    itemId = "item-nu",
+                                    institutionName = "Nubank",
+                                    name = "Nubank Gold",
+                                    type = OpenFinanceAccountType.CREDIT,
+                                    creditClosingDay = 26,
+                                    creditDueDay = 3,
+                                ),
+                            )
+                        } else {
+                            listOf(
+                                OpenFinanceAccount(
+                                    id = "acc-itau-bank",
+                                    itemId = "item-itau",
+                                    institutionName = "Itaú",
+                                    name = "Itaú Conta",
+                                    type = OpenFinanceAccountType.BANK,
+                                    balanceCents = itauBankBalance,
+                                    ownerName = "MARIA DEMO",
+                                ),
+                            )
+                        }
+
+                    override suspend fun fetchTransactions(
+                        apiKey: String,
+                        account: OpenFinanceAccount,
+                        fromDate: LocalDate?,
+                        toDate: LocalDate,
+                    ): List<OpenFinanceTransaction> = currentTxs.filter { it.accountId == account.id }
+                }
+
+            var clockSeconds = Instant.parse("2026-12-02T12:00:00Z").epochSeconds
+            var nextId = 1
+            val service =
+                DefaultOpenFinanceSyncService(
+                    provider = dynamicProvider,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = InMemorySettingsRepository(),
+                    openFinanceRepository = InMemoryOpenFinanceRepository(),
+                    categoryRepository =
+                        InMemoryCategoryRepository(
+                            listOf(Category("cat-other", "Outros", CategoryType.VARIABLE)),
+                        ),
+                    creditCardRepository = InMemoryCreditCardRepository(emptyList()),
+                    expenseRepository = InMemoryExpenseRepository(),
+                    incomeRepository = InMemoryIncomeRepository(),
+                    scheduleRepository = InMemoryScheduleRepository(),
+                    subscriptionRepository = InMemorySubscriptionRepository(),
+                    installmentRepository = InMemoryInstallmentRepository(),
+                    activityNotifier = recordingNotifier,
+                    now = { Instant.fromEpochSeconds(clockSeconds) },
+                    idFactory = { prefix -> "${prefix}_${nextId++}" },
+                )
+
+            assertTrue(
+                service.saveConfigAndDiscoverAccounts(
+                    clientId = "cid",
+                    clientSecret = "csec",
+                    itemIds = listOf("item-nu", "item-itau"),
+                    autoImportWithoutReview = true,
+                    liveAutoSyncEnabled = true,
+                ),
+            )
+            // 1) Initial baseline sync must emit ZERO notifications (never spam existing history)
+            assertTrue(service.syncNow(forceRefreshUpstream = false, fullHistory = false, silent = false))
+            assertTrue(capturedBatches.isEmpty())
+
+            // 2) Incremental sync with new purchase, Pix transfer out, income + balance up, refund,
+            //    internal transfer pair, pure balance increase on Itaú, and an old >7d backfill
+            nuBankBalance = 150_000L
+            itauBankBalance = 235_000L
+            currentTxs =
+                currentTxs +
+                listOf(
+                    OpenFinanceTransaction(
+                        externalId = "tx-new-card",
+                        accountId = "acc-nu-card",
+                        itemId = "item-nu",
+                        institutionName = "Nubank",
+                        accountType = OpenFinanceAccountType.CREDIT,
+                        date = LocalDate(2026, 12, 2),
+                        purchaseDate = LocalDate(2026, 12, 2),
+                        description = "Cafeteria Central",
+                        amountCents = 2_450L,
+                        direction = OpenFinanceDirection.DEBIT,
+                    ),
+                    OpenFinanceTransaction(
+                        externalId = "tx-new-pix-out",
+                        accountId = "acc-nu-bank",
+                        itemId = "item-nu",
+                        institutionName = "Nubank",
+                        accountType = OpenFinanceAccountType.BANK,
+                        date = LocalDate(2026, 12, 2),
+                        description = "Pix enviado Padaria Sol",
+                        amountCents = 4_500L,
+                        direction = OpenFinanceDirection.DEBIT,
+                        operationType = "PIX",
+                    ),
+                    OpenFinanceTransaction(
+                        externalId = "tx-new-income",
+                        accountId = "acc-nu-bank",
+                        itemId = "item-nu",
+                        institutionName = "Nubank",
+                        accountType = OpenFinanceAccountType.BANK,
+                        date = LocalDate(2026, 12, 2),
+                        description = "Pix recebido Cliente Freelance",
+                        amountCents = 50_000L,
+                        direction = OpenFinanceDirection.CREDIT,
+                        operationType = "PIX",
+                    ),
+                    OpenFinanceTransaction(
+                        externalId = "tx-new-refund",
+                        accountId = "acc-nu-card",
+                        itemId = "item-nu",
+                        institutionName = "Nubank",
+                        accountType = OpenFinanceAccountType.CREDIT,
+                        date = LocalDate(2026, 12, 2),
+                        purchaseDate = LocalDate(2026, 12, 2),
+                        description = "Estorno Loja Online",
+                        amountCents = 8_990L,
+                        direction = OpenFinanceDirection.CREDIT,
+                    ),
+                    OpenFinanceTransaction(
+                        externalId = "tx-old-backfill",
+                        accountId = "acc-nu-bank",
+                        itemId = "item-nu",
+                        institutionName = "Nubank",
+                        accountType = OpenFinanceAccountType.BANK,
+                        date = LocalDate(2026, 11, 10),
+                        description = "Compra Antiga",
+                        amountCents = 9_900L,
+                        direction = OpenFinanceDirection.DEBIT,
+                    ),
+                )
+            assertTrue(service.syncNow(forceRefreshUpstream = false, fullHistory = false, silent = true))
+            assertEquals(1, capturedBatches.size)
+            val events = capturedBatches.single()
+            assertEquals(
+                setOf(
+                    OpenFinanceActivityEventKind.EXPENSE,
+                    OpenFinanceActivityEventKind.TRANSFER_OUT,
+                    OpenFinanceActivityEventKind.INCOME,
+                    OpenFinanceActivityEventKind.REFUND,
+                    OpenFinanceActivityEventKind.BALANCE_INCREASE,
+                ),
+                events.map { it.kind }.toSet(),
+            )
+            // Income on Nubank attaches updated balance and suppresses redundant BALANCE_INCREASE on Nubank
+            val incomeEvent = events.first { it.kind == OpenFinanceActivityEventKind.INCOME }
+            assertEquals(50_000L, incomeEvent.amountCents)
+            assertEquals(150_000L, incomeEvent.newBalanceCents)
+            // Pure balance jump on Itaú (+R$ 350,00) emits BALANCE_INCREASE
+            val balanceEvent = events.first { it.kind == OpenFinanceActivityEventKind.BALANCE_INCREASE }
+            assertEquals("Itaú", balanceEvent.institutionName)
+            assertEquals(35_000L, balanceEvent.amountCents)
+            assertEquals(235_000L, balanceEvent.newBalanceCents)
+            // Old transaction (> 7 days) must NOT notify
+            assertFalse(events.any { it.id.contains("tx-old-backfill") })
+
+            // 3) Re-syncing identical state emits ZERO duplicate notifications
+            assertTrue(service.syncNow(forceRefreshUpstream = false, fullHistory = false, silent = true))
+            assertEquals(1, capturedBatches.size)
+
+            // 4) Full rebuild emits ZERO notifications
+            assertTrue(service.rebuildLedgerFromOpenFinance())
+            assertEquals(1, capturedBatches.size)
+
+            // 5) Throttled triggerUpstreamRefresh fires once and throttles immediate repeats
+            val beforeTrigger = refreshCalls
+            assertTrue(service.triggerUpstreamRefresh(minIntervalSeconds = 90L))
+            assertEquals(beforeTrigger + 2, refreshCalls)
+            assertFalse(service.triggerUpstreamRefresh(minIntervalSeconds = 90L))
+            clockSeconds += 100L
+            assertTrue(service.triggerUpstreamRefresh(minIntervalSeconds = 90L))
+            assertEquals(beforeTrigger + 4, refreshCalls)
+        }
 }
 
 private class FakeOpenFinanceProvider : OpenFinanceProvider {

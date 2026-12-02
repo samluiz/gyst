@@ -2,6 +2,7 @@ package com.samluiz.gyst.presentation
 
 import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.openfinance.LedgerMode
+import com.samluiz.gyst.domain.openfinance.OpenFinanceSettingKeys
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.repository.ExpenseRepository
 import com.samluiz.gyst.domain.repository.SettingsRepository
@@ -111,7 +112,7 @@ internal class StoreOpenFinanceActions(
     }
 
     companion object {
-        const val KEY_LEDGER_MODE = "app.ledger_mode"
+        const val KEY_LEDGER_MODE = OpenFinanceSettingKeys.LEDGER_MODE
 
         fun parseLedgerMode(raw: String?): LedgerMode =
             when (raw?.uppercase()) {

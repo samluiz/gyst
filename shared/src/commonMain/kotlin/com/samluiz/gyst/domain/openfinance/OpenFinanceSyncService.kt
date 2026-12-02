@@ -107,6 +107,12 @@ interface OpenFinanceSyncService {
     /** Runs a throttled silent sync when live auto-sync is enabled. */
     suspend fun syncIfLiveEnabled(minIntervalSeconds: Long = 300L): Boolean
 
+    /**
+     * Requests a throttled upstream refresh on all configured Open Finance items so the provider
+     * fetches fresh bank transactions before the next incremental sync pulls them.
+     */
+    suspend fun triggerUpstreamRefresh(minIntervalSeconds: Long = 90L): Boolean = false
+
     fun toggleReviewItem(externalId: String)
 
     fun setAllReviewItemsSelected(selected: Boolean)

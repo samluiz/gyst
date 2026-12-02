@@ -3,8 +3,11 @@ package com.samluiz.gyst.android
 import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -31,7 +34,16 @@ class OpenFinanceSyncWorker(
             }
 
             val revisionBefore = openFinance.importRevision.value
-            openFinance.syncIfLiveEnabled(minIntervalSeconds = MIN_BACKGROUND_INTERVAL_SECONDS)
+            val mode = inputData.getString(KEY_SYNC_MODE) ?: MODE_PERIODIC
+            if (mode == MODE_REALTIME_TRIGGER) {
+                openFinance.syncNow(
+                    forceRefreshUpstream = false,
+                    fullHistory = false,
+                    silent = true,
+                )
+            } else {
+                openFinance.syncIfLiveEnabled(minIntervalSeconds = MIN_BACKGROUND_INTERVAL_SECONDS)
+            }
 
             if (openFinance.importRevision.value > revisionBefore) {
                 val sheets = koin.getOrNull<GoogleSheetsSyncService>()
@@ -59,27 +71,50 @@ class OpenFinanceSyncWorker(
 
     companion object {
         private const val TAG = "OpenFinanceSyncWorker"
-        private const val UNIQUE_WORK_NAME = "gyst_open_finance_periodic_sync"
-        private const val REPEAT_INTERVAL_HOURS = 2L
-        private const val MIN_BACKGROUND_INTERVAL_SECONDS = 3600L
+        private const val UNIQUE_PERIODIC_WORK_NAME = "gyst_open_finance_periodic_sync"
+        private const val UNIQUE_REALTIME_WORK_NAME = "gyst_open_finance_realtime_sync"
+        private const val KEY_SYNC_MODE = "sync_mode"
+        private const val MODE_PERIODIC = "periodic"
+        private const val MODE_REALTIME_TRIGGER = "realtime_trigger"
+        private const val REPEAT_INTERVAL_MINUTES = 15L
+        private const val MIN_BACKGROUND_INTERVAL_SECONDS = 300L
+        private const val REALTIME_PULL_DELAY_SECONDS = 45L
         private const val MAX_RETRIES = 2
 
         fun schedulePeriodicSync(context: Context) {
             val constraints =
                 Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
-                    .setRequiresBatteryNotLow(true)
                     .build()
             val request =
                 PeriodicWorkRequestBuilder<OpenFinanceSyncWorker>(
-                    REPEAT_INTERVAL_HOURS,
-                    TimeUnit.HOURS,
+                    REPEAT_INTERVAL_MINUTES,
+                    TimeUnit.MINUTES,
                 )
                     .setConstraints(constraints)
+                    .setInputData(Data.Builder().putString(KEY_SYNC_MODE, MODE_PERIODIC).build())
                     .build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                UNIQUE_WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                UNIQUE_PERIODIC_WORK_NAME,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                request,
+            )
+        }
+
+        fun enqueueRealtimeSync(context: Context) {
+            val constraints =
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+            val request =
+                OneTimeWorkRequestBuilder<OpenFinanceSyncWorker>()
+                    .setConstraints(constraints)
+                    .setInitialDelay(REALTIME_PULL_DELAY_SECONDS, TimeUnit.SECONDS)
+                    .setInputData(Data.Builder().putString(KEY_SYNC_MODE, MODE_REALTIME_TRIGGER).build())
+                    .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                UNIQUE_REALTIME_WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
                 request,
             )
         }

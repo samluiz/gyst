@@ -1477,7 +1477,7 @@ private val ptBr =
                 autoImportTitle = "Importar direto sem revisão",
                 autoImportHint = "Lança automaticamente despesas e entradas novas (ignorando duplicadas e pagamento de fatura).",
                 liveSyncTitle = "Atualizar em tempo real",
-                liveSyncHint = "Sincroniza ao abrir o app e a cada 3 min enquanto aberto.",
+                liveSyncHint = "Sincroniza em segundo plano (a cada 15 min e ao abrir) e avisa sobre novas compras, Pix, receitas e saldo.",
                 connectedAccounts = "Contas conectadas",
                 accountsCount = "{count} contas ativas",
                 accountTypeBank = "Conta",
@@ -2269,7 +2269,9 @@ private val enUs =
                 autoImportTitle = "Import directly without review",
                 autoImportHint = "Automatically saves new expenses and inflows while skipping duplicates and bill-payment noise.",
                 liveSyncTitle = "Keep updated in real time",
-                liveSyncHint = "Syncs on app open/resume and every 3 minutes while open.",
+                liveSyncHint =
+                    "Syncs in the background (every 15 min and on open) and notifies you of " +
+                        "new purchases, transfers, income, and balance updates.",
                 connectedAccounts = "Connected accounts",
                 accountsCount = "{count} active accounts",
                 accountTypeBank = "Bank",

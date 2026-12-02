@@ -12,4 +12,23 @@
     <string name="transaction_detected_review_action">Revisar</string>
     <string name="notification_access_explanation">O acesso às notificações permite que o Gyst examine apenas as notificações dos aplicativos financeiros que você autorizar e crie sugestões de transação para revisão.</string>
     <string name="post_notifications_explanation">A permissão de notificações permite que o Gyst avise quando uma transação detectada estiver pronta para revisão. A detecção ainda pode salvar sugestões se essa permissão for negada.</string>
+    <string name="open_finance_activity_channel_name">Movimentações do Open Finance</string>
+    <string name="open_finance_activity_channel_description">Avisos em tempo real quando novas compras, transferências, receitas, estornos ou aumentos de saldo forem sincronizados pelo Open Finance.</string>
+    <string name="open_finance_activity_public_title">Gyst • Open Finance</string>
+    <string name="open_finance_activity_public_body">Nova movimentação sincronizada pelo Open Finance.</string>
+    <string name="open_finance_notif_expense_title">Nova compra • %1$s</string>
+    <string name="open_finance_notif_expense_body">%1$s em %2$s</string>
+    <string name="open_finance_notif_transfer_out_title">Transferência enviada • %1$s</string>
+    <string name="open_finance_notif_transfer_out_body">%1$s — %2$s</string>
+    <string name="open_finance_notif_income_title">Nova receita • %1$s</string>
+    <string name="open_finance_notif_income_body">%1$s — %2$s</string>
+    <string name="open_finance_notif_income_body_with_balance">%1$s — %2$s • Saldo: %3$s</string>
+    <string name="open_finance_notif_refund_title">Estorno recebido • %1$s</string>
+    <string name="open_finance_notif_refund_body">%1$s — %2$s</string>
+    <string name="open_finance_notif_internal_title">Transferência entre contas</string>
+    <string name="open_finance_notif_internal_body">%1$s movimentados entre suas contas</string>
+    <string name="open_finance_notif_balance_up_title">Saldo aumentou • %1$s</string>
+    <string name="open_finance_notif_balance_up_body">+%1$s • Saldo atual: %2$s</string>
+    <string name="open_finance_notif_batch_title">%1$d novas movimentações no Open Finance</string>
+    <string name="open_finance_notif_batch_more">+%1$d mais</string>
 </resources>

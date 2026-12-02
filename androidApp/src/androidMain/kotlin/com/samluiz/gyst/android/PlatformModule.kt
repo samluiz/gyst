@@ -16,10 +16,13 @@ import com.samluiz.gyst.android.detection.DetectedTransactionNotificationSink
 import com.samluiz.gyst.android.detection.DetectedTransactionNotifier
 import com.samluiz.gyst.android.detection.DetectionPermissionController
 import com.samluiz.gyst.android.detection.InstalledApplicationSource
+import com.samluiz.gyst.android.openfinance.AndroidOpenFinanceActivityNotifier
 import com.samluiz.gyst.data.repository.DatabaseRuntimeController
 import com.samluiz.gyst.data.repository.SqlDriverFactory
 import com.samluiz.gyst.db.GystDatabase
 import com.samluiz.gyst.domain.importer.StatementFilePickerService
+import com.samluiz.gyst.domain.openfinance.OpenFinanceActivityNotifier
+import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
 import com.samluiz.gyst.domain.service.AppUpdateService
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
@@ -60,6 +63,8 @@ fun androidPlatformModule(context: Context): org.koin.core.module.Module {
         single<InstalledApplicationSource> { get<AndroidInstalledApplicationCatalog>() }
         single { DetectedTransactionNotifier(context.applicationContext) }
         single<DetectedTransactionNotificationSink> { get<DetectedTransactionNotifier>() }
+        single { AndroidOpenFinanceActivityNotifier(context.applicationContext) }
+        single<OpenFinanceActivityNotifier> { get<AndroidOpenFinanceActivityNotifier>() }
         single {
             AndroidNotificationDetectionCoordinator(
                 settingsRepository = get(),
@@ -72,6 +77,17 @@ fun androidPlatformModule(context: Context): org.koin.core.module.Module {
                 applicationCatalog = get(),
                 notifier = get(),
                 expenseRepository = get(),
+                onOpenFinanceRealtimeSignal = {
+                    val ofService = getOrNull<OpenFinanceSyncService>()
+                    if (ofService != null) {
+                        ofService.initialize()
+                        val cfg = ofService.state.value.config
+                        if (cfg.isConfigured && cfg.liveAutoSyncEnabled) {
+                            ofService.triggerUpstreamRefresh()
+                            OpenFinanceSyncWorker.enqueueRealtimeSync(context.applicationContext)
+                        }
+                    }
+                },
             )
         }
         single<AutomaticTransactionDetectionService> { get<AndroidNotificationDetectionCoordinator>() }

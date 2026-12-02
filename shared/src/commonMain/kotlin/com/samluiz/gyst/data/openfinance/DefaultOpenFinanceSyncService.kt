@@ -25,8 +25,12 @@ import com.samluiz.gyst.domain.model.normalizeTransactionText
 import com.samluiz.gyst.domain.openfinance.BrazilianBankBrand
 import com.samluiz.gyst.domain.openfinance.BrazilianMerchantBrain
 import com.samluiz.gyst.domain.openfinance.MerchantCleaner
+import com.samluiz.gyst.domain.openfinance.NoOpOpenFinanceActivityNotifier
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
+import com.samluiz.gyst.domain.openfinance.OpenFinanceActivityEvent
+import com.samluiz.gyst.domain.openfinance.OpenFinanceActivityEventKind
+import com.samluiz.gyst.domain.openfinance.OpenFinanceActivityNotifier
 import com.samluiz.gyst.domain.openfinance.OpenFinanceConfig
 import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBill
 import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBillPayment
@@ -97,6 +101,7 @@ class DefaultOpenFinanceSyncService(
     private val savingsRepository: SavingsRepository? = null,
     private val createInstallmentPlanUseCase: CreateInstallmentPlanUseCase? = null,
     private val upsertSubscriptionUseCase: UpsertSubscriptionUseCase? = null,
+    private val activityNotifier: OpenFinanceActivityNotifier = NoOpOpenFinanceActivityNotifier,
     private val now: () -> Instant = { Clock.System.now() },
     private val idFactory: (String) -> String = ::id,
 ) : OpenFinanceSyncService {
@@ -391,8 +396,39 @@ class DefaultOpenFinanceSyncService(
         val nowSeconds = now().epochSeconds
         if (nowSeconds - lastAttemptedLiveSyncEpochSeconds < minIntervalSeconds) return false
         lastAttemptedLiveSyncEpochSeconds = nowSeconds
-        return syncNow(forceRefreshUpstream = false, fullHistory = false, silent = true)
+        val lastUpstreamRefresh =
+            settingsRepository.getString(KEY_LAST_UPSTREAM_REFRESH_EPOCH_SEC)?.toLongOrNull() ?: 0L
+        val shouldRefreshUpstream = nowSeconds - lastUpstreamRefresh >= UPSTREAM_REFRESH_INTERVAL_SECONDS
+        if (shouldRefreshUpstream) {
+            settingsRepository.setString(KEY_LAST_UPSTREAM_REFRESH_EPOCH_SEC, nowSeconds.toString())
+        }
+        return syncNow(forceRefreshUpstream = shouldRefreshUpstream, fullHistory = false, silent = true)
     }
+
+    override suspend fun triggerUpstreamRefresh(minIntervalSeconds: Long): Boolean =
+        mutex.withLock {
+            val current = mutableState.value
+            val config = current.config
+            if (!config.isConfigured || !config.liveAutoSyncEnabled) return@withLock false
+            if (current.isSyncing || current.isConnecting) return@withLock false
+            val nowSeconds = now().epochSeconds
+            val lastRefresh =
+                settingsRepository.getString(KEY_LAST_UPSTREAM_REFRESH_EPOCH_SEC)?.toLongOrNull() ?: 0L
+            if (nowSeconds - lastRefresh < minIntervalSeconds) return@withLock false
+            val secret = secretStore.readApiKey(SECRET_SLOT)?.trim()
+            if (config.clientId.isBlank() || secret.isNullOrBlank() || config.itemIds.isEmpty()) {
+                return@withLock false
+            }
+            return@withLock runCatching {
+                val apiKey = obtainApiKey(config.clientId, secret)
+                config.itemIds.forEach { itemId -> provider.requestItemRefresh(apiKey, itemId) }
+                settingsRepository.setString(KEY_LAST_UPSTREAM_REFRESH_EPOCH_SEC, nowSeconds.toString())
+                true
+            }.getOrElse { err ->
+                AppLogger.w(TAG, "Upstream Open Finance refresh failed: ${err.message}")
+                false
+            }
+        }
 
     override suspend fun rebuildLedgerFromOpenFinance(): Boolean {
         val configured = mutableState.value.config.isConfigured
@@ -411,6 +447,7 @@ class DefaultOpenFinanceSyncService(
             )
             settingsRepository.setString(KEY_LAST_SYNCED_AT, "")
             settingsRepository.setString(KEY_CLEANUP_VERSION, "")
+            settingsRepository.setString(KEY_NOTIFIED_EVENT_IDS, "")
             settingsRepository.setString(KEY_AUTO_IMPORT_DIRECT, "true")
             settingsRepository.setString(KEY_LIVE_AUTO_SYNC, "true")
             mutableState.update {
@@ -436,6 +473,11 @@ class DefaultOpenFinanceSyncService(
         mutex.withLock {
             val current = mutableState.value
             val config = current.config
+            val previousLastSyncedAtIso = current.lastSyncedAtIso
+            val previousBankBalancesByAccountId =
+                current.accounts
+                    .filter { it.enabled && it.type == OpenFinanceAccountType.BANK && it.balanceCents != null }
+                    .associate { it.id to (it.balanceCents ?: 0L) }
             val secret = secretStore.readApiKey(SECRET_SLOT)?.trim()
             if (config.clientId.isBlank() || secret.isNullOrBlank()) {
                 if (!silent) {
@@ -736,6 +778,14 @@ class DefaultOpenFinanceSyncService(
                             cycleConfig = cycleConfig,
                             syncedAtIso = syncedAtIso,
                         )
+                    emitActivityNotificationsIfNeeded(
+                        isIncrementalSync = !fullHistory && !previousLastSyncedAtIso.isNullOrBlank(),
+                        reviewItems = reviewItems,
+                        enabledAccounts = enabledAccounts,
+                        accountsById = accountsById,
+                        previousBankBalancesByAccountId = previousBankBalancesByAccountId,
+                        today = today,
+                    )
                     mutableState.update {
                         it.copy(
                             items = resolvedItems,
@@ -2417,6 +2467,140 @@ class DefaultOpenFinanceSyncService(
         }.getOrDefault(emptyList())
     }
 
+    private suspend fun emitActivityNotificationsIfNeeded(
+        isIncrementalSync: Boolean,
+        reviewItems: List<OpenFinanceReviewItem>,
+        enabledAccounts: List<OpenFinanceAccount>,
+        accountsById: Map<String, OpenFinanceAccount>,
+        previousBankBalancesByAccountId: Map<String, Long>,
+        today: LocalDate,
+    ) {
+        if (!isIncrementalSync) return
+        val notifiedIds = loadNotifiedEventIds()
+        val notifiedSet = notifiedIds.toMutableSet()
+        val recentCutoff = today.minus(DatePeriod(days = ACTIVITY_RECENT_LOOKBACK_DAYS))
+        val events = mutableListOf<OpenFinanceActivityEvent>()
+        val accountsWithBalanceExplained = mutableSetOf<String>()
+
+        reviewItems
+            .filter { it.isInternalTransfer && it.transaction.direction == OpenFinanceDirection.CREDIT }
+            .forEach { accountsWithBalanceExplained += it.transaction.accountId }
+
+        reviewItems.forEach { item ->
+            val tx = item.transaction
+            val effectiveActivityDate = tx.purchaseDate ?: tx.date
+            if (effectiveActivityDate < recentCutoff) return@forEach
+            val account = accountsById[tx.accountId]
+            val institution =
+                account?.institutionName?.takeIf(String::isNotBlank)
+                    ?: tx.institutionName.ifBlank { "Open Finance" }
+
+            when {
+                item.selected -> {
+                    val eventId = "tx:${tx.externalId}"
+                    if (eventId in notifiedSet) return@forEach
+                    val kind =
+                        when (item.kind) {
+                            StatementRowKind.REFUND -> OpenFinanceActivityEventKind.REFUND
+                            StatementRowKind.INCOME -> OpenFinanceActivityEventKind.INCOME
+                            StatementRowKind.EXPENSE ->
+                                if (
+                                    item.paymentMethod == PaymentMethod.PIX ||
+                                    item.paymentMethod == PaymentMethod.TRANSFER
+                                ) {
+                                    OpenFinanceActivityEventKind.TRANSFER_OUT
+                                } else {
+                                    OpenFinanceActivityEventKind.EXPENSE
+                                }
+                        }
+                    val attachBalance =
+                        if (
+                            kind == OpenFinanceActivityEventKind.INCOME ||
+                            kind == OpenFinanceActivityEventKind.REFUND
+                        ) {
+                            accountsWithBalanceExplained += tx.accountId
+                            account?.takeIf { it.type == OpenFinanceAccountType.BANK }?.balanceCents
+                        } else {
+                            null
+                        }
+                    events +=
+                        OpenFinanceActivityEvent(
+                            id = eventId,
+                            kind = kind,
+                            title = tx.description,
+                            institutionName = institution,
+                            amountCents = tx.amountCents,
+                            paymentMethod = item.paymentMethod,
+                            occurredAt = effectiveActivityDate,
+                            newBalanceCents = attachBalance,
+                        )
+                    notifiedSet += eventId
+                    notifiedIds += eventId
+                }
+
+                item.isInternalTransfer && tx.direction == OpenFinanceDirection.DEBIT -> {
+                    val eventId = "xfer:${tx.externalId}"
+                    if (eventId in notifiedSet) return@forEach
+                    accountsWithBalanceExplained += tx.accountId
+                    events +=
+                        OpenFinanceActivityEvent(
+                            id = eventId,
+                            kind = OpenFinanceActivityEventKind.INTERNAL_TRANSFER,
+                            title = tx.description,
+                            institutionName = institution,
+                            amountCents = tx.amountCents,
+                            paymentMethod = PaymentMethod.TRANSFER,
+                            occurredAt = effectiveActivityDate,
+                        )
+                    notifiedSet += eventId
+                    notifiedIds += eventId
+                }
+            }
+        }
+
+        enabledAccounts
+            .filter { it.type == OpenFinanceAccountType.BANK && it.balanceCents != null }
+            .forEach { acc ->
+                val prevBalance = previousBankBalancesByAccountId[acc.id] ?: return@forEach
+                val newBalance = acc.balanceCents ?: return@forEach
+                val delta = newBalance - prevBalance
+                if (delta < MIN_BALANCE_INCREASE_ALERT_CENTS) return@forEach
+                if (acc.id in accountsWithBalanceExplained) return@forEach
+                val eventId = "bal:${acc.id}:$newBalance"
+                if (eventId in notifiedSet) return@forEach
+                events +=
+                    OpenFinanceActivityEvent(
+                        id = eventId,
+                        kind = OpenFinanceActivityEventKind.BALANCE_INCREASE,
+                        title = acc.name,
+                        institutionName = acc.institutionName.ifBlank { acc.name },
+                        amountCents = delta,
+                        occurredAt = today,
+                        newBalanceCents = newBalance,
+                    )
+                notifiedSet += eventId
+                notifiedIds += eventId
+            }
+
+        if (events.isEmpty()) return
+        persistNotifiedEventIds(notifiedIds.takeLast(MAX_NOTIFIED_EVENT_IDS))
+        runCatching { activityNotifier.notifyEvents(events) }
+            .onFailure { err ->
+                AppLogger.w(TAG, "Open Finance activity notification skipped: ${err.message}")
+            }
+    }
+
+    private suspend fun loadNotifiedEventIds(): MutableList<String> {
+        val raw = settingsRepository.getString(KEY_NOTIFIED_EVENT_IDS).orEmpty()
+        if (raw.isBlank()) return mutableListOf()
+        return runCatching { json.decodeFromString<List<String>>(raw).toMutableList() }
+            .getOrElse { mutableListOf() }
+    }
+
+    private suspend fun persistNotifiedEventIds(ids: List<String>) {
+        settingsRepository.setString(KEY_NOTIFIED_EVENT_IDS, json.encodeToString(ids))
+    }
+
     private companion object {
         const val TAG = "OpenFinanceSync"
         const val SECRET_SLOT = "open_finance_pluggy_secret"
@@ -2426,6 +2610,8 @@ class DefaultOpenFinanceSyncService(
         const val KEY_AUTO_IMPORT_DIRECT = "openfinance.auto_import_direct"
         const val KEY_LIVE_AUTO_SYNC = "openfinance.live_auto_sync"
         const val KEY_LAST_SYNCED_AT = "openfinance.last_synced_at"
+        const val KEY_LAST_UPSTREAM_REFRESH_EPOCH_SEC = "openfinance.last_upstream_refresh_epoch_sec"
+        const val KEY_NOTIFIED_EVENT_IDS = "openfinance.notified_event_ids_json"
         const val KEY_ITEMS_JSON = "openfinance.items_json"
         const val KEY_ACCOUNTS_JSON = "openfinance.accounts_json"
         const val KEY_CREDIT_BILLS_JSON = "openfinance.credit_bills_json"
@@ -2439,6 +2625,10 @@ class DefaultOpenFinanceSyncService(
         const val CREDIT_INSTALLMENT_LOOKAHEAD_DAYS = 45
         const val BANK_SCHEDULED_LOOKAHEAD_DAYS = 7
         const val MIN_ESSENTIAL_BILL_CENTS = 2_000L
+        const val UPSTREAM_REFRESH_INTERVAL_SECONDS = 15L * 60L
+        const val ACTIVITY_RECENT_LOOKBACK_DAYS = 7
+        const val MIN_BALANCE_INCREASE_ALERT_CENTS = 100L
+        const val MAX_NOTIFIED_EVENT_IDS = 250
     }
 }
 

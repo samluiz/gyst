@@ -8,6 +8,8 @@ import com.samluiz.gyst.data.openfinance.DefaultOpenFinanceSyncService
 import com.samluiz.gyst.data.openfinance.PluggyOpenFinanceClient
 import com.samluiz.gyst.data.repository.*
 import com.samluiz.gyst.data.sync.DefaultGoogleSheetsSyncService
+import com.samluiz.gyst.domain.openfinance.NoOpOpenFinanceActivityNotifier
+import com.samluiz.gyst.domain.openfinance.OpenFinanceActivityNotifier
 import com.samluiz.gyst.domain.openfinance.OpenFinanceProvider
 import com.samluiz.gyst.domain.openfinance.OpenFinanceRepository
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
@@ -70,6 +72,7 @@ private val sharedModule =
                 savingsRepository = get(),
                 createInstallmentPlanUseCase = get(),
                 upsertSubscriptionUseCase = get(),
+                activityNotifier = getOrNull<OpenFinanceActivityNotifier>() ?: NoOpOpenFinanceActivityNotifier,
             )
         }
         single<AiProviderClient> { OpenAiCompatibleProviderClient() }

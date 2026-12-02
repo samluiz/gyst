@@ -10,6 +10,10 @@ enum class LedgerMode {
     OPEN_FINANCE,
 }
 
+object OpenFinanceSettingKeys {
+    const val LEDGER_MODE = "app.ledger_mode"
+}
+
 enum class OpenFinanceProviderId(val wireId: String) {
     PLUGGY("pluggy"),
 }

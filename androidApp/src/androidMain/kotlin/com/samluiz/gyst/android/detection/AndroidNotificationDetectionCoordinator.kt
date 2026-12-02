@@ -9,6 +9,8 @@ import com.samluiz.gyst.domain.model.NotificationProcessingStatus
 import com.samluiz.gyst.domain.model.TransactionCandidate
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.transactionFingerprint
+import com.samluiz.gyst.domain.openfinance.LedgerMode
+import com.samluiz.gyst.domain.openfinance.OpenFinanceSettingKeys
 import com.samluiz.gyst.domain.repository.ApproveExpenseCandidateCommand
 import com.samluiz.gyst.domain.repository.CandidateApprovalFailure
 import com.samluiz.gyst.domain.repository.CandidateApprovalRepository
@@ -65,6 +67,7 @@ class AndroidNotificationDetectionCoordinator(
     private val applicationCatalog: InstalledApplicationSource,
     private val notifier: DetectedTransactionNotificationSink,
     private val expenseRepository: ExpenseRepository? = null,
+    private val onOpenFinanceRealtimeSignal: (suspend () -> Unit)? = null,
     private val ruleEngine: FinancialNotificationRuleEngine = FinancialNotificationRuleEngine(),
     private val candidateFactory: NotificationCandidateFactory = NotificationCandidateFactory(),
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
@@ -360,6 +363,16 @@ class AndroidNotificationDetectionCoordinator(
                 )
             if (ruleResult !is FinancialNotificationRuleResult.Candidate) return
 
+            // When Open Finance is the active source of truth, never create redundant manual review
+            // suggestions or "tap to review and add" notifications; instead use the bank push as a
+            // real-time hint to refresh Open Finance in the background.
+            if (isOpenFinanceModeActive()) {
+                suppressPendingNotifications()
+                runCatching { onOpenFinanceRealtimeSignal?.invoke() }
+                    .onFailure { AppLogger.w(TAG, "Open Finance realtime sync trigger skipped") }
+                return
+            }
+
             val fingerprint = AndroidNotificationFingerprint.create(envelope)
             val existing = ingestionRepository.getByFingerprint(fingerprint)
             if (existing != null) {
@@ -464,6 +477,7 @@ class AndroidNotificationDetectionCoordinator(
     private suspend fun refreshState() {
         try {
             val enabled = settingsRepository.getString(AutomaticDetectionSettingKeys.ENABLED) == true.toString()
+            val openFinanceModeActive = isOpenFinanceModeActive()
             val userNotifications =
                 settingsRepository.getString(AutomaticDetectionSettingKeys.USER_NOTIFICATIONS_ENABLED) != false.toString()
             val permissionPreviouslyRequested =
@@ -487,8 +501,12 @@ class AndroidNotificationDetectionCoordinator(
                     enabled = enabled && !databaseReplacementSuspended,
                     listenerAccessGranted = permissions.notificationListenerAccessGranted,
                     userNotificationsEnabled = userNotifications,
+                    openFinanceModeActive = openFinanceModeActive,
                     allowedPackages = allowedPackages,
                 )
+            if (openFinanceModeActive) {
+                suppressPendingNotifications()
+            }
             if (
                 previousState.initialized &&
                 previousState.applicationNotificationPermission != permissions.applicationNotificationPermission.toDomain()
@@ -519,8 +537,13 @@ class AndroidNotificationDetectionCoordinator(
         }
     }
 
+    private suspend fun isOpenFinanceModeActive(): Boolean =
+        settingsRepository
+            .getString(OpenFinanceSettingKeys.LEDGER_MODE)
+            .equals(LedgerMode.OPEN_FINANCE.name, ignoreCase = true)
+
     private suspend fun deliverPendingNotifications() {
-        if (!runtimePolicy.enabled || !runtimePolicy.userNotificationsEnabled) return
+        if (!runtimePolicy.enabled || !runtimePolicy.userNotificationsEnabled || runtimePolicy.openFinanceModeActive) return
         candidateRepository.pendingReview()
             .filter { it.source == CandidateSource.ANDROID_NOTIFICATION }
             .forEach { deliverNotificationIfNeeded(it) }
@@ -537,7 +560,9 @@ class AndroidNotificationDetectionCoordinator(
 
     private suspend fun deliverNotificationIfNeeded(candidate: TransactionCandidate) {
         notificationDeliveryMutex.withLock {
-            if (!runtimePolicy.enabled || !runtimePolicy.userNotificationsEnabled) return@withLock
+            if (!runtimePolicy.enabled || !runtimePolicy.userNotificationsEnabled || runtimePolicy.openFinanceModeActive) {
+                return@withLock
+            }
             val delivered = readDeliveredSuggestionIds()
             if (candidate.id in delivered) return@withLock
             val delivery =
@@ -627,6 +652,7 @@ class AndroidNotificationDetectionCoordinator(
         val enabled: Boolean = false,
         val listenerAccessGranted: Boolean = false,
         val userNotificationsEnabled: Boolean = true,
+        val openFinanceModeActive: Boolean = false,
         val allowedPackages: Set<String> = emptySet(),
     ) {
         fun canCollect(sourcePackage: String): Boolean = enabled && listenerAccessGranted && sourcePackage in allowedPackages

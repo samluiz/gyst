@@ -11,4 +11,23 @@
     <string name="transaction_detected_review_action">Review</string>
     <string name="notification_access_explanation">Notification access lets Gyst inspect notifications only from the financial apps you allow and create reviewable transaction suggestions.</string>
     <string name="post_notifications_explanation">Notification permission lets Gyst tell you when a detected transaction is ready to review. Detection can still save suggestions when this permission is denied.</string>
+    <string name="open_finance_activity_channel_name">Open Finance activity</string>
+    <string name="open_finance_activity_channel_description">Real-time alerts when new purchases, transfers, income, refunds, or balance increases are synced through Open Finance.</string>
+    <string name="open_finance_activity_public_title">Gyst • Open Finance</string>
+    <string name="open_finance_activity_public_body">New Open Finance activity synced.</string>
+    <string name="open_finance_notif_expense_title">New purchase • %1$s</string>
+    <string name="open_finance_notif_expense_body">%1$s at %2$s</string>
+    <string name="open_finance_notif_transfer_out_title">Transfer sent • %1$s</string>
+    <string name="open_finance_notif_transfer_out_body">%1$s — %2$s</string>
+    <string name="open_finance_notif_income_title">New income • %1$s</string>
+    <string name="open_finance_notif_income_body">%1$s — %2$s</string>
+    <string name="open_finance_notif_income_body_with_balance">%1$s — %2$s • Balance: %3$s</string>
+    <string name="open_finance_notif_refund_title">Refund received • %1$s</string>
+    <string name="open_finance_notif_refund_body">%1$s — %2$s</string>
+    <string name="open_finance_notif_internal_title">Transfer between accounts</string>
+    <string name="open_finance_notif_internal_body">%1$s moved between your accounts</string>
+    <string name="open_finance_notif_balance_up_title">Balance increased • %1$s</string>
+    <string name="open_finance_notif_balance_up_body">+%1$s • Current balance: %2$s</string>
+    <string name="open_finance_notif_batch_title">%1$d new Open Finance updates</string>
+    <string name="open_finance_notif_batch_more">+%1$d more</string>
 </resources>

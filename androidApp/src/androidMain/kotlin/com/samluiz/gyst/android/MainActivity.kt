@@ -73,6 +73,24 @@ class MainActivity : ComponentActivity() {
                     }
                 }
         }
+        lifecycleScope.launch {
+            mainStore.state
+                .map {
+                    Triple(
+                        it.openFinance.config.isConfigured,
+                        it.openFinance.config.liveAutoSyncEnabled,
+                        it.ledgerMode,
+                    )
+                }
+                .distinctUntilChanged()
+                .collect { (configured, liveSyncEnabled, _) ->
+                    if (configured && liveSyncEnabled) {
+                        runCatching { OpenFinanceSyncWorker.schedulePeriodicSync(applicationContext) }
+                        automaticDetectionService?.requestApplicationNotificationPermission()
+                    }
+                    runCatching { automaticDetectionService?.refresh() }
+                }
+        }
         handleLaunchIntent(intent)
         setContent {
             GystRoot()
