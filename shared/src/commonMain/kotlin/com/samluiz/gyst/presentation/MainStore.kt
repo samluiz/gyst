@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +48,7 @@ import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
 import kotlin.math.abs
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 private const val EXPENSES_PAGE_SIZE = 50L
 private const val SLOW_QUERY_MS = 120L
@@ -89,6 +91,7 @@ class MainStore(
     private val handleMonthRolloverUseCase: HandleMonthRolloverUseCase,
     private val savingsRepository: SavingsRepository? = null,
     private val openFinanceRepository: OpenFinanceRepository? = null,
+    private val nowProvider: () -> Instant = { Clock.System.now() },
 ) {
     private companion object {
         const val TAG = "MainStore"
@@ -212,30 +215,7 @@ class MainStore(
 
     fun bootstrap() {
         scope.launchSafely {
-            AppLogger.i(TAG, "Bootstrap started")
-            val theme = normalizeThemeMode(settingsRepository.getString("app.theme") ?: _state.value.themeMode)
-            val language = settingsRepository.getString("app.language") ?: _state.value.language
-            val ledgerMode = parseLedgerMode(settingsRepository.getString(KEY_LEDGER_MODE))
-            val cycleConfig = savingsActions.loadCycleConfig()
-            _state.update {
-                it.copy(
-                    themeMode = theme,
-                    language = language,
-                    ledgerMode = ledgerMode,
-                    cycleConfig = cycleConfig,
-                    isLoading = true,
-                )
-            }
-            seedDataInitializer.ensureSeedData()
-            val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
-            val month = FinancialCycle.cycleMonthForDate(now, cycleConfig)
-            _state.update { it.copy(currentMonth = month) }
-            handleMonthRolloverUseCase(
-                targetMonth = month,
-                materializeRecurringExpenses = ledgerMode != LedgerMode.OPEN_FINANCE,
-            )
-            ensureFutureSchedulesFrom(month, 24)
-            refreshInternal(showSkeleton = true)
+            bootstrapCore()
             scope.launch {
                 runCatching { persistentRuntimeCoordinator.initializeAll() }
                     .onFailure { AppLogger.e(TAG, "Persistent runtime initialization failed", it) }
@@ -262,6 +242,65 @@ class MainStore(
         }
     }
 
+    private suspend fun bootstrapCore() {
+        AppLogger.i(TAG, "Bootstrap started")
+        val theme = normalizeThemeMode(settingsRepository.getString("app.theme") ?: _state.value.themeMode)
+        val language = settingsRepository.getString("app.language") ?: _state.value.language
+        val ledgerMode = parseLedgerMode(settingsRepository.getString(KEY_LEDGER_MODE))
+        val cycleConfig = savingsActions.loadCycleConfig()
+        _state.update {
+            it.copy(
+                themeMode = theme,
+                language = language,
+                ledgerMode = ledgerMode,
+                cycleConfig = cycleConfig,
+                isLoading = true,
+            )
+        }
+        seedDataInitializer.ensureSeedData()
+        val now = nowProvider().toLocalDateTime(TimeZone.currentSystemDefault()).date
+        val month = FinancialCycle.cycleMonthForDate(now, cycleConfig)
+        _state.update { it.copy(currentMonth = month) }
+        handleMonthRolloverUseCase(
+            targetMonth = month,
+            materializeRecurringExpenses = ledgerMode != LedgerMode.OPEN_FINANCE,
+        )
+        ensureFutureSchedulesFrom(month, 24)
+        refreshInternal(showSkeleton = true)
+    }
+
+    internal suspend fun bootstrapAndAwait(): MainState =
+        actionMutex.withLock {
+            bootstrapCore()
+            _state.value
+        }
+
+    internal suspend fun selectMonthAndAwait(targetMonth: YearMonth): MainState =
+        actionMutex.withLock {
+            _state.update { it.copy(currentMonth = targetMonth) }
+            refreshInternal(showSkeleton = false)
+            _state.value
+        }
+
+    internal suspend fun refreshAndAwait(): MainState =
+        actionMutex.withLock {
+            refreshInternal(showSkeleton = false)
+            _state.value
+        }
+
+    internal suspend fun setVariableBudgetTargetAndAwait(amountCents: Long?): MainState =
+        actionMutex.withLock {
+            val normalized = amountCents?.takeIf { it > 0L }
+            settingsRepository.setString(KEY_VARIABLE_BUDGET_TARGET, normalized?.toString().orEmpty())
+            refreshInternal(showSkeleton = false)
+            _state.value
+        }
+
+    internal fun close() {
+        openFinanceLiveSyncJob?.cancel()
+        scope.cancel()
+    }
+
     fun refresh() {
         scope.launchSafely {
             refreshInternal(showSkeleton = true)
@@ -286,7 +325,7 @@ class MainStore(
 
     fun goToCurrentMonth() {
         scope.launchSafely {
-            val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+            val now = nowProvider().toLocalDateTime(TimeZone.currentSystemDefault()).date
             val target = FinancialCycle.cycleMonthForDate(now, _state.value.cycleConfig)
             _state.update { it.copy(currentMonth = target) }
             refreshInternal(showSkeleton = true)
@@ -699,7 +738,7 @@ class MainStore(
                     .byDateRange(mStart, mEnd)
                     .firstOrNull { it.refId == subId }
                     ?.let { sched ->
-                        scheduleRepository.markStatus(sched.id, ScheduleStatus.PAID, Clock.System.now().toString())
+                        scheduleRepository.markStatus(sched.id, ScheduleStatus.PAID, nowProvider().toString())
                     }
                 _state.update { it.copy(infoMessage = addedMessage) }
             }
@@ -1058,7 +1097,7 @@ class MainStore(
                     amountCents = amountCents,
                     description = safeDescription,
                     kind = kind,
-                    createdAt = Clock.System.now(),
+                    createdAt = nowProvider(),
                 ),
             )
             refreshInternal()
@@ -1379,7 +1418,7 @@ class MainStore(
             return value
         }
         val currentMonth = _state.value.currentMonth
-        val now = profiled("now_date") { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date }
+        val now = profiled("now_date") { nowProvider().toLocalDateTime(TimeZone.currentSystemDefault()).date }
         val cycleConfig = profiled("load_cycle_config") { savingsActions.loadCycleConfig() }
         val (cycleStart, cycleEnd) = FinancialCycle.bounds(currentMonth, cycleConfig)
         val reservesAndGoals =
@@ -1655,7 +1694,7 @@ class MainStore(
             persistedLedgerMode == LedgerMode.OPEN_FINANCE && openFinanceSnapshot.config.autoImportWithoutReview
         val effectiveInstallments =
             if (isAutoOpenFinance && rawDetectedInstallments.isNotEmpty()) {
-                val paidAtIso = nowInstantUtc().toString()
+                val paidAtIso = nowProvider().toString()
                 rawDetectedInstallments.forEach { candidate ->
                     runCatching {
                         val planId = id("inst")

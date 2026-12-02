@@ -11,9 +11,9 @@ internal fun formatBrl(cents: Long): String {
     val abs = kotlin.math.abs(cents)
     val reais = abs / 100
     val cent = abs % 100
-    val signal = if (cents < 0) "-" else ""
+    val signal = if (cents < 0) "- " else ""
     val grouped = groupThousands(reais)
-    return "$signal R$ $grouped,${pad2(cent)}"
+    return "${signal}R$ $grouped,${pad2(cent)}"
 }
 
 internal fun formatBrlFromCentsDigits(centsDigits: String): String {
@@ -26,7 +26,7 @@ internal fun formatBrlFromCentsDigits(centsDigits: String): String {
 }
 
 internal fun formatSigned(cents: Long): String {
-    val prefix = if (cents > 0) "+" else ""
+    val prefix = if (cents > 0) "+ " else ""
     return "$prefix${formatBrl(cents)}"
 }
 

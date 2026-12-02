@@ -5,11 +5,13 @@ import com.samluiz.gyst.domain.repository.*
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 class SeedDataInitializer(
     private val categoryRepository: CategoryRepository,
     private val settingsRepository: SettingsRepository,
     private val budgetRepository: BudgetRepository,
+    private val now: () -> Instant = { Clock.System.now() },
 ) {
     suspend fun ensureSeedData() {
         val seeded = settingsRepository.getString("seeded") == "true"
@@ -26,7 +28,7 @@ class SeedDataInitializer(
             )
         categories.forEach { categoryRepository.upsert(it) }
 
-        val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+        val now = now().toLocalDateTime(TimeZone.currentSystemDefault()).date
         val ym = YearMonth.fromDate(now)
         budgetRepository.createOrUpdateMonth(ym, 0)
 

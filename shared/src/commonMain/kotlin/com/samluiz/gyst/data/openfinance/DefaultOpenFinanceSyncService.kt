@@ -1251,6 +1251,49 @@ class DefaultOpenFinanceSyncService(
                 syncedAtIso = syncedAtIso,
             )
 
+        // 2b. Deduplicate active installment plans split by centavo rounding on installment 1/N
+        //     (e.g. R$ 235,22 on 1/10 vs R$ 235,17 on 2/10..10/10 for the same purchase).
+        val keptInstallments = mutableListOf<InstallmentPlan>()
+        installmentRepository?.listActive().orEmpty()
+            .sortedBy { it.monthlyAmountCents }
+            .forEach { plan ->
+                val normName = normalizeTransactionText(plan.name)
+                val tol = maxOf(200L, (plan.monthlyAmountCents * 2L) / 100L)
+                val isDuplicate =
+                    keptInstallments.any { kept ->
+                        val keptNorm = normalizeTransactionText(kept.name)
+                        val nameOverlap =
+                            keptNorm == normName ||
+                                (
+                                    keptNorm.length >= 4 &&
+                                        normName.length >= 4 &&
+                                        (keptNorm.contains(normName) || normName.contains(keptNorm))
+                                )
+                        val startDelta =
+                            abs(
+                                (kept.startYearMonth.year * 12 + kept.startYearMonth.month) -
+                                    (plan.startYearMonth.year * 12 + plan.startYearMonth.month),
+                            )
+                        nameOverlap &&
+                            kept.totalInstallments == plan.totalInstallments &&
+                            startDelta <= 1 &&
+                            abs(kept.monthlyAmountCents - plan.monthlyAmountCents) <= tol
+                    }
+                if (isDuplicate) {
+                    runCatching {
+                        installmentRepository?.deactivate(plan.id)
+                        scheduleRepository?.deleteByRefAndKindFromDate(
+                            refId = plan.id,
+                            kind = ScheduleKind.INSTALLMENT,
+                            fromDateInclusive = LocalDate(plan.startYearMonth.year, plan.startYearMonth.month, 1),
+                        )
+                    }
+                    changes++
+                } else {
+                    keptInstallments += plan
+                }
+            }
+
         // 3. Mark all past-cycle (< currentCycle) DUE schedule items PAID so historical months never
         //    inflate Commitments after a rebuild or upgrade.
         val pastHorizonStart = LocalDate(currentCycle.year - 2, 1, 1)
@@ -1762,7 +1805,7 @@ class DefaultOpenFinanceSyncService(
                 val matchingTx =
                     rawTransactions.firstOrNull { tx ->
                         tx.accountType == OpenFinanceAccountType.CREDIT &&
-                            tx.amountCents == candidate.monthlyAmountCents &&
+                            abs(tx.amountCents - candidate.monthlyAmountCents) <= 200L &&
                             (
                                 tx.totalInstallments == candidate.totalInstallments ||
                                     normalizeTransactionText(tx.description).contains(normalizeTransactionText(candidate.name))
@@ -2389,7 +2432,7 @@ class DefaultOpenFinanceSyncService(
         const val KEY_ITEM_OVERRIDES_JSON = "openfinance.item_overrides_json"
         const val KEY_IGNORED_RESERVES_JSON = "openfinance.ignored_reserves_json"
         const val KEY_CLEANUP_VERSION = "openfinance.cleanup_version"
-        const val CURRENT_CLEANUP_VERSION = "v350"
+        const val CURRENT_CLEANUP_VERSION = "v351"
         val TRUNCATED_TRAILING_PREPOSITION_REGEX = Regex("\\b(de|da|do|das|dos|para|em)$", RegexOption.IGNORE_CASE)
         const val LOOKBACK_OVERLAP_DAYS = 10
         const val CREDIT_INSTALLMENT_LOOKBACK_DAYS = 45

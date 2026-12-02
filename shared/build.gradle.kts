@@ -189,6 +189,19 @@ configurations
         }
     }
 
+tasks.withType<Test>().configureEach {
+    listOf(
+        "gyst.audit.pluggyDump",
+        "gyst.audit.outputDir",
+        "gyst.audit.today",
+        "gyst.audit.renderScreenshots",
+    ).forEach { prop ->
+        System.getProperty(prop)?.let { value ->
+            systemProperty(prop, value)
+        }
+    }
+}
+
 sqldelight {
     databases {
         create("GystDatabase") {

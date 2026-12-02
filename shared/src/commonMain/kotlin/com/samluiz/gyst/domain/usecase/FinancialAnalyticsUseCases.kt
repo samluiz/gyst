@@ -460,11 +460,15 @@ object FinancialAnalytics {
             existingPlans
                 .filter { it.active }
                 .map { normalizeTransactionText(it.name) to it.monthlyAmountCents }
-        val bestByKey = linkedMapOf<String, DetectedOpenFinanceInstallment>()
+        val candidates = mutableListOf<DetectedOpenFinanceInstallment>()
 
         recentExpenses
             .filter { it.paymentMethod == PaymentMethod.CREDIT && it.amountCents > 0L }
-            .sortedByDescending { it.occurredAt }
+            .sortedWith(
+                compareByDescending<Expense> { exp ->
+                    entityMetadata["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"]?.installmentNumber ?: 0
+                }.thenByDescending { it.occurredAt },
+            )
             .forEach { exp ->
                 val meta = entityMetadata["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"]
                 val rawDesc = exp.displayDescription().orEmpty()
@@ -493,34 +497,57 @@ object FinancialAnalytics {
                 val endMonth = startMonth.plusMonths(total - 1)
                 if (endMonth < currentMonth) return@forEach
 
+                val amountTol = maxOf(200L, (exp.amountCents * 2L) / 100L)
                 val alreadyTracked =
                     existingNormNames.any { (existingName, existingAmount) ->
                         (existingName == normName || existingName.contains(normName) || normName.contains(existingName)) &&
-                            abs(existingAmount - exp.amountCents) <= 200L
+                            abs(existingAmount - exp.amountCents) <= amountTol
                     }
                 if (alreadyTracked) return@forEach
+
+                val duplicateInBatch =
+                    candidates.any { existing ->
+                        val existingNormName = normalizeTransactionText(existing.name)
+                        val nameOverlap =
+                            existingNormName == normName ||
+                                existingNormName.contains(normName) ||
+                                normName.contains(existingNormName)
+                        val sameCard =
+                            existing.creditCardId == null ||
+                                exp.creditCardId == null ||
+                                existing.creditCardId == exp.creditCardId
+                        val startDelta =
+                            abs(
+                                (existing.startYearMonth.year * 12 + existing.startYearMonth.month) -
+                                    (startMonth.year * 12 + startMonth.month),
+                            )
+                        nameOverlap &&
+                            existing.totalInstallments == total &&
+                            sameCard &&
+                            startDelta <= 1 &&
+                            abs(existing.monthlyAmountCents - exp.amountCents) <= amountTol
+                    }
+                if (duplicateInBatch) return@forEach
 
                 val remaining =
                     ((endMonth.year - currentMonth.year) * 12 + (endMonth.month - currentMonth.month) + 1)
                         .coerceIn(1, total)
                 val key = "$normName|$total|${exp.amountCents}"
-                if (key !in bestByKey) {
-                    bestByKey[key] =
-                        DetectedOpenFinanceInstallment(
-                            key = key,
-                            name = cleanName,
-                            monthlyAmountCents = exp.amountCents,
-                            currentInstallment = num,
-                            totalInstallments = total,
-                            remainingInstallments = remaining,
-                            startYearMonth = startMonth,
-                            endYearMonth = endMonth,
-                            categoryId = exp.categoryId,
-                            creditCardId = exp.creditCardId,
-                        )
-                }
+                candidates +=
+                    DetectedOpenFinanceInstallment(
+                        key = key,
+                        name = cleanName,
+                        monthlyAmountCents = exp.amountCents,
+                        currentInstallment = num,
+                        totalInstallments = total,
+                        remainingInstallments = remaining,
+                        startYearMonth = startMonth,
+                        endYearMonth = endMonth,
+                        categoryId = exp.categoryId,
+                        creditCardId = exp.creditCardId,
+                    )
             }
-        return bestByKey.values.toList()
+        return candidates
     }
 
     fun computeOpenCardBills(

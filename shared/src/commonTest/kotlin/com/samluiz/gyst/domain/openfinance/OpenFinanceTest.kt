@@ -2167,6 +2167,92 @@ class OpenFinanceTest {
             // Still active for Jan 2027 (R$ 2.315,00)
             assertEquals(231_500L, schedules.commitmentsForMonth(YearMonth(2027, 1)))
         }
+
+    @Test
+    fun detectStructuredInstallmentsDeduplicatesFirstInstallmentCentavoRounding() {
+        val account =
+            OpenFinanceAccount(
+                id = "acc-plat",
+                itemId = "item-nu",
+                institutionName = "Nubank",
+                name = "platinum",
+                number = "9737",
+                type = OpenFinanceAccountType.CREDIT,
+                mappedCreditCardId = "card-plat",
+                creditClosingDay = 1,
+                creditDueDay = 8,
+            )
+        val billDec =
+            OpenFinanceCreditBill(
+                id = "bill-plat-dec",
+                accountId = "acc-plat",
+                dueDate = LocalDate(2026, 12, 8),
+                closingDate = LocalDate(2026, 12, 1),
+                totalAmountCents = 203_070L,
+            )
+        val txs =
+            listOf(
+                OpenFinanceTransaction(
+                    externalId = "tx-magalu-1",
+                    accountId = "acc-plat",
+                    itemId = "item-nu",
+                    institutionName = "Nubank",
+                    accountType = OpenFinanceAccountType.CREDIT,
+                    date = LocalDate(2026, 11, 10),
+                    description = "Magalu*Magalu Magazi 1/10",
+                    amountCents = 23_522L,
+                    direction = OpenFinanceDirection.DEBIT,
+                    status = "POSTED",
+                    installmentNumber = 1,
+                    totalInstallments = 10,
+                    billId = "bill-plat-dec",
+                ),
+                OpenFinanceTransaction(
+                    externalId = "tx-magalu-2",
+                    accountId = "acc-plat",
+                    itemId = "item-nu",
+                    institutionName = "Nubank",
+                    accountType = OpenFinanceAccountType.CREDIT,
+                    date = LocalDate(2026, 12, 1),
+                    description = "Magalu*Magalu Magazi 2/10",
+                    amountCents = 23_517L,
+                    direction = OpenFinanceDirection.DEBIT,
+                    status = "PENDING",
+                    installmentNumber = 2,
+                    totalInstallments = 10,
+                ),
+                OpenFinanceTransaction(
+                    externalId = "tx-magalu-3",
+                    accountId = "acc-plat",
+                    itemId = "item-nu",
+                    institutionName = "Nubank",
+                    accountType = OpenFinanceAccountType.CREDIT,
+                    date = LocalDate(2027, 1, 11),
+                    description = "Magalu*Magalu Magazi 3/10",
+                    amountCents = 23_517L,
+                    direction = OpenFinanceDirection.DEBIT,
+                    status = "PENDING",
+                    installmentNumber = 3,
+                    totalInstallments = 10,
+                ),
+            )
+        val detected =
+            OpenFinanceTransactionMapper.detectStructuredInstallments(
+                transactions = txs,
+                existingPlans = emptyList(),
+                accountsById = mapOf(account.id to account),
+                fallbackCategoryId = "cat-other",
+                currentMonth = YearMonth(2026, 12),
+                creditBills = listOf(billDec),
+                cycleConfig = FinancialCycleConfig(mode = BudgetCycleMode.PENULTIMATE_BUSINESS_DAY),
+            )
+
+        assertEquals(1, detected.size)
+        assertEquals(23_517L, detected.first().monthlyAmountCents)
+        assertEquals(10, detected.first().totalInstallments)
+        assertEquals(YearMonth(2026, 12), detected.first().startYearMonth)
+        assertEquals(YearMonth(2027, 9), detected.first().endYearMonth)
+    }
 }
 
 private class FakeOpenFinanceProvider : OpenFinanceProvider {

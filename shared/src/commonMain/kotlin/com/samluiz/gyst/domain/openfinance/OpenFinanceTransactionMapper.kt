@@ -323,15 +323,20 @@ object OpenFinanceTransactionMapper {
             existingPlans
                 .filter { it.active }
                 .map { normalizeTransactionText(it.name) to it.monthlyAmountCents }
-        val byKey = linkedMapOf<String, DetectedOpenFinanceInstallment>()
+        val candidates = mutableListOf<DetectedOpenFinanceInstallment>()
 
+        // Prefer later installments (num > 1) first so the representative monthlyAmountCents uses
+        // the standard recurring installment value rather than installment 1/N's centavo rounding.
         transactions
             .filter {
                 it.accountType == OpenFinanceAccountType.CREDIT &&
                     it.direction == OpenFinanceDirection.DEBIT &&
                     it.amountCents > 0L
             }
-            .sortedByDescending { it.date }
+            .sortedWith(
+                compareByDescending<OpenFinanceTransaction> { it.installmentNumber ?: 0 }
+                    .thenByDescending { it.date },
+            )
             .forEach { tx ->
                 val rawDesc = formatDisplayDescription(tx)
                 val parsedPair =
@@ -365,12 +370,38 @@ object OpenFinanceTransactionMapper {
                 val endMonth = startMonth.plusMonths(total - 1)
                 if (endMonth < currentMonth) return@forEach
 
+                val amountTol = maxOf(SCHEDULE_AMOUNT_TOLERANCE_CENTS, (tx.amountCents * 2L) / 100L)
                 val alreadyTracked =
                     existingNorm.any { (existingName, existingAmount) ->
                         (existingName == normName || existingName.contains(normName) || normName.contains(existingName)) &&
-                            abs(existingAmount - tx.amountCents) <= SCHEDULE_AMOUNT_TOLERANCE_CENTS
+                            abs(existingAmount - tx.amountCents) <= amountTol
                     }
                 if (alreadyTracked) return@forEach
+
+                val cardId = accountsById[tx.accountId]?.mappedCreditCardId
+                val duplicateInBatch =
+                    candidates.any { existing ->
+                        val existingNormName = normalizeTransactionText(existing.name)
+                        val nameOverlap =
+                            existingNormName == normName ||
+                                existingNormName.contains(normName) ||
+                                normName.contains(existingNormName)
+                        val sameCard =
+                            existing.creditCardId == null ||
+                                cardId == null ||
+                                existing.creditCardId == cardId
+                        val startDelta =
+                            abs(
+                                (existing.startYearMonth.year * 12 + existing.startYearMonth.month) -
+                                    (startMonth.year * 12 + startMonth.month),
+                            )
+                        nameOverlap &&
+                            existing.totalInstallments == total &&
+                            sameCard &&
+                            startDelta <= 1 &&
+                            abs(existing.monthlyAmountCents - tx.amountCents) <= amountTol
+                    }
+                if (duplicateInBatch) return@forEach
 
                 val remaining =
                     ((endMonth.year - currentMonth.year) * 12 + (endMonth.month - currentMonth.month) + 1)
@@ -386,23 +417,21 @@ object OpenFinanceTransactionMapper {
                         categories = categories,
                     ) ?: fallbackCat
                 val key = "$normName|$total|${tx.amountCents}"
-                if (key !in byKey) {
-                    byKey[key] =
-                        DetectedOpenFinanceInstallment(
-                            key = key,
-                            name = cleanName,
-                            monthlyAmountCents = tx.amountCents,
-                            currentInstallment = num,
-                            totalInstallments = total,
-                            remainingInstallments = remaining,
-                            startYearMonth = startMonth,
-                            endYearMonth = endMonth,
-                            categoryId = resolvedCategoryId,
-                            creditCardId = accountsById[tx.accountId]?.mappedCreditCardId,
-                        )
-                }
+                candidates +=
+                    DetectedOpenFinanceInstallment(
+                        key = key,
+                        name = cleanName,
+                        monthlyAmountCents = tx.amountCents,
+                        currentInstallment = num,
+                        totalInstallments = total,
+                        remainingInstallments = remaining,
+                        startYearMonth = startMonth,
+                        endYearMonth = endMonth,
+                        categoryId = resolvedCategoryId,
+                        creditCardId = cardId,
+                    )
             }
-        return byKey.values.toList()
+        return candidates
     }
 
     /**

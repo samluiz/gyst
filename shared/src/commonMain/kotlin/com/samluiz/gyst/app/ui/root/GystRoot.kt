@@ -593,7 +593,7 @@ fun GystRoot() {
 }
 
 @Composable
-private fun Header(
+internal fun Header(
     s: AppStrings,
     month: String,
     cycleRangeHint: String? = null,
@@ -784,7 +784,7 @@ private fun SideNavRail(
 }
 
 @Composable
-private fun BottomNav(
+internal fun BottomNav(
     s: AppStrings,
     selected: MainTab,
     onSelect: (MainTab) -> Unit,

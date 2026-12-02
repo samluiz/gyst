@@ -6,6 +6,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -47,6 +48,7 @@ class ComputeMonthlySummaryUseCase(
     private val expenseRepository: ExpenseRepository,
     private val scheduleRepository: ScheduleRepository,
     private val incomeRepository: IncomeRepository? = null,
+    private val now: () -> Instant = { Clock.System.now() },
 ) {
     suspend operator fun invoke(
         yearMonth: YearMonth,
@@ -69,7 +71,7 @@ class ComputeMonthlySummaryUseCase(
             } else {
                 incomeRepository?.recurringMonthlyTotal(yearMonth) ?: 0L
             }
-        val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+        val today = now().toLocalDateTime(TimeZone.currentSystemDefault()).date
         val todayCycleMonth = FinancialCycle.cycleMonthForDate(today, cycleConfig)
         val baselinePlannedIncome = plannedIncomeCents.takeIf { it > 0L } ?: fallbackIncomeCents
         val effectiveIncomeCents =

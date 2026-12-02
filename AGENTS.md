@@ -43,6 +43,28 @@
   - `CI/CD Release Android` (manual dispatch with `tag`)
   - `CI/CD Release Windows` (manual dispatch with `tag`)
 
+### Self-Audit & Headless Visual Verification
+Before shipping financial, sync, forecast, or UI changes, agents must run the automated E2E audit and visually inspect both the generated Markdown scorecard and headless mobile screenshots (`412dp` width):
+
+- **CI-safe synthetic fixture run (runs automatically in `:shared:desktopTest`):**
+  ```bash
+  bash ./gradlew :shared:desktopTest --rerun-tasks --tests "com.samluiz.gyst.app.GystEndToEndVisualAuditTest"
+  ```
+  Outputs:
+  - Report: `shared/build/reports/gyst-audit/audit-report.md`
+  - Mobile PNG screenshots (`obsidian_brass` dark + `paper_editorial` light): `shared/build/reports/gyst-audit/screenshots/`
+- **Local real Pluggy replay run (NEVER commit dumps or personal outputs to git):**
+  ```bash
+  bash ./gradlew :shared:desktopTest --rerun-tasks --tests "com.samluiz.gyst.app.GystEndToEndVisualAuditTest" \
+    -Dgyst.audit.pluggyDump=/path/to/local/pluggy_dump.json \
+    -Dgyst.audit.outputDir=/path/to/local/audit-output
+  ```
+- **What the harness verifies (`FinancialAuditHarness` + `GystEndToEndVisualAuditTest`):**
+  - Replays the real `PluggyOpenFinanceClient` → `DefaultOpenFinanceSyncService` → in-memory SQLite (`GystDatabase`) → `MainStore` → `GoogleSheetsSnapshotBuilder` → `AdvisorPromptBuilder` → Compose `ImageComposeScene` mobile rendering.
+  - Enforces 12 financial invariants (zero invoice/RDB/adjustment noise, no auto-reserve double counting, full-cycle ledger sum parity, `forecast[+1]` vs `MonthlySummary[+1]` parity, refund exclusion from future income, zero cleaner-truncated titles, zero duplicate rounded or ghost completed installments, Sheets card bill parity, future projected `Prevista` bills, Advisor XML alignment, outlier-resistant variable baseline, error-free sync).
+  - Always read `audit-report.md` and inspect the rendered PNGs for layout truncation, spacing defects, chart issues, or numeric discrepancies before finalizing changes.
+- **Release dispatch rule:** When releasing after a full local quality gate has passed, dispatch `ci-cd-release.yml` on the tag ref (`--ref vX.Y.Z`) with `-f skip_quality_gate=true` so CI does not redundantly re-run the quality gate.
+
 ## Commit & Pull Request Guidelines
 - No established commit history yet; use Conventional Commits:
   - `feat: ...`, `fix: ...`, `refactor: ...`, `test: ...`, `docs: ...`.

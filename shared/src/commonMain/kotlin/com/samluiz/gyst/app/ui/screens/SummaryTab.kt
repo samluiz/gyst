@@ -498,32 +498,27 @@ private fun BurnPaceSection(
     EditorialSection(
         eyebrow = s.v3.burnPaceTitle,
         trailing = {
-            if (deltaCents != null) {
-                val over = deltaCents > 0L
-                val pillLabel =
-                    (if (over) s.v3.burnOverPace else s.v3.burnUnderPace)
-                        .replace("{amount}", formatBrl(abs(deltaCents)))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    StatusPill(
-                        label = pillLabel,
-                        accentColor = if (over) palette.negative else palette.positive,
-                        showDot = false,
-                    )
-                    if (over) {
-                        CompactPrimaryButton(
-                            text = s.v3.openReplanCta,
-                            compact = true,
-                            subtle = true,
-                            onClick = onOpenReplan,
-                        )
-                    }
-                }
+            if (deltaCents != null && deltaCents > 0L) {
+                CompactPrimaryButton(
+                    text = s.v3.openReplanCta,
+                    compact = true,
+                    subtle = true,
+                    onClick = onOpenReplan,
+                )
             }
         },
     ) {
+        if (deltaCents != null) {
+            val over = deltaCents > 0L
+            val pillLabel =
+                (if (over) s.v3.burnOverPace else s.v3.burnUnderPace)
+                    .replace("{amount}", formatBrl(abs(deltaCents)))
+            StatusPill(
+                label = pillLabel,
+                accentColor = if (over) palette.negative else palette.positive,
+                showDot = false,
+            )
+        }
         DailyBurnPaceChart(
             points = points,
             actualLabel = s.v3.burnActual,

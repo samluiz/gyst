@@ -1,0 +1,398 @@
+{
+  "items": [
+    {
+      "item": {
+        "id": "item-nu-demo",
+        "connector": { "name": "Nubank" },
+        "status": "UPDATED",
+        "lastUpdatedAt": "2026-12-01T22:00:00.000Z"
+      },
+      "accounts": [
+        {
+          "account": {
+            "id": "acc-nu-bank",
+            "itemId": "item-nu-demo",
+            "type": "BANK",
+            "subtype": "CHECKING_ACCOUNT",
+            "name": "Nu Conta",
+            "number": "123456-7",
+            "balance": 850.40,
+            "currencyCode": "BRL",
+            "owner": "ALEXANDRE DEMO SILVA",
+            "taxNumber": "111.222.333-44",
+            "bankData": { "automaticallyInvestedBalance": 850.40 }
+          },
+          "bills": [],
+          "transactions": [
+            {
+              "id": "tx-sal-dec",
+              "date": "2026-11-27T08:00:00.000Z",
+              "description": "Transferência Recebida|EMPRESA FOLHA PAGTO",
+              "descriptionRaw": "Transferência Recebida|EMPRESA FOLHA PAGTO",
+              "amount": 10000.00,
+              "type": "CREDIT",
+              "status": "POSTED",
+              "operationType": "PIX"
+            },
+            {
+              "id": "tx-sal-nov",
+              "date": "2026-10-29T08:00:00.000Z",
+              "description": "Transferência Recebida|EMPRESA FOLHA PAGTO",
+              "descriptionRaw": "Transferência Recebida|EMPRESA FOLHA PAGTO",
+              "amount": 10000.00,
+              "type": "CREDIT",
+              "status": "POSTED",
+              "operationType": "PIX"
+            },
+            {
+              "id": "tx-sal-out",
+              "date": "2026-09-29T08:00:00.000Z",
+              "description": "Transferência Recebida|EMPRESA FOLHA PAGTO",
+              "descriptionRaw": "Transferência Recebida|EMPRESA FOLHA PAGTO",
+              "amount": 10000.00,
+              "type": "CREDIT",
+              "status": "POSTED",
+              "operationType": "PIX"
+            },
+            {
+              "id": "tx-rdb-apply",
+              "date": "2026-11-27T10:00:00.000Z",
+              "description": "Aplicação RDB",
+              "descriptionRaw": "Aplicação RDB",
+              "amount": -1000.00,
+              "type": "DEBIT",
+              "status": "POSTED"
+            },
+            {
+              "id": "tx-rdb-redeem",
+              "date": "2026-11-28T10:00:00.000Z",
+              "description": "Resgate RDB",
+              "descriptionRaw": "Resgate RDB",
+              "amount": 300.00,
+              "type": "CREDIT",
+              "status": "POSTED"
+            },
+            {
+              "id": "tx-internal-out",
+              "date": "2026-11-27T09:00:00.000Z",
+              "description": "Pix enviado ALEXANDRE DEMO SILVA",
+              "descriptionRaw": "Pix enviado ALEXANDRE DEMO SILVA",
+              "amount": -2500.00,
+              "type": "DEBIT",
+              "status": "POSTED",
+              "operationType": "PIX",
+              "paymentData": { "receiver": { "name": "ALEXANDRE DEMO SILVA" } }
+            },
+            {
+              "id": "tx-bill-pay-nu",
+              "date": "2026-11-27T11:00:00.000Z",
+              "description": "Pagamento de fatura",
+              "descriptionRaw": "Pagamento de fatura",
+              "amount": -1218.22,
+              "type": "DEBIT",
+              "status": "POSTED"
+            },
+            {
+              "id": "tx-elec-dec",
+              "date": "2026-11-28T14:00:00.000Z",
+              "description": "Pagamento de Pix QR Code ENERGIA ESTADUAL S.A",
+              "descriptionRaw": "Pagamento de Pix QR Code ENERGIA ESTADUAL S.A",
+              "amount": -185.40,
+              "type": "DEBIT",
+              "status": "POSTED",
+              "category": "Electricity",
+              "operationType": "PIX"
+            },
+            {
+              "id": "tx-elec-nov",
+              "date": "2026-10-30T14:00:00.000Z",
+              "description": "Pagamento de Pix QR Code ENERGIA ESTADUAL S.A",
+              "descriptionRaw": "Pagamento de Pix QR Code ENERGIA ESTADUAL S.A",
+              "amount": -192.10,
+              "type": "DEBIT",
+              "status": "POSTED",
+              "category": "Electricity",
+              "operationType": "PIX"
+            },
+            {
+              "id": "tx-elec-out",
+              "date": "2026-09-30T14:00:00.000Z",
+              "description": "Pagamento de Pix QR Code ENERGIA ESTADUAL S.A",
+              "descriptionRaw": "Pagamento de Pix QR Code ENERGIA ESTADUAL S.A",
+              "amount": -178.90,
+              "type": "DEBIT",
+              "status": "POSTED",
+              "category": "Electricity",
+              "operationType": "PIX"
+            },
+            {
+              "id": "tx-mkt-dec",
+              "date": "2026-11-30T16:00:00.000Z",
+              "description": "Compra no débito|SUPERMERCADO CENTRAL",
+              "descriptionRaw": "Compra no débito|SUPERMERCADO CENTRAL",
+              "amount": -340.50,
+              "type": "DEBIT",
+              "status": "POSTED",
+              "category": "Supermarkets"
+            },
+            {
+              "id": "tx-mkt-nov",
+              "date": "2026-11-10T16:00:00.000Z",
+              "description": "Compra no débito|SUPERMERCADO CENTRAL",
+              "descriptionRaw": "Compra no débito|SUPERMERCADO CENTRAL",
+              "amount": -620.00,
+              "type": "DEBIT",
+              "status": "POSTED",
+              "category": "Supermarkets"
+            },
+            {
+              "id": "tx-mkt-out",
+              "date": "2026-10-12T16:00:00.000Z",
+              "description": "Compra no débito|SUPERMERCADO CENTRAL",
+              "descriptionRaw": "Compra no débito|SUPERMERCADO CENTRAL",
+              "amount": -580.00,
+              "type": "DEBIT",
+              "status": "POSTED",
+              "category": "Supermarkets"
+            },
+            {
+              "id": "tx-spike-sep",
+              "date": "2026-09-15T12:00:00.000Z",
+              "description": "Pix enviado CONCESSIONARIA VEICULOS",
+              "descriptionRaw": "Pix enviado CONCESSIONARIA VEICULOS",
+              "amount": -25000.00,
+              "type": "DEBIT",
+              "status": "POSTED",
+              "operationType": "PIX"
+            }
+          ]
+        },
+        {
+          "account": {
+            "id": "acc-nu-card",
+            "itemId": "item-nu-demo",
+            "type": "CREDIT",
+            "subtype": "CREDIT_CARD",
+            "name": "Nubank Gold",
+            "number": "3987",
+            "balance": 4950.00,
+            "currencyCode": "BRL",
+            "owner": "ALEXANDRE DEMO SILVA",
+            "creditData": {
+              "creditLimit": 12000.00,
+              "availableCreditLimit": 7050.00,
+              "balanceCloseDate": "2026-11-26T00:00:00.000Z",
+              "balanceDueDate": "2026-12-03T00:00:00.000Z"
+            }
+          },
+          "bills": [
+            {
+              "id": "bill-nu-dec",
+              "dueDate": "2026-12-03T00:00:00.000Z",
+              "billClosingDate": "2026-11-26T00:00:00.000Z",
+              "totalAmount": 1218.22,
+              "minimumPaymentAmount": 182.73,
+              "payments": [
+                {
+                  "paymentDate": "2026-11-27T00:00:00.000Z",
+                  "amount": 1218.22,
+                  "valueType": "FULL_PAYMENT"
+                }
+              ]
+            }
+          ],
+          "transactions": [
+            {
+              "id": "tx-cc-globo-1",
+              "date": "2026-11-11T10:00:00.000Z",
+              "description": "Farmacia Vida 1/3",
+              "descriptionRaw": "Farmacia Vida 1/3",
+              "amount": 333.00,
+              "type": "DEBIT",
+              "status": "POSTED",
+              "category": "Healthcare",
+              "creditCardMetadata": {
+                "billId": "bill-nu-dec",
+                "installmentNumber": 1,
+                "totalInstallments": 3
+              }
+            },
+            {
+              "id": "tx-cc-magalu-1",
+              "date": "2026-11-12T10:00:00.000Z",
+              "description": "Magalu*Loja 1/10",
+              "descriptionRaw": "Magalu*Loja 1/10",
+              "amount": 235.22,
+              "type": "DEBIT",
+              "status": "POSTED",
+              "category": "Shopping",
+              "creditCardMetadata": {
+                "billId": "bill-nu-dec",
+                "installmentNumber": 1,
+                "totalInstallments": 10
+              }
+            },
+            {
+              "id": "tx-cc-rest-dec",
+              "date": "2026-11-18T20:00:00.000Z",
+              "description": "Restaurante Sabor",
+              "descriptionRaw": "Restaurante Sabor",
+              "amount": 750.00,
+              "type": "DEBIT",
+              "status": "POSTED",
+              "category": "Eating out",
+              "creditCardMetadata": {
+                "billId": "bill-nu-dec"
+              }
+            },
+            {
+              "id": "tx-cc-refund-dec",
+              "date": "2026-11-19T12:00:00.000Z",
+              "description": "Estorno de pagamento",
+              "descriptionRaw": "Estorno de pagamento",
+              "amount": -100.00,
+              "type": "CREDIT",
+              "status": "POSTED",
+              "creditCardMetadata": {
+                "billId": "bill-nu-dec"
+              }
+            },
+            {
+              "id": "tx-cc-ajuste",
+              "date": "2026-11-20T12:00:00.000Z",
+              "description": "AJUSTE CRED PARC S/ JUROS",
+              "descriptionRaw": "AJUSTE CRED PARC S/ JUROS",
+              "amount": -0.02,
+              "type": "CREDIT",
+              "status": "POSTED",
+              "creditCardMetadata": {
+                "billId": "bill-nu-dec"
+              }
+            },
+            {
+              "id": "tx-cc-globo-2",
+              "date": "2026-11-26T10:00:00.000Z",
+              "description": "Farmacia Vida 2/3",
+              "descriptionRaw": "Farmacia Vida 2/3",
+              "amount": 333.00,
+              "type": "DEBIT",
+              "status": "PENDING",
+              "category": "Healthcare",
+              "creditCardMetadata": {
+                "installmentNumber": 2,
+                "totalInstallments": 3
+              }
+            },
+            {
+              "id": "tx-cc-magalu-2",
+              "date": "2026-11-27T10:00:00.000Z",
+              "description": "Magalu*Loja 2/10",
+              "descriptionRaw": "Magalu*Loja 2/10",
+              "amount": 235.17,
+              "type": "DEBIT",
+              "status": "PENDING",
+              "category": "Shopping",
+              "creditCardMetadata": {
+                "installmentNumber": 2,
+                "totalInstallments": 10
+              }
+            }
+          ]
+        }
+      ],
+      "investments": [
+        {
+          "id": "inv-cdb-1",
+          "name": "CDB NU FINANCEIRA 115% CDI",
+          "type": "FIXED_INCOME",
+          "subtype": "CDB",
+          "balance": 1500.00,
+          "amount": 1420.00,
+          "amountProfit": 80.00,
+          "rate": 115.0,
+          "rateType": "CDI"
+        }
+      ]
+    },
+    {
+      "item": {
+        "id": "item-itau-demo",
+        "connector": { "name": "Itaú" },
+        "status": "UPDATED",
+        "lastUpdatedAt": "2026-12-01T21:00:00.000Z"
+      },
+      "accounts": [
+        {
+          "account": {
+            "id": "acc-itau-bank",
+            "itemId": "item-itau-demo",
+            "type": "BANK",
+            "subtype": "CHECKING_ACCOUNT",
+            "name": "Itaú Conta",
+            "number": "0001234-5",
+            "balance": 1420.00,
+            "currencyCode": "BRL",
+            "owner": "ALEXANDRE DEMO SILVA",
+            "taxNumber": "111.222.333-44"
+          },
+          "bills": [],
+          "transactions": [
+            {
+              "id": "tx-internal-in",
+              "date": "2026-11-27T09:00:05.000Z",
+              "description": "Pix recebido ALEXANDRE DEMO SILVA",
+              "descriptionRaw": "Pix recebido ALEXANDRE DEMO SILVA",
+              "amount": 2500.00,
+              "type": "CREDIT",
+              "status": "POSTED",
+              "operationType": "PIX",
+              "paymentData": { "payer": { "name": "ALEXANDRE DEMO SILVA" } }
+            },
+            {
+              "id": "tx-rent-dec",
+              "date": "2026-11-27T17:00:00.000Z",
+              "description": "Pagamento de boleto IMOBILIARIA CENTRAL LTDA",
+              "descriptionRaw": "Pagamento de boleto IMOBILIARIA CENTRAL LTDA",
+              "amount": -1800.00,
+              "type": "DEBIT",
+              "status": "POSTED",
+              "category": "Housing"
+            },
+            {
+              "id": "tx-rent-nov",
+              "date": "2026-10-29T17:00:00.000Z",
+              "description": "Pagamento de boleto IMOBILIARIA CENTRAL LTDA",
+              "descriptionRaw": "Pagamento de boleto IMOBILIARIA CENTRAL LTDA",
+              "amount": -1800.00,
+              "type": "DEBIT",
+              "status": "POSTED",
+              "category": "Housing"
+            }
+          ]
+        },
+        {
+          "account": {
+            "id": "acc-itau-card",
+            "itemId": "item-itau-demo",
+            "type": "CREDIT",
+            "subtype": "CREDIT_CARD",
+            "name": "Itaú Click Plat",
+            "number": "6153",
+            "balance": 3888.99,
+            "currencyCode": "BRL",
+            "owner": "ALEXANDRE DEMO SILVA",
+            "creditData": {
+              "creditLimit": 9000.00,
+              "availableCreditLimit": 5111.01,
+              "balanceCloseDate": "2026-12-03T00:00:00.000Z",
+              "balanceDueDate": "2026-12-10T00:00:00.000Z"
+            }
+          },
+          "bills": [],
+          "transactions": []
+        }
+      ],
+      "investments": []
+    }
+  ]
+}
