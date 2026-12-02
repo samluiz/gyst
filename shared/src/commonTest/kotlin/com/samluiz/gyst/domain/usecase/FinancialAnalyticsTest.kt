@@ -771,6 +771,94 @@ class FinancialAnalyticsTest {
 
         assertEquals(80_000L, baseline)
     }
+
+    @Test
+    fun computeBankAccountBalancesSortsDescendingDisambiguatesDuplicatesAndSumsExactTotal() {
+        val items =
+            listOf(
+                com.samluiz.gyst.domain.openfinance.OpenFinanceItemInfo(
+                    itemId = "it-itau",
+                    institutionName = "Itaú",
+                    status = "UPDATED",
+                    brandId = "itau",
+                ),
+                com.samluiz.gyst.domain.openfinance.OpenFinanceItemInfo(
+                    itemId = "it-nu-1",
+                    institutionName = "Nubank",
+                    status = "UPDATED",
+                    brandId = "nubank",
+                ),
+                com.samluiz.gyst.domain.openfinance.OpenFinanceItemInfo(
+                    itemId = "it-nu-2",
+                    institutionName = "Nubank",
+                    status = "CONSENT_EXPIRED",
+                    brandId = "nubank",
+                ),
+            )
+        val accounts =
+            listOf(
+                OpenFinanceAccount(
+                    id = "a-nu-zero",
+                    itemId = "it-nu-2",
+                    institutionName = "Nubank",
+                    name = "Nu Conta",
+                    number = "1000437",
+                    type = OpenFinanceAccountType.BANK,
+                    balanceCents = 0L,
+                    ownerName = "ANA SILVA",
+                ),
+                OpenFinanceAccount(
+                    id = "a-itau",
+                    itemId = "it-itau",
+                    institutionName = "Itaú",
+                    name = "itau",
+                    number = "0008105",
+                    type = OpenFinanceAccountType.BANK,
+                    balanceCents = 70_847L,
+                    ownerName = "SAMUEL LEAL",
+                ),
+                OpenFinanceAccount(
+                    id = "a-nu-pos",
+                    itemId = "it-nu-1",
+                    institutionName = "Nubank",
+                    name = "Nu Conta",
+                    number = "2002340",
+                    type = OpenFinanceAccountType.BANK,
+                    balanceCents = 8_143L,
+                    ownerName = "SAMUEL LEAL",
+                ),
+                // Credit card & disabled bank account must be excluded
+                OpenFinanceAccount(
+                    id = "a-card",
+                    itemId = "it-nu-1",
+                    institutionName = "Nubank",
+                    name = "gold",
+                    type = OpenFinanceAccountType.CREDIT,
+                    balanceCents = 300_000L,
+                ),
+                OpenFinanceAccount(
+                    id = "a-disabled",
+                    itemId = "it-itau",
+                    institutionName = "Itaú",
+                    name = "Poupança",
+                    type = OpenFinanceAccountType.BANK,
+                    balanceCents = 99_999L,
+                    enabled = false,
+                ),
+            )
+
+        val balances = FinancialAnalytics.computeBankAccountBalances(accounts, items)
+
+        assertEquals(3, balances.size)
+        assertEquals(78_990L, balances.sumOf { it.balanceCents })
+        assertEquals("Itaú", balances[0].displayName)
+        assertEquals(70_847L, balances[0].balanceCents)
+        assertEquals("Nubank • Samuel", balances[1].displayName)
+        assertEquals(8_143L, balances[1].balanceCents)
+        assertEquals("Nubank • Ana", balances[2].displayName)
+        assertEquals(0L, balances[2].balanceCents)
+        assertEquals("CONSENT_EXPIRED", balances[2].status)
+    }
 }
 
 private class StubBudgetRepository(

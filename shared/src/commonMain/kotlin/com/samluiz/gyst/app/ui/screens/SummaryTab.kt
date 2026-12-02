@@ -5,16 +5,21 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
@@ -32,16 +37,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
+import com.samluiz.gyst.domain.openfinance.BrazilianBankBrand
 import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.openfinance.MerchantCleaner
-import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import com.samluiz.gyst.domain.openfinance.OpenFinanceItemInfo
+import com.samluiz.gyst.domain.usecase.BankAccountBalanceSummary
+import com.samluiz.gyst.domain.usecase.FinancialAnalytics
 import com.samluiz.gyst.domain.usecase.GoalProgressSummary
 import com.samluiz.gyst.domain.usecase.OpenCardBillSummary
 import com.samluiz.gyst.presentation.MainState
@@ -538,12 +546,19 @@ private fun OpenFinanceCockpitRailCard(
     val ofState = state.openFinance
     val of = s.openFinance
     val palette = LocalGystPalette.current
-    val enabledAccounts = ofState.accounts.filter { it.enabled }
-    val bankBalanceCents =
-        enabledAccounts
-            .filter { it.type == OpenFinanceAccountType.BANK && it.balanceCents != null }
-            .takeIf { it.isNotEmpty() }
-            ?.sumOf { it.balanceCents ?: 0L }
+    val bankBalances =
+        remember(ofState.accounts, ofState.items) {
+            FinancialAnalytics.computeBankAccountBalances(
+                accounts = ofState.accounts,
+                items = ofState.items,
+            )
+        }
+    val bankBalanceCents = bankBalances.takeIf { it.isNotEmpty() }?.sumOf { it.balanceCents }
+    val representedItemIds = remember(bankBalances) { bankBalances.mapTo(mutableSetOf()) { it.itemId } }
+    val otherItems =
+        remember(ofState.items, representedItemIds) {
+            ofState.items.filter { it.itemId !in representedItemIds }
+        }
 
     PanelCard(
         title = of.summaryBannerTitle,
@@ -579,16 +594,47 @@ private fun OpenFinanceCockpitRailCard(
                     Text(
                         text = formatBrl(bankBalanceCents),
                         style = MaterialTheme.typography.headlineMedium,
-                        color = palette.positive,
+                        color = if (bankBalanceCents < 0L) palette.negative else palette.positive,
                     )
                 }
+                val positiveAccounts = bankBalances.filter { it.balanceCents > 0L }
+                if (positiveAccounts.size >= 2) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        positiveAccounts.forEach { acc ->
+                            val brand =
+                                BrazilianBankBrand.fromId(acc.brandId)
+                                    ?: BrazilianBankBrand.resolveFromHints(listOf(acc.displayLabel, acc.institutionName))
+                            val barColor = brand?.let { Color(it.accentHex) } ?: MaterialTheme.colorScheme.primary
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .weight(acc.positiveShareBps.coerceAtLeast(150).toFloat())
+                                        .fillMaxHeight()
+                                        .background(barColor.copy(alpha = 0.85f)),
+                            )
+                        }
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    bankBalances.forEach { account ->
+                        BankAccountBalanceRow(s = s, account = account)
+                    }
+                }
             }
-            if (ofState.items.isNotEmpty()) {
+            if (otherItems.isNotEmpty()) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    ofState.items.forEach { item ->
+                    otherItems.forEach { item ->
                         BankHealthPill(s = s, item = item)
                     }
                 }
@@ -607,6 +653,78 @@ private fun OpenFinanceCockpitRailCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+@Composable
+private fun BankAccountBalanceRow(
+    s: AppStrings,
+    account: BankAccountBalanceSummary,
+) {
+    val palette = LocalGystPalette.current
+    val (statusColor, statusWarning) =
+        when (account.status.uppercase()) {
+            "CONSENT_EXPIRED" -> gystWarningColor() to s.v3.bankStatusRenew
+            "LOGIN_ERROR" -> MaterialTheme.colorScheme.error to s.v3.bankStatusError
+            else -> palette.positive to null
+        }
+    val hasBalance = account.balanceCents != 0L
+    val amountColor =
+        when {
+            account.balanceCents < 0L -> palette.negative
+            account.balanceCents > 0L -> MaterialTheme.colorScheme.onSurface
+            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+        }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BankBrandBadge(
+            brandId = account.brandId,
+            institutionName = account.displayLabel,
+            size = 20.dp,
+        )
+        Row(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = account.displayName,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = if (hasBalance) FontWeight.Medium else FontWeight.Normal,
+                color =
+                    if (hasBalance) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Box(
+                modifier =
+                    Modifier
+                        .size(6.dp)
+                        .background(statusColor, CircleShape),
+            )
+            if (statusWarning != null) {
+                Text(
+                    text = statusWarning,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = statusColor,
+                    maxLines = 1,
+                )
+            }
+        }
+        Text(
+            text = formatBrl(account.balanceCents),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = if (hasBalance) FontWeight.SemiBold else FontWeight.Normal,
+            color = amountColor,
+            maxLines = 1,
+        )
     }
 }
 

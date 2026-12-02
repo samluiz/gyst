@@ -154,6 +154,21 @@ class GystEndToEndVisualAuditTest {
                 ) {
                     RenderDespesas(s = s, state = result.currentMonthState, sectionIndex = 0)
                 },
+                renderMobileScreen(
+                    outputFile = File(screenshotsDir, "10_resumo_current_light.png"),
+                    state = result.currentMonthState,
+                    tab = MainTab.SUMMARY,
+                    themeMode = "paper_editorial",
+                    s = s,
+                    heightDp = 1520,
+                ) {
+                    ResumoTab(
+                        s = s,
+                        state = result.currentMonthState,
+                        onSaveIncome = { _, _ -> },
+                        onMarkSchedulePaid = {},
+                    )
+                },
             )
 
         val pngHeader = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)

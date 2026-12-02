@@ -26,6 +26,7 @@ import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBill
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityMetadata
+import com.samluiz.gyst.domain.openfinance.OpenFinanceItemInfo
 import com.samluiz.gyst.domain.openfinance.OpenFinanceTransactionMapper
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
@@ -120,6 +121,29 @@ data class OpenCardBillSummary(
                 !cardLastDigits.isNullOrBlank() && !cardName.contains(cardLastDigits) ->
                     "$cardName •••• $cardLastDigits"
                 else -> cardName
+            }
+}
+
+data class BankAccountBalanceSummary(
+    val accountId: String,
+    val itemId: String,
+    val institutionName: String,
+    val displayLabel: String,
+    val brandId: String?,
+    val lastDigits: String?,
+    val ownerLabel: String?,
+    val balanceCents: Long,
+    val positiveShareBps: Int,
+    val status: String,
+) {
+    val displayName: String
+        get() =
+            when {
+                !ownerLabel.isNullOrBlank() && !displayLabel.contains(ownerLabel, ignoreCase = true) ->
+                    "$displayLabel • $ownerLabel"
+                !lastDigits.isNullOrBlank() && !displayLabel.contains(lastDigits) ->
+                    "$displayLabel •••• $lastDigits"
+                else -> displayLabel
             }
 }
 
@@ -1042,6 +1066,79 @@ object FinancialAnalytics {
                     onTrackForTargetDate = onTrack,
                 )
             }
+    }
+
+    /**
+     * Pure domain breakdown of enabled connected bank accounts and their balances (in [Long] cents),
+     * sorted from largest balance to smallest, disambiguating duplicate banks by owner first name
+     * (when distinct) or last 4 digits.
+     */
+    fun computeBankAccountBalances(
+        accounts: List<OpenFinanceAccount>,
+        items: List<OpenFinanceItemInfo> = emptyList(),
+    ): List<BankAccountBalanceSummary> {
+        val itemsById = items.associateBy { it.itemId }
+        val bankAccounts =
+            accounts.filter { it.enabled && it.type == OpenFinanceAccountType.BANK && it.balanceCents != null }
+        if (bankAccounts.isEmpty()) return emptyList()
+
+        val baseLabelFor: (OpenFinanceAccount) -> String = { acc ->
+            val item = itemsById[acc.itemId]
+            item?.displayLabel?.takeIf(String::isNotBlank)
+                ?: acc.institutionName.takeIf(String::isNotBlank)
+                ?: acc.name
+        }
+        val ownerFirstFor: (OpenFinanceAccount) -> String? = { acc ->
+            acc.ownerName
+                ?.trim()
+                ?.split(' ')
+                ?.firstOrNull { it.length >= 2 }
+                ?.lowercase()
+                ?.replaceFirstChar { it.titlecase() }
+        }
+        val groupedByNormLabel = bankAccounts.groupBy { normalizeTransactionText(baseLabelFor(it)) }
+        val totalPositiveCents = bankAccounts.filter { (it.balanceCents ?: 0L) > 0L }.sumOf { it.balanceCents ?: 0L }
+
+        return bankAccounts
+            .map { acc ->
+                val item = itemsById[acc.itemId]
+                val baseLabel = baseLabelFor(acc)
+                val normLabel = normalizeTransactionText(baseLabel)
+                val sameLabelGroup = groupedByNormLabel[normLabel].orEmpty()
+                val isDuplicateBank = sameLabelGroup.size > 1
+                val distinctOwners =
+                    if (isDuplicateBank) {
+                        sameLabelGroup.mapNotNull(ownerFirstFor).distinct().size == sameLabelGroup.size
+                    } else {
+                        false
+                    }
+                val ownerLabel = if (isDuplicateBank && distinctOwners) ownerFirstFor(acc) else null
+                val rawLastDigits = acc.number?.filter(Char::isDigit)?.takeLast(4)?.takeIf { it.length == 4 }
+                val disambiguatingDigits = if (isDuplicateBank && ownerLabel == null) rawLastDigits else null
+                val balance = acc.balanceCents ?: 0L
+                val shareBps =
+                    if (balance > 0L && totalPositiveCents > 0L) {
+                        ((balance * 10_000L) / totalPositiveCents).toInt().coerceIn(0, 10_000)
+                    } else {
+                        0
+                    }
+                BankAccountBalanceSummary(
+                    accountId = acc.id,
+                    itemId = acc.itemId,
+                    institutionName = item?.institutionName ?: acc.institutionName,
+                    displayLabel = baseLabel,
+                    brandId = item?.brandId,
+                    lastDigits = disambiguatingDigits,
+                    ownerLabel = ownerLabel,
+                    balanceCents = balance,
+                    positiveShareBps = shareBps,
+                    status = item?.status ?: "UPDATED",
+                )
+            }
+            .sortedWith(
+                compareByDescending<BankAccountBalanceSummary> { it.balanceCents }
+                    .thenBy { it.displayName.lowercase() },
+            )
     }
 
     private const val MIN_PACE_DRIFT_DAYS = 3
