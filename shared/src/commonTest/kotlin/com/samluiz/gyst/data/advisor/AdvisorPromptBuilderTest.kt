@@ -17,6 +17,9 @@ class AdvisorPromptBuilderTest {
 
         assertContains(prompt, "Responda exclusivamente em português natural do Brasil")
         assertContains(prompt, "R$ 12.000,00")
+        assertContains(prompt, "cycle_status=\"active\"")
+        assertContains(prompt, "planned_income=\"R$ 12.000,00\"")
+        assertContains(prompt, "received_income=\"R$ 0,00\"")
         assertContains(prompt, "julho 2026")
         assertContains(prompt, "Moradia")
         assertContains(prompt, "Aluguel")

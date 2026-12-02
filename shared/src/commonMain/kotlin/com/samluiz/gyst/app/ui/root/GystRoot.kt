@@ -131,6 +131,23 @@ fun GystRoot() {
         ) {
             LaunchedEffect(Unit) { store.bootstrap() }
 
+            if (state.showOnboarding && !state.isLoading) {
+                OnboardingScreen(
+                    s = s,
+                    currentMonth = state.currentMonth,
+                    initialCycleConfig = state.cycleConfig,
+                    initialLedgerMode = state.ledgerMode,
+                    onSkip = store::dismissOnboarding,
+                    onComplete = { cycleMode, customDay, ledgerMode, openPluggyAfter ->
+                        store.completeOnboarding(cycleMode, customDay, ledgerMode)
+                        if (openPluggyAfter) {
+                            navigator.navigate(AppDestination.OpenFinance(showGuideInitially = true))
+                        }
+                    },
+                )
+                return@Surface
+            }
+
             BoxWithConstraints(
                 modifier =
                     Modifier
@@ -251,13 +268,14 @@ fun GystRoot() {
                                                 onBack = { navigator.back() },
                                                 onImportCompleted = store::refresh,
                                             )
-                                        AppDestination.OpenFinance ->
+                                        is AppDestination.OpenFinance ->
                                             OpenFinanceRoute(
                                                 s = s,
                                                 service = openFinanceSyncService,
                                                 ledgerMode = state.ledgerMode,
                                                 categories = state.categories,
                                                 creditCards = state.creditCards,
+                                                showGuideInitially = destination.showGuideInitially,
                                                 onBack = { navigator.back() },
                                                 onSetLedgerMode = store::setLedgerMode,
                                                 onSetAutoImport = store::setOpenFinanceAutoImport,
@@ -362,7 +380,7 @@ fun GystRoot() {
                                                             )
                                                         },
                                                         onOpenOpenFinance = {
-                                                            navigator.navigate(AppDestination.OpenFinance)
+                                                            navigator.navigate(AppDestination.OpenFinance())
                                                         },
                                                         onOpenReplan = {
                                                             navigator.selectTab(MainTab.PLANNING)
@@ -421,7 +439,7 @@ fun GystRoot() {
                                                                     successMessage = s.openFinance.syncDoneInfo,
                                                                 )
                                                             } else {
-                                                                navigator.navigate(AppDestination.OpenFinance)
+                                                                navigator.navigate(AppDestination.OpenFinance())
                                                                 store.syncOpenFinance(forceRefreshUpstream = true)
                                                             }
                                                         },
@@ -517,7 +535,7 @@ fun GystRoot() {
                                                         },
                                                         onSetGoogleSheetsAutoSync = store::setGoogleSheetsAutoSync,
                                                         onOpenOpenFinance = {
-                                                            navigator.navigate(AppDestination.OpenFinance)
+                                                            navigator.navigate(AppDestination.OpenFinance())
                                                         },
                                                         onSetLedgerMode = store::setLedgerMode,
                                                         onSyncOpenFinance = {
@@ -527,7 +545,7 @@ fun GystRoot() {
                                                                     successMessage = s.openFinance.syncDoneInfo,
                                                                 )
                                                             } else {
-                                                                navigator.navigate(AppDestination.OpenFinance)
+                                                                navigator.navigate(AppDestination.OpenFinance())
                                                                 store.syncOpenFinance(forceRefreshUpstream = true)
                                                             }
                                                         },
@@ -544,6 +562,10 @@ fun GystRoot() {
                                                         onOpenPendingSuggestions = {
                                                             navigator.navigate(AppDestination.PendingSuggestions)
                                                         },
+                                                        onOpenPluggyGuide = {
+                                                            navigator.navigate(AppDestination.OpenFinance(showGuideInitially = true))
+                                                        },
+                                                        onReopenOnboarding = store::reopenOnboarding,
                                                     )
                                             }
                                         }

@@ -16,8 +16,10 @@ import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.audit.AuditConfig
 import com.samluiz.gyst.audit.FinancialAuditHarness
 import com.samluiz.gyst.domain.model.BudgetCycleMode
+import com.samluiz.gyst.domain.model.CycleLifecycle
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
+import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.service.AdvisorState
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionState
 import com.samluiz.gyst.presentation.MainState
@@ -262,6 +264,89 @@ class GystEndToEndVisualAuditTest {
                         autoPromptConfig = true,
                     )
                 },
+                renderMobileScreen(
+                    outputFile = File(screenshotsDir, "14_resumo_ciclo_fechado_dark.png"),
+                    state =
+                        result.prevMonthState.copy(
+                            summary =
+                                result.prevMonthState.summary?.copy(
+                                    cycleLifecycle = CycleLifecycle.CLOSED,
+                                    explicitPlannedIncomeCents = 1_050_000L,
+                                ),
+                        ),
+                    tab = MainTab.SUMMARY,
+                    themeMode = "obsidian_brass",
+                    s = s,
+                    heightDp = 960,
+                ) {
+                    val closedState =
+                        result.prevMonthState.copy(
+                            summary =
+                                result.prevMonthState.summary?.copy(
+                                    cycleLifecycle = CycleLifecycle.CLOSED,
+                                    explicitPlannedIncomeCents = 1_050_000L,
+                                ),
+                        )
+                    ResumoTab(
+                        s = s,
+                        state = closedState,
+                        onSaveIncome = { _, _ -> },
+                        onMarkSchedulePaid = {},
+                    )
+                },
+                renderMobileScreen(
+                    outputFile = File(screenshotsDir, "15_onboarding_welcome_dark.png"),
+                    state = result.currentMonthState,
+                    tab = MainTab.SUMMARY,
+                    themeMode = "obsidian_brass",
+                    s = s,
+                    heightDp = 915,
+                    fullScreenOverlay = true,
+                ) {
+                    OnboardingScreen(
+                        s = s,
+                        currentMonth = result.currentMonthState.currentMonth,
+                        initialCycleConfig = FinancialCycleConfig(BudgetCycleMode.PENULTIMATE_BUSINESS_DAY, 28),
+                        initialLedgerMode = LedgerMode.OPEN_FINANCE,
+                        onSkip = {},
+                        onComplete = { _, _, _, _ -> },
+                        initialStep = 0,
+                    )
+                },
+                renderMobileScreen(
+                    outputFile = File(screenshotsDir, "16_onboarding_mode_dark.png"),
+                    state = result.currentMonthState,
+                    tab = MainTab.SUMMARY,
+                    themeMode = "obsidian_brass",
+                    s = s,
+                    heightDp = 915,
+                    fullScreenOverlay = true,
+                ) {
+                    OnboardingScreen(
+                        s = s,
+                        currentMonth = result.currentMonthState.currentMonth,
+                        initialCycleConfig = FinancialCycleConfig(BudgetCycleMode.PENULTIMATE_BUSINESS_DAY, 28),
+                        initialLedgerMode = LedgerMode.OPEN_FINANCE,
+                        onSkip = {},
+                        onComplete = { _, _, _, _ -> },
+                        initialStep = 2,
+                    )
+                },
+                renderMobileScreen(
+                    outputFile = File(screenshotsDir, "17_pluggy_guide_dialog_dark.png"),
+                    state = result.currentMonthState,
+                    tab = MainTab.PROFILE,
+                    themeMode = "obsidian_brass",
+                    s = s,
+                    heightDp = 1120,
+                    fullScreenOverlay = true,
+                ) {
+                    PluggyConnectionGuideDialog(
+                        s = s,
+                        onClose = {},
+                        onReadyToConnect = {},
+                    )
+                },
             )
 
         val pngHeader = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
@@ -282,6 +367,7 @@ class GystEndToEndVisualAuditTest {
         widthDp: Int = 412,
         heightDp: Int = 915,
         densityScale: Float = 2.0f,
+        fullScreenOverlay: Boolean = false,
         content: @Composable () -> Unit,
     ): File {
         val widthPx = (widthDp * densityScale).toInt()
@@ -293,38 +379,44 @@ class GystEndToEndVisualAuditTest {
                 density = Density(densityScale),
                 content = {
                     GystTheme(themeMode = themeMode) {
-                        val cycleRangeHint =
-                            if (state.cycleConfig.isCustomCycle) {
-                                val (start, end) = FinancialCycle.bounds(state.currentMonth, state.cycleConfig)
-                                val crossYear = start.year != end.year
-                                "${formatLocalDateShort(start, s.languageCode, includeYear = crossYear)} – " +
-                                    formatLocalDateShort(end, s.languageCode, includeYear = crossYear)
-                            } else {
-                                null
+                        if (fullScreenOverlay) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                content()
                             }
-                        Scaffold(
-                            containerColor = MaterialTheme.colorScheme.background,
-                            bottomBar = { BottomNav(s = s, selected = tab, onSelect = {}) },
-                        ) { innerPadding ->
-                            Column(
-                                modifier =
-                                    Modifier
-                                        .fillMaxSize()
-                                        .padding(innerPadding)
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Header(
-                                    s = s,
-                                    month = capitalizeFirst(formatYearMonthHuman(state.currentMonth, s.languageCode)),
-                                    cycleRangeHint = cycleRangeHint,
-                                    onPrev = {},
-                                    onNext = {},
-                                    onToday = {},
-                                    showMonthSelector = true,
-                                )
-                                Box(modifier = Modifier.weight(1f)) {
-                                    content()
+                        } else {
+                            val cycleRangeHint =
+                                if (state.cycleConfig.isCustomCycle) {
+                                    val (start, end) = FinancialCycle.bounds(state.currentMonth, state.cycleConfig)
+                                    val crossYear = start.year != end.year
+                                    "${formatLocalDateShort(start, s.languageCode, includeYear = crossYear)} – " +
+                                        formatLocalDateShort(end, s.languageCode, includeYear = crossYear)
+                                } else {
+                                    null
+                                }
+                            Scaffold(
+                                containerColor = MaterialTheme.colorScheme.background,
+                                bottomBar = { BottomNav(s = s, selected = tab, onSelect = {}) },
+                            ) { innerPadding ->
+                                Column(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxSize()
+                                            .padding(innerPadding)
+                                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Header(
+                                        s = s,
+                                        month = capitalizeFirst(formatYearMonthHuman(state.currentMonth, s.languageCode)),
+                                        cycleRangeHint = cycleRangeHint,
+                                        onPrev = {},
+                                        onNext = {},
+                                        onToday = {},
+                                        showMonthSelector = true,
+                                    )
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        content()
+                                    }
                                 }
                             }
                         }

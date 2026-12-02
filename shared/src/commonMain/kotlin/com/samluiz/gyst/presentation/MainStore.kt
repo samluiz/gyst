@@ -60,6 +60,7 @@ private const val MAX_TEXT_FIELD_LENGTH = 120
 private const val ERROR_REQUIRED_CATEGORY = "Categoria obrigatoria"
 private const val ERROR_REQUIRED_DESCRIPTION = "Descricao obrigatoria"
 private const val KEY_VARIABLE_BUDGET_TARGET = "planning.variable_budget_target_cents"
+internal const val KEY_ONBOARDING_COMPLETED = "app.onboarding_completed"
 
 class MainStore(
     private val seedDataInitializer: SeedDataInitializer,
@@ -249,12 +250,14 @@ class MainStore(
         val language = settingsRepository.getString("app.language") ?: _state.value.language
         val ledgerMode = parseLedgerMode(settingsRepository.getString(KEY_LEDGER_MODE))
         val cycleConfig = savingsActions.loadCycleConfig()
+        val shouldShowOnboarding = resolveFirstLaunchOnboarding(cycleConfig, ledgerMode)
         _state.update {
             it.copy(
                 themeMode = theme,
                 language = language,
                 ledgerMode = ledgerMode,
                 cycleConfig = cycleConfig,
+                showOnboarding = shouldShowOnboarding,
                 isLoading = true,
             )
         }
@@ -400,6 +403,62 @@ class MainStore(
                 confirmationMessage = confirmationMessage,
             )
         }
+    }
+
+    fun completeOnboarding(
+        mode: BudgetCycleMode,
+        customDay: Int,
+        ledgerMode: LedgerMode,
+    ) {
+        scope.launchSafely {
+            settingsRepository.setString(KEY_ONBOARDING_COMPLETED, "true")
+            settingsRepository.setString(KEY_LEDGER_MODE, ledgerMode.name)
+            val safeDay = customDay.coerceIn(1, 31)
+            settingsRepository.setString(StoreSavingsActions.KEY_CYCLE_MODE, mode.id)
+            settingsRepository.setString(StoreSavingsActions.KEY_CYCLE_CUSTOM_DAY, safeDay.toString())
+            val config = FinancialCycleConfig(mode = mode, customDay = safeDay)
+            val today = nowProvider().toLocalDateTime(TimeZone.currentSystemDefault()).date
+            val targetCycle = FinancialCycle.cycleMonthForDate(today, config)
+            _state.update {
+                it.copy(
+                    cycleConfig = config,
+                    ledgerMode = ledgerMode,
+                    currentMonth = targetCycle,
+                    showOnboarding = false,
+                )
+            }
+            refreshInternal(showSkeleton = false)
+        }
+    }
+
+    fun dismissOnboarding() {
+        scope.launchSafely {
+            settingsRepository.setString(KEY_ONBOARDING_COMPLETED, "true")
+            _state.update { it.copy(showOnboarding = false) }
+        }
+    }
+
+    fun reopenOnboarding() {
+        _state.update { it.copy(showOnboarding = true) }
+    }
+
+    private suspend fun resolveFirstLaunchOnboarding(
+        cycleConfig: FinancialCycleConfig,
+        ledgerMode: LedgerMode,
+    ): Boolean {
+        if (settingsRepository.getString(KEY_ONBOARDING_COMPLETED) == "true") return false
+        val hasExistingUsage =
+            cycleConfig.isCustomCycle ||
+                ledgerMode == LedgerMode.OPEN_FINANCE ||
+                !settingsRepository.getString("openfinance.client_id").isNullOrBlank() ||
+                expenseRepository.listAll().isNotEmpty() ||
+                incomeRepository.listAll().isNotEmpty() ||
+                budgetRepository.listMonths().size > 1
+        if (hasExistingUsage) {
+            settingsRepository.setString(KEY_ONBOARDING_COMPLETED, "true")
+            return false
+        }
+        return true
     }
 
     fun saveManualReserve(
@@ -2035,6 +2094,7 @@ class MainStore(
                 errorMessage = previous.errorMessage,
                 blockingMessage = previous.blockingMessage,
                 infoMessage = previous.infoMessage,
+                showOnboarding = previous.showOnboarding,
                 isLoading = false,
             )
         }

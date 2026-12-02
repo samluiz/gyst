@@ -224,6 +224,80 @@ data class UiV32Strings(
 )
 
 @Immutable
+data class UiV38Strings(
+    // Planned vs actual income differentiation
+    val heroBalanceProjected: String,
+    val heroBalanceActual: String,
+    val incomePlannedLabel: String,
+    val incomeActualLabel: String,
+    val editPlannedIncomeTitle: String,
+    val editPlannedIncomeHint: String,
+    val incomeActivePendingZero: String,
+    val incomeActivePartial: String,
+    val incomeActiveExceeded: String,
+    val incomeActiveMet: String,
+    val incomeActiveNoPlan: String,
+    val incomeClosedAbovePlan: String,
+    val incomeClosedBelowPlan: String,
+    val incomeClosedOnPlan: String,
+    val incomeClosedActualOnly: String,
+    val incomeFuturePlannedTag: String,
+    val incomesStripReceived: String,
+    val incomesStripPlanned: String,
+    // First-launch onboarding
+    val onboardingSkip: String,
+    val onboardingBack: String,
+    val onboardingNext: String,
+    val onboardingStepCounter: String,
+    val onboardingWelcomeTitle: String,
+    val onboardingWelcomeSubtitle: String,
+    val onboardingPillarCycleTitle: String,
+    val onboardingPillarCycleBody: String,
+    val onboardingPillarOpenFinanceTitle: String,
+    val onboardingPillarOpenFinanceBody: String,
+    val onboardingPillarForecastTitle: String,
+    val onboardingPillarForecastBody: String,
+    val onboardingCycleTitle: String,
+    val onboardingCycleSubtitle: String,
+    val onboardingModeTitle: String,
+    val onboardingModeSubtitle: String,
+    val onboardingModeOpenFinanceTitle: String,
+    val onboardingModeOpenFinanceBadge: String,
+    val onboardingModeOpenFinanceBody: String,
+    val onboardingModeManualTitle: String,
+    val onboardingModeManualBody: String,
+    val onboardingReadyTitle: String,
+    val onboardingReadySubtitle: String,
+    val onboardingReadyCycleLabel: String,
+    val onboardingReadyModeLabel: String,
+    val onboardingReadyTip: String,
+    val onboardingCtaConnectPluggy: String,
+    val onboardingCtaStartApp: String,
+    val onboardingReviewFromProfile: String,
+    val onboardingReviewFromProfileHint: String,
+    // Step-by-step Pluggy BYOK connection guide
+    val pluggyGuideButton: String,
+    val pluggyGuideTitle: String,
+    val pluggyGuideSubtitle: String,
+    val pluggyGuideFreeBadge: String,
+    val pluggyGuideStep1Title: String,
+    val pluggyGuideStep1Body: String,
+    val pluggyGuideStep1Action: String,
+    val pluggyGuideStep2Title: String,
+    val pluggyGuideStep2Body: String,
+    val pluggyGuideStep2Tip: String,
+    val pluggyGuideStep2Action: String,
+    val pluggyGuideStep3Title: String,
+    val pluggyGuideStep3Body: String,
+    val pluggyGuideStep3Tip: String,
+    val pluggyGuideStep4Title: String,
+    val pluggyGuideStep4Body: String,
+    val pluggyGuideStep4Tip: String,
+    val pluggyGuideSecurityNote: String,
+    val pluggyGuideFinishCta: String,
+)
+
+@Immutable
 data class OpenFinanceStrings(
     val title: String,
     val subtitle: String,
@@ -933,6 +1007,7 @@ data class AppStrings(
     val v3: UiV3Strings,
     val v31: UiV31Strings,
     val v32: UiV32Strings,
+    val v38: UiV38Strings,
 ) : ImageImportStringValues by imageImportStrings
 
 private val ptBr =
@@ -1759,6 +1834,97 @@ private val ptBr =
                 hideSyncedReserveDone = "Reserva ocultada do patrimônio.",
                 markInternalTransfer = "Transferência interna (ignorar)",
             ),
+        v38 =
+            UiV38Strings(
+                heroBalanceProjected = "Saldo previsto",
+                heroBalanceActual = "Saldo realizado",
+                incomePlannedLabel = "Receita planejada",
+                incomeActualLabel = "Receita efetiva",
+                editPlannedIncomeTitle = "Receita planejada",
+                editPlannedIncomeHint = "Define a previsão do ciclo sem alterar o que já entrou no banco.",
+                incomeActivePendingZero = "Entrou: R$ 0,00 • planejado",
+                incomeActivePartial = "Entrou: {received} • Falta {missing}",
+                incomeActiveExceeded = "Planejado: {planned} • +{delta} efetivo",
+                incomeActiveMet = "100% do planejado recebido",
+                incomeActiveNoPlan = "Receita efetiva do ciclo",
+                incomeClosedAbovePlan = "Planejado: {planned} • +{delta}",
+                incomeClosedBelowPlan = "Planejado: {planned} • -{delta}",
+                incomeClosedOnPlan = "Planejado: {planned} • na meta",
+                incomeClosedActualOnly = "Ciclo fechado • efetivo",
+                incomeFuturePlannedTag = "Ciclo futuro • planejado",
+                incomesStripReceived = "Recebido",
+                incomesStripPlanned = "Planejado",
+                onboardingSkip = "Pular",
+                onboardingBack = "Voltar",
+                onboardingNext = "Continuar",
+                onboardingStepCounter = "Passo {step} de {total}",
+                onboardingWelcomeTitle = "Clareza total sobre seu dinheiro, no seu ciclo.",
+                onboardingWelcomeSubtitle =
+                    "Organize renda, faturas e previsões de 12 meses com seus dados 100% privados neste dispositivo.",
+                onboardingPillarCycleTitle = "Ciclo do seu salário",
+                onboardingPillarCycleBody = "Alinhe o mês ao dia em que o salário cai, evitando quebras entre fim e início do mês.",
+                onboardingPillarOpenFinanceTitle = "Open Finance no seu controle",
+                onboardingPillarOpenFinanceBody = "Sincronize contas e cartões via Meu Pluggy (BYOK), sem intermediários.",
+                onboardingPillarForecastTitle = "Previsão 12M e Consultor IA",
+                onboardingPillarForecastBody = "Acompanhe parcelas, faturas futuras e converse com a IA que você escolher.",
+                onboardingCycleTitle = "Quando começa o seu mês financeiro?",
+                onboardingCycleSubtitle = "Escolha o dia do pagamento (você pode ajustar depois no Perfil).",
+                onboardingModeTitle = "Como você prefere registrar seus gastos?",
+                onboardingModeSubtitle = "Comece automático com seus bancos ou no modo manual offline.",
+                onboardingModeOpenFinanceTitle = "Open Finance (Pluggy)",
+                onboardingModeOpenFinanceBadge = "Recomendado",
+                onboardingModeOpenFinanceBody =
+                    "Sincroniza saldo, Pix, faturas de cartão e parcelas automaticamente usando sua conta gratuita do Meu Pluggy.",
+                onboardingModeManualTitle = "Modo manual",
+                onboardingModeManualBody =
+                    "Registre gastos manualmente, importe extratos CSV/OFX, fotos de faturas ou use a detecção de notificações.",
+                onboardingReadyTitle = "Tudo pronto para começar",
+                onboardingReadySubtitle = "Seu Gyst já está configurado com a sua preferência:",
+                onboardingReadyCycleLabel = "Ciclo financeiro",
+                onboardingReadyModeLabel = "Fonte de dados",
+                onboardingReadyTip =
+                    "Dica: no Resumo, toque no lápis para definir sua receita planejada — " +
+                        "o app diferencia o planejado do que realmente caiu na conta.",
+                onboardingCtaConnectPluggy = "Conectar Pluggy agora",
+                onboardingCtaStartApp = "Entrar no Gyst",
+                onboardingReviewFromProfile = "Rever guia de boas-vindas",
+                onboardingReviewFromProfileHint = "Reveja a configuração inicial de ciclo e fontes de dados.",
+                pluggyGuideButton = "Como conectar com o Pluggy",
+                pluggyGuideTitle = "Guia • Meu Pluggy",
+                pluggyGuideSubtitle =
+                    "Conecte suas próprias contas bancárias do Open Finance Brasil gratuitamente usando sua chave pessoal (BYOK).",
+                pluggyGuideFreeBadge = "100% gratuito para contas próprias",
+                pluggyGuideStep1Title = "1. Conecte seus bancos no Meu Pluggy",
+                pluggyGuideStep1Body =
+                    "Crie uma conta gratuita em meu.pluggy.ai, clique em \"Conectar Minha Conta\", escolha seus bancos " +
+                        "(Nubank, Itaú, Caixa, Mercado Pago, etc.) e conclua a autorização oficial do Open Finance até o saldo aparecer.",
+                pluggyGuideStep1Action = "Abrir meu.pluggy.ai",
+                pluggyGuideStep2Title = "2. Crie sua aplicação no Dashboard Pluggy",
+                pluggyGuideStep2Body =
+                    "Entre em dashboard.pluggy.ai usando o mesmo e-mail. Vá em Customização → Conectores e ative o conector " +
+                        "\"Meu Pluggy\". Depois, em Aplicações, crie uma aplicação e copie o Client ID e o Client Secret.",
+                pluggyGuideStep2Tip =
+                    "Ignore o aviso de trial de 15 dias: para uso pessoal com o conector Meu Pluggy, o acesso continua gratuito. " +
+                        "Salve o Client Secret assim que aparecer.",
+                pluggyGuideStep2Action = "Abrir dashboard.pluggy.ai",
+                pluggyGuideStep3Title = "3. Copie os Item IDs das suas conexões",
+                pluggyGuideStep3Body =
+                    "Dentro da sua aplicação no Dashboard, abra a aba Demo, clique em \"Conectar Conta\" e selecione o conector " +
+                        "\"Meu Pluggy\" para vincular os bancos do Passo 1. Na lista de Itens Conectados, copie o itemId de cada conta.",
+                pluggyGuideStep3Tip =
+                    "Tem vários bancos ou contas conjuntas? Cole um Item ID por linha no Gyst — transferências entre suas contas " +
+                        "são filtradas automaticamente.",
+                pluggyGuideStep4Title = "4. Cole no Gyst e ative a sincronização",
+                pluggyGuideStep4Body =
+                    "Preencha Client ID, Client Secret e Item ID(s) na tela Pluggy BYOK, toque em \"Salvar e conectar\" " +
+                        "e ative \"Importação automática\" e \"Sincronização em segundo plano\".",
+                pluggyGuideStep4Tip =
+                    "Se alguma conexão aparecer com nome genérico \"MeuPluggy\", toque no chip dela para " +
+                        "escolher o nome e ícone reais do banco.",
+                pluggyGuideSecurityNote =
+                    "Privacidade: suas credenciais ficam criptografadas apenas neste aparelho e falam direto com api.pluggy.ai.",
+                pluggyGuideFinishCta = "Entendi, preencher credenciais",
+            ),
     )
 
 private val enUs =
@@ -2582,6 +2748,96 @@ private val enUs =
                 hideSyncedReserve = "Hide reserve",
                 hideSyncedReserveDone = "Reserve hidden from savings.",
                 markInternalTransfer = "Internal transfer (ignore)",
+            ),
+        v38 =
+            UiV38Strings(
+                heroBalanceProjected = "Projected balance",
+                heroBalanceActual = "Final balance",
+                incomePlannedLabel = "Planned income",
+                incomeActualLabel = "Actual income",
+                editPlannedIncomeTitle = "Planned income",
+                editPlannedIncomeHint = "Sets your cycle target without changing what was actually deposited.",
+                incomeActivePendingZero = "Received: R$ 0,00 • planned",
+                incomeActivePartial = "Received: {received} • {missing} left",
+                incomeActiveExceeded = "Planned: {planned} • +{delta} actual",
+                incomeActiveMet = "100% of planned received",
+                incomeActiveNoPlan = "Actual cycle income",
+                incomeClosedAbovePlan = "Planned: {planned} • +{delta}",
+                incomeClosedBelowPlan = "Planned: {planned} • -{delta}",
+                incomeClosedOnPlan = "Planned: {planned} • on target",
+                incomeClosedActualOnly = "Closed cycle • actual",
+                incomeFuturePlannedTag = "Future cycle • planned",
+                incomesStripReceived = "Received",
+                incomesStripPlanned = "Planned",
+                onboardingSkip = "Skip",
+                onboardingBack = "Back",
+                onboardingNext = "Continue",
+                onboardingStepCounter = "Step {step} of {total}",
+                onboardingWelcomeTitle = "Total clarity over your money, on your cycle.",
+                onboardingWelcomeSubtitle =
+                    "Track income, credit bills, and 12-month forecasts with your data 100% private on this device.",
+                onboardingPillarCycleTitle = "Payday-aligned cycle",
+                onboardingPillarCycleBody = "Anchor your month to your payday instead of calendar day 1.",
+                onboardingPillarOpenFinanceTitle = "Open Finance under your control",
+                onboardingPillarOpenFinanceBody = "Sync Brazilian accounts and cards via Meu Pluggy (BYOK) with no middleman.",
+                onboardingPillarForecastTitle = "12M forecast & AI advisor",
+                onboardingPillarForecastBody = "Follow installments, upcoming bills, and chat with the AI provider you choose.",
+                onboardingCycleTitle = "When does your financial month start?",
+                onboardingCycleSubtitle = "Pick your payday schedule (you can change it anytime in Profile).",
+                onboardingModeTitle = "How would you like to track transactions?",
+                onboardingModeSubtitle = "Go automatic with Open Finance or stay fully manual offline.",
+                onboardingModeOpenFinanceTitle = "Open Finance (Pluggy)",
+                onboardingModeOpenFinanceBadge = "Recommended",
+                onboardingModeOpenFinanceBody =
+                    "Automatically syncs balances, transfers, card statements, and installments via your free Meu Pluggy account.",
+                onboardingModeManualTitle = "Manual mode",
+                onboardingModeManualBody =
+                    "Log expenses manually, import CSV/OFX statements, scan receipt images, or use notification detection.",
+                onboardingReadyTitle = "You're ready to go",
+                onboardingReadySubtitle = "Your Gyst workspace is configured with your choices:",
+                onboardingReadyCycleLabel = "Financial cycle",
+                onboardingReadyModeLabel = "Data source",
+                onboardingReadyTip =
+                    "Tip: tap the pencil on Summary to set your planned income — " +
+                        "Gyst clearly separates planned targets from actual deposits.",
+                onboardingCtaConnectPluggy = "Connect Pluggy now",
+                onboardingCtaStartApp = "Enter Gyst",
+                onboardingReviewFromProfile = "Review welcome guide",
+                onboardingReviewFromProfileHint = "Revisit initial cycle and data source setup.",
+                pluggyGuideButton = "How to connect with Pluggy",
+                pluggyGuideTitle = "Meu Pluggy Guide",
+                pluggyGuideSubtitle =
+                    "Connect your own Brazilian Open Finance accounts for free using personal API credentials (BYOK).",
+                pluggyGuideFreeBadge = "Free for your own accounts",
+                pluggyGuideStep1Title = "1. Connect your banks in Meu Pluggy",
+                pluggyGuideStep1Body =
+                    "Create a free account at meu.pluggy.ai, click \"Connect My Account\", choose your banks " +
+                        "(Nubank, Itaú, Caixa, Mercado Pago, etc.), and finish the official Open Finance consent until balances load.",
+                pluggyGuideStep1Action = "Open meu.pluggy.ai",
+                pluggyGuideStep2Title = "2. Create an app in Pluggy Dashboard",
+                pluggyGuideStep2Body =
+                    "Sign in to dashboard.pluggy.ai with the same email. Open Customization → Connectors and enable the " +
+                        "\"Meu Pluggy\" connector. Then go to Applications, create an app, and copy Client ID and Client Secret.",
+                pluggyGuideStep2Tip =
+                    "Ignore the 15-day trial banner: personal use via the Meu Pluggy connector stays free. " +
+                        "Save your Client Secret immediately when generated.",
+                pluggyGuideStep2Action = "Open dashboard.pluggy.ai",
+                pluggyGuideStep3Title = "3. Copy your Item IDs",
+                pluggyGuideStep3Body =
+                    "Inside your Dashboard app, open the Demo tab, click \"Connect Account\", pick the \"Meu Pluggy\" connector " +
+                        "to link the banks from Step 1, and copy each connection's itemId from Connected Items.",
+                pluggyGuideStep3Tip =
+                    "Multiple banks or joint household accounts? Paste one Item ID per line — " +
+                        "internal transfers are filtered automatically.",
+                pluggyGuideStep4Title = "4. Paste into Gyst and enable sync",
+                pluggyGuideStep4Body =
+                    "Paste Client ID, Client Secret, and Item ID(s) on the Pluggy BYOK screen, tap \"Save & connect\", " +
+                        "and turn on \"Auto-import\" and \"Background sync\".",
+                pluggyGuideStep4Tip =
+                    "If a bank shows a generic \"MeuPluggy\" label, tap its connection pill to assign its real bank name and icon.",
+                pluggyGuideSecurityNote =
+                    "Privacy: credentials are stored encrypted only on this device and talk directly to api.pluggy.ai.",
+                pluggyGuideFinishCta = "Got it, enter credentials",
             ),
     )
 

@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Sync
@@ -69,6 +70,7 @@ internal fun OpenFinanceRoute(
     onReclassifyHistorical: () -> Unit = {},
     onSetItemBrand: (String, String?, String?) -> Unit = { _, _, _ -> },
     onImportCompleted: () -> Unit,
+    showGuideInitially: Boolean = false,
 ) {
     val state by service.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -79,6 +81,7 @@ internal fun OpenFinanceRoute(
         ledgerMode = ledgerMode,
         categories = categories,
         creditCards = creditCards,
+        showGuideInitially = showGuideInitially,
         onBack = onBack,
         onSetLedgerMode = onSetLedgerMode,
         onSaveAndConnect = { clientId, secret, itemIdsRaw, autoImport, liveSync ->
@@ -121,12 +124,13 @@ internal fun OpenFinanceRoute(
 }
 
 @Composable
-private fun OpenFinanceScreen(
+internal fun OpenFinanceScreen(
     s: AppStrings,
     state: OpenFinanceSyncState,
     ledgerMode: LedgerMode,
     categories: List<Category>,
     creditCards: List<CreditCard>,
+    showGuideInitially: Boolean = false,
     onBack: () -> Unit,
     onSetLedgerMode: (LedgerMode) -> Unit,
     onSaveAndConnect: (String, String, String, Boolean, Boolean) -> Unit,
@@ -152,6 +156,9 @@ private fun OpenFinanceScreen(
     var clientSecret by remember { mutableStateOf("") }
     var itemIdsText by remember(config.itemIds) { mutableStateOf(config.itemIds.joinToString("\n")) }
     var showRebuildConfirm by remember { mutableStateOf(false) }
+    var showPluggyGuide by remember(showGuideInitially, config.isConfigured) {
+        mutableStateOf(showGuideInitially && !config.isConfigured)
+    }
     var identifyingItem by remember { mutableStateOf<OpenFinanceItemInfo?>(null) }
     val categoryById = remember(categories) { categories.associateBy { it.id } }
 
@@ -174,6 +181,13 @@ private fun OpenFinanceScreen(
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+            IconCompactButton(
+                onClick = { showPluggyGuide = true },
+                icon = Icons.AutoMirrored.Filled.HelpOutline,
+                contentDescription = s.v38.pluggyGuideButton,
+                compact = true,
+                subtle = true,
             )
             if (config.isConfigured) {
                 CompactPrimaryButton(
@@ -310,7 +324,19 @@ private fun OpenFinanceScreen(
             }
 
             item {
-                PanelCard(title = "Pluggy BYOK", icon = Icons.Default.AccountBalance) {
+                PanelCard(
+                    title = "Pluggy BYOK",
+                    icon = Icons.Default.AccountBalance,
+                    headerTrailing = {
+                        CompactPrimaryButton(
+                            text = s.v38.pluggyGuideButton,
+                            compact = true,
+                            subtle = config.isConfigured,
+                            squared = true,
+                            onClick = { showPluggyGuide = true },
+                        )
+                    },
+                ) {
                     OutlinedTextField(
                         value = clientId,
                         onValueChange = { clientId = it },
@@ -445,6 +471,14 @@ private fun OpenFinanceScreen(
                 }
             }
         }
+    }
+
+    if (showPluggyGuide) {
+        PluggyConnectionGuideDialog(
+            s = s,
+            onClose = { showPluggyGuide = false },
+            onReadyToConnect = { showPluggyGuide = false },
+        )
     }
 
     if (showRebuildConfirm) {

@@ -618,7 +618,7 @@ internal fun AppDialog(
 ) {
     BasicAlertDialog(onDismissRequest = onDismissRequest) {
         Card(
-            modifier = Modifier.fillMaxWidth().widthIn(max = maxWidth).padding(horizontal = 8.dp),
+            modifier = Modifier.fillMaxWidth().widthIn(max = maxWidth).padding(horizontal = 8.dp, vertical = 12.dp),
             shape = RoundedCornerShape(12.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = BorderStroke(1.dp, LocalGystPalette.current.hairline),
@@ -629,7 +629,11 @@ internal fun AppDialog(
             ) {
                 DialogHeaderTitle(title = title, onClose = onClose, closeLabel = closeLabel)
                 HairlineDivider()
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+                Column(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    content = content,
+                )
             }
         }
     }

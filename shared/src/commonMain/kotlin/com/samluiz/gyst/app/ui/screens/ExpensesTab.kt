@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -61,10 +62,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.CreditCard
+import com.samluiz.gyst.domain.model.CycleLifecycle
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.IncomeKind
 import com.samluiz.gyst.domain.model.InstallmentPlan
+import com.samluiz.gyst.domain.model.MonthlySummary
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.YearMonth
@@ -363,6 +366,7 @@ internal fun DespesasTab(
                     IncomesSectionList(
                         s = s,
                         incomes = filteredIncomes,
+                        summary = state.summary,
                         metadataFor = { id -> state.metadataFor(OpenFinanceEntityKind.INCOME, id) },
                         listState = incomesListState,
                         rowMenuId = rowMenuId,
@@ -989,6 +993,7 @@ private fun ExpensesSectionList(
 private fun IncomesSectionList(
     s: AppStrings,
     incomes: List<IncomeEntry>,
+    summary: MonthlySummary?,
     metadataFor: (String) -> OpenFinanceEntityMetadata?,
     listState: LazyListState,
     rowMenuId: String?,
@@ -1002,7 +1007,57 @@ private fun IncomesSectionList(
         remember(incomes) {
             incomes.groupBy { it.receivedAt }.entries.sortedByDescending { it.key }
         }
+    val plannedForStrip =
+        when (summary?.cycleLifecycle) {
+            CycleLifecycle.CLOSED -> summary.explicitPlannedIncomeCents ?: 0L
+            null -> 0L
+            else -> summary.plannedIncomeCents
+        }
+    val receivedForStrip =
+        summary?.receivedIncomeExcludingRefundsCents?.takeIf { it > 0L }
+            ?: summary?.loggedIncomeCents
+            ?: incomes.filter { it.kind != IncomeKind.REFUND }.sumOf { it.amountCents }
     LazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
+        if (plannedForStrip > 0L) {
+            item(key = "inc-planned-strip") {
+                val delta = receivedForStrip - plannedForStrip
+                val deltaColor =
+                    when {
+                        delta >= 0L -> palette.positive
+                        summary?.cycleLifecycle == CycleLifecycle.CLOSED -> palette.negative
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                val deltaLabel =
+                    when {
+                        delta > 0L -> "+${formatBrl(delta)}"
+                        delta < 0L -> "-${formatBrl(kotlin.math.abs(delta))}"
+                        else -> "100%"
+                    }
+                FlowRow(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${s.v38.incomesStripReceived}: ${formatBrl(receivedForStrip)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.positive,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = "${s.v38.incomesStripPlanned}: ${formatBrl(plannedForStrip)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    StatusPill(label = deltaLabel, accentColor = deltaColor, showDot = false)
+                }
+                HorizontalDivider(color = palette.hairline)
+            }
+        }
         if (incomes.isEmpty()) {
             item { EmptyListPlaceholder(s.noRecords) }
         } else {

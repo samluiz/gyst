@@ -23,7 +23,7 @@ sealed interface AppDestination {
 
     data object StatementImport : AppDestination
 
-    data object OpenFinance : AppDestination
+    data class OpenFinance(val showGuideInitially: Boolean = false) : AppDestination
 
     data object DetectionSettings : AppDestination
 

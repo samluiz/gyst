@@ -151,6 +151,12 @@ data class CategorySummary(
     val percentUsed: Double,
 )
 
+enum class CycleLifecycle {
+    CLOSED,
+    ACTIVE,
+    FUTURE,
+}
+
 data class MonthlySummary(
     val yearMonth: YearMonth,
     val totalIncomeCents: Long,
@@ -164,6 +170,9 @@ data class MonthlySummary(
     val goalAllocationCents: Long = 0L,
     val cycleStartDate: LocalDate? = null,
     val cycleEndDate: LocalDate? = null,
+    val cycleLifecycle: CycleLifecycle = CycleLifecycle.ACTIVE,
+    val explicitPlannedIncomeCents: Long? = null,
+    val receivedIncomeExcludingRefundsCents: Long = loggedIncomeCents,
 )
 
 data class ForecastMonth(

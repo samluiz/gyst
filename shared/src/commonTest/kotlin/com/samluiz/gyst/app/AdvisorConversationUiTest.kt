@@ -28,6 +28,12 @@ class AdvisorConversationUiTest {
                 val guide = advisorProviderGuideText(presetId, s)
                 assertTrue(guide.length >= 25, "Guide too short for $presetId ($lang): $guide")
             }
+            // Verify v3.8 onboarding, Pluggy BYOK guide, and planned-vs-actual income strings in PT & EN
+            assertTrue(s.v38.heroBalanceProjected.isNotBlank())
+            assertTrue(s.v38.heroBalanceActual.isNotBlank())
+            assertTrue(s.v38.onboardingWelcomeTitle.isNotBlank())
+            assertTrue(s.v38.pluggyGuideStep1Body.contains("meu.pluggy.ai"))
+            assertTrue(s.v38.pluggyGuideStep2Body.contains("dashboard.pluggy.ai"))
         }
     }
 }

@@ -83,6 +83,8 @@ internal fun ProfileTab(
     onOpenAdvisor: () -> Unit,
     onOpenAutomaticDetectionSettings: () -> Unit,
     onOpenPendingSuggestions: () -> Unit,
+    onOpenPluggyGuide: () -> Unit = {},
+    onReopenOnboarding: () -> Unit = {},
 ) {
     val google = state.googleSync
     var showRestoreConfirm by remember { mutableStateOf(false) }
@@ -174,6 +176,7 @@ internal fun ProfileTab(
                 state = state,
                 onSetLedgerMode = onSetLedgerMode,
                 onConfigure = onOpenOpenFinance,
+                onOpenPluggyGuide = onOpenPluggyGuide,
                 onSyncNow = onSyncOpenFinance,
                 onSetAutoImport = onSetOpenFinanceAutoImport,
                 onSetLiveSync = onSetOpenFinanceLiveSync,
@@ -272,6 +275,22 @@ internal fun ProfileTab(
                     selectedThemeId = state.themeMode,
                     onSelectTheme = onSetTheme,
                     labelForPreset = { preset -> themePresetLabel(preset, s) },
+                )
+            }
+        }
+        item {
+            PanelCard(title = s.v38.onboardingReviewFromProfile, icon = Icons.Default.Info) {
+                Text(
+                    s.v38.onboardingReviewFromProfileHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                CompactPrimaryButton(
+                    text = s.v38.onboardingReviewFromProfile,
+                    compact = true,
+                    subtle = true,
+                    squared = true,
+                    onClick = onReopenOnboarding,
                 )
             }
         }
@@ -701,6 +720,7 @@ private fun OpenFinanceCard(
     state: MainState,
     onSetLedgerMode: (LedgerMode) -> Unit,
     onConfigure: () -> Unit,
+    onOpenPluggyGuide: () -> Unit,
     onSyncNow: () -> Unit,
     onSetAutoImport: (Boolean) -> Unit,
     onSetLiveSync: (Boolean) -> Unit,
@@ -768,10 +788,10 @@ private fun OpenFinanceCard(
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (ofState.config.isConfigured) {
                 CompactPrimaryButton(
@@ -790,6 +810,15 @@ private fun OpenFinanceCard(
                 squared = true,
                 onClick = onConfigure,
             )
+            if (!ofState.config.isConfigured) {
+                CompactPrimaryButton(
+                    text = s.v38.pluggyGuideButton,
+                    compact = true,
+                    subtle = true,
+                    squared = true,
+                    onClick = onOpenPluggyGuide,
+                )
+            }
         }
         if (ofState.config.isConfigured) {
             Row(

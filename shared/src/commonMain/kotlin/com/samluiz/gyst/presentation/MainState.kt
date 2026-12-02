@@ -87,6 +87,7 @@ data class MainState(
     val blockingMessage: String? = null,
     val infoMessage: String? = null,
     val errorMessage: String? = null,
+    val showOnboarding: Boolean = false,
     val isLoading: Boolean = true,
 ) {
     fun metadataFor(

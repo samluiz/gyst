@@ -666,7 +666,8 @@ internal object GoogleSheetsFormatting {
     ) {
         val widths =
             when (tab.role) {
-                SheetTabRole.SUMMARY -> mapOf(0 to 115, 1 to 135, 2 to 135, 3 to 135, 4 to 130, 5 to 140, 6 to 115)
+                SheetTabRole.SUMMARY ->
+                    mapOf(0 to 115, 1 to 135, 2 to 135, 3 to 135, 4 to 130, 5 to 140, 6 to 115, 7 to 140, 8 to 140, 9 to 120)
                 SheetTabRole.TRANSACTIONS -> mapOf(0 to 110, 1 to 100, 2 to 105, 3 to 290, 4 to 150, 5 to 115, 6 to 125, 7 to 135)
                 SheetTabRole.CATEGORIES -> mapOf(0 to 190, 1 to 135, 2 to 145, 3 to 115, 4 to 110)
                 SheetTabRole.COMMITMENTS -> mapOf(0 to 125, 1 to 230, 2 to 145, 3 to 135, 4 to 95, 5 to 105, 6 to 105, 7 to 115)

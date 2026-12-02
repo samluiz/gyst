@@ -149,6 +149,9 @@ class GoogleSheetsSnapshotBuilderTest {
         assertEquals(SheetCell.Formula.call("IF", "B8>0", "(E8+F8)/B8", "0"), firstMonthRow[6])
         assertEquals("=IF(B8>0;(E8+F8)/B8;0)", (firstMonthRow[6] as SheetCell.Formula).render(";"))
         assertEquals("=IF(B8>0,(E8+F8)/B8,0)", (firstMonthRow[6] as SheetCell.Formula).render(","))
+        assertEquals(SheetCell.CurrencyCents(500_000L), firstMonthRow[7]) // Receita Planejada
+        assertEquals(SheetCell.CurrencyCents(0L), firstMonthRow[8]) // Receita Realizada
+        assertEquals(SheetCell.Text("Em andamento"), firstMonthRow[9]) // Status do ciclo
 
         val transactions = workbook.tabs[1].rows
         assertEquals(3, transactions.size) // header + 1 expense + 1 income

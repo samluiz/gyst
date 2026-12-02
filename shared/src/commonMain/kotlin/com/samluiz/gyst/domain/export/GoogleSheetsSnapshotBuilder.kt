@@ -2,6 +2,7 @@ package com.samluiz.gyst.domain.export
 
 import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.CreditCard
+import com.samluiz.gyst.domain.model.CycleLifecycle
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
@@ -190,24 +191,31 @@ object GoogleSheetsSnapshotBuilder {
                 "Updated $generatedAtLabel$cycleWindowLabel • Single source of truth: Gyst"
             }
 
+        val summaryCols = 10
         val kpiLabels =
             if (pt) {
                 listOf(
-                    SheetCell.Text("RECEITA ($currentMonth)"),
+                    SheetCell.Text("RECEITA BASE ($currentMonth)"),
                     SheetCell.Text(""),
                     SheetCell.Text("SAÍDAS + METAS ($currentMonth)"),
                     SheetCell.Text(""),
                     SheetCell.Text("SALDO LIVRE ($currentMonth)"),
                     SheetCell.Text(""),
                     SheetCell.Text(""),
+                    SheetCell.Text(""),
+                    SheetCell.Text(""),
+                    SheetCell.Text(""),
                 )
             } else {
                 listOf(
-                    SheetCell.Text("INCOME ($currentMonth)"),
+                    SheetCell.Text("BASE INCOME ($currentMonth)"),
                     SheetCell.Text(""),
                     SheetCell.Text("OUTFLOWS + GOALS ($currentMonth)"),
                     SheetCell.Text(""),
                     SheetCell.Text("FREE BALANCE ($currentMonth)"),
+                    SheetCell.Text(""),
+                    SheetCell.Text(""),
+                    SheetCell.Text(""),
                     SheetCell.Text(""),
                     SheetCell.Text(""),
                 )
@@ -222,6 +230,9 @@ object GoogleSheetsSnapshotBuilder {
                     SheetCell.Formula.raw("=F$currentRowNum"),
                     SheetCell.Text(""),
                     SheetCell.Text(""),
+                    SheetCell.Text(""),
+                    SheetCell.Text(""),
+                    SheetCell.Text(""),
                 )
             } else {
                 listOf(
@@ -232,19 +243,55 @@ object GoogleSheetsSnapshotBuilder {
                     SheetCell.CurrencyCents(0L),
                     SheetCell.Text(""),
                     SheetCell.Text(""),
+                    SheetCell.Text(""),
+                    SheetCell.Text(""),
+                    SheetCell.Text(""),
                 )
             }
 
         val header =
             if (pt) {
-                listOf("Mês", "Receitas", "Despesas", "Compromissos", "Metas", "Saldo Livre", "Poupança (%)")
+                listOf(
+                    "Mês",
+                    "Receitas",
+                    "Despesas",
+                    "Compromissos",
+                    "Metas",
+                    "Saldo Livre",
+                    "Poupança (%)",
+                    "Receita Planejada",
+                    "Receita Realizada",
+                    "Status",
+                )
             } else {
-                listOf("Month", "Income", "Expenses", "Commitments", "Goals", "Free Balance", "Savings (%)")
+                listOf(
+                    "Month",
+                    "Income",
+                    "Expenses",
+                    "Commitments",
+                    "Goals",
+                    "Free Balance",
+                    "Savings (%)",
+                    "Planned Income",
+                    "Actual Income",
+                    "Status",
+                )
             }.map(SheetCell::Text)
 
         val dataRows =
             nonEmpty.mapIndexed { index, summary ->
                 val rowNum = firstDataRowNum + index
+                val plannedColCents =
+                    when (summary.cycleLifecycle) {
+                        CycleLifecycle.CLOSED -> summary.explicitPlannedIncomeCents ?: 0L
+                        CycleLifecycle.ACTIVE, CycleLifecycle.FUTURE -> summary.plannedIncomeCents
+                    }
+                val statusLabel =
+                    when (summary.cycleLifecycle) {
+                        CycleLifecycle.CLOSED -> if (pt) "Fechado" else "Closed"
+                        CycleLifecycle.ACTIVE -> if (pt) "Em andamento" else "Active"
+                        CycleLifecycle.FUTURE -> if (pt) "Previsto" else "Forecast"
+                    }
                 listOf(
                     SheetCell.MonthDate(summary.yearMonth),
                     SheetCell.CurrencyCents(summary.totalIncomeCents),
@@ -253,14 +300,17 @@ object GoogleSheetsSnapshotBuilder {
                     SheetCell.CurrencyCents(summary.goalAllocationCents),
                     SheetCell.CurrencyCents(summary.remainingTotalCents),
                     SheetCell.Formula.call("IF", "B$rowNum>0", "(E$rowNum+F$rowNum)/B$rowNum", "0"),
+                    SheetCell.CurrencyCents(plannedColCents),
+                    SheetCell.CurrencyCents(summary.loggedIncomeCents),
+                    SheetCell.Text(statusLabel),
                 )
             }
 
-        val emptyRow = List(7) { SheetCell.Text("") }
+        val emptyRow = List(summaryCols) { SheetCell.Text("") }
         val topRows =
             listOf(
-                listOf(SheetCell.Text(bannerTitle)) + List(6) { SheetCell.Text("") },
-                listOf(SheetCell.Text(bannerSubtitle)) + List(6) { SheetCell.Text("") },
+                listOf(SheetCell.Text(bannerTitle)) + List(summaryCols - 1) { SheetCell.Text("") },
+                listOf(SheetCell.Text(bannerSubtitle)) + List(summaryCols - 1) { SheetCell.Text("") },
                 emptyRow,
                 kpiLabels,
                 kpiValues,
@@ -274,13 +324,16 @@ object GoogleSheetsSnapshotBuilder {
                 val totalRowNum = lastDataRowNum + 1
                 val totalRow =
                     listOf(
-                        SheetCell.Text(if (pt) "Total" else "Total"),
+                        SheetCell.Text("Total"),
                         SheetCell.Formula.call("SUM", "B$firstDataRowNum:B$lastDataRowNum"),
                         SheetCell.Formula.call("SUM", "C$firstDataRowNum:C$lastDataRowNum"),
                         SheetCell.Formula.call("SUM", "D$firstDataRowNum:D$lastDataRowNum"),
                         SheetCell.Formula.call("SUM", "E$firstDataRowNum:E$lastDataRowNum"),
                         SheetCell.Formula.call("SUM", "F$firstDataRowNum:F$lastDataRowNum"),
                         SheetCell.Formula.call("IF", "B$totalRowNum>0", "(E$totalRowNum+F$totalRowNum)/B$totalRowNum", "0"),
+                        SheetCell.Formula.call("SUM", "H$firstDataRowNum:H$lastDataRowNum"),
+                        SheetCell.Formula.call("SUM", "I$firstDataRowNum:I$lastDataRowNum"),
+                        SheetCell.Text(""),
                     )
                 topRows + dataRows + listOf(totalRow)
             } else {
@@ -300,9 +353,9 @@ object GoogleSheetsSnapshotBuilder {
             secondaryHeaderIdx = mainRows.size + 1
             val accountsHeader =
                 if (pt) {
-                    listOf("Contas & Cartões", "Banco", "Tipo", "Saldo / Fatura do mês", "Final", "Status", "")
+                    listOf("Contas & Cartões", "Banco", "Tipo", "Saldo / Fatura do mês", "Final", "Status", "", "", "", "")
                 } else {
-                    listOf("Accounts & Cards", "Bank", "Type", "Balance / Monthly Bill", "Ending", "Status", "")
+                    listOf("Accounts & Cards", "Bank", "Type", "Balance / Monthly Bill", "Ending", "Status", "", "", "", "")
                 }.map(SheetCell::Text)
             val accountRows =
                 activeBalanceAccounts.map { account ->
@@ -352,6 +405,9 @@ object GoogleSheetsSnapshotBuilder {
                         SheetCell.Text(ending),
                         SheetCell.Text(statusLabel),
                         SheetCell.Text(""),
+                        SheetCell.Text(""),
+                        SheetCell.Text(""),
+                        SheetCell.Text(""),
                     )
                 }
             allRows = mainRows + listOf(emptyRow, accountsHeader) + accountRows
@@ -369,7 +425,7 @@ object GoogleSheetsSnapshotBuilder {
             totalRowIndex = totalRowIdx,
             secondaryHeaderRowIndex = secondaryHeaderIdx,
             secondaryCurrencyColumnIndices = if (secondaryHeaderIdx != null) setOf(3) else emptySet(),
-            currencyColumnIndices = setOf(1, 2, 3, 4, 5),
+            currencyColumnIndices = setOf(1, 2, 3, 4, 5, 7, 8),
             percentColumnIndices = setOf(6),
             monthDateColumnIndices = setOf(0),
             signedBalanceColumnIndex = 5,

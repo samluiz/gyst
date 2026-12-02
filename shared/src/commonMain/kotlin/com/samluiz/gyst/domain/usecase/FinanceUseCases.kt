@@ -73,7 +73,14 @@ class ComputeMonthlySummaryUseCase(
             }
         val today = now().toLocalDateTime(TimeZone.currentSystemDefault()).date
         val todayCycleMonth = FinancialCycle.cycleMonthForDate(today, cycleConfig)
-        val baselinePlannedIncome = plannedIncomeCents.takeIf { it > 0L } ?: fallbackIncomeCents
+        val cycleLifecycle =
+            when {
+                yearMonth < todayCycleMonth -> CycleLifecycle.CLOSED
+                yearMonth > todayCycleMonth -> CycleLifecycle.FUTURE
+                else -> CycleLifecycle.ACTIVE
+            }
+        val explicitPlannedIncome = plannedIncomeCents.takeIf { it > 0L }
+        val baselinePlannedIncome = explicitPlannedIncome ?: fallbackIncomeCents
         val effectiveIncomeCents =
             when {
                 yearMonth > todayCycleMonth && baselinePlannedIncome > 0L ->
@@ -155,6 +162,9 @@ class ComputeMonthlySummaryUseCase(
             goalAllocationCents = goalAllocationCents,
             cycleStartDate = cycleStart,
             cycleEndDate = cycleEnd,
+            cycleLifecycle = cycleLifecycle,
+            explicitPlannedIncomeCents = explicitPlannedIncome,
+            receivedIncomeExcludingRefundsCents = loggedRecurringIncomeCents,
         )
     }
 }

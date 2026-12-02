@@ -737,6 +737,91 @@ class FinanceUseCasesTest {
             assertEquals(0L, scheduleRepo.commitmentsForMonth(YearMonth(2027, 3)))
             assertEquals(0L, scheduleRepo.commitmentsForMonth(YearMonth(2027, 4)))
         }
+
+    @Test
+    fun monthlySummaryDifferentiatesPlannedVsActualIncomeAcrossClosedActiveAndFutureCycles() =
+        runTest {
+            val budgetRepo = FakeBudgetRepository()
+            val expenseRepo = FakeExpenseRepository()
+            val scheduleRepo = FakeScheduleRepository()
+            val storedIncomes =
+                mutableListOf(
+                    // Closed month (Nov 2026): received R$ 9.500 (planned was R$ 10.000) + R$ 150 refund
+                    IncomeEntry(
+                        id = "inc-nov-1",
+                        receivedAt = LocalDate(2026, 11, 5),
+                        amountCents = 950_000L,
+                        description = "Salário Nov",
+                        kind = IncomeKind.INCOME,
+                        createdAt = Instant.parse("2026-11-05T10:00:00Z"),
+                    ),
+                    IncomeEntry(
+                        id = "inc-nov-ref",
+                        receivedAt = LocalDate(2026, 11, 12),
+                        amountCents = 15_000L,
+                        description = "Estorno loja",
+                        kind = IncomeKind.REFUND,
+                        createdAt = Instant.parse("2026-11-12T10:00:00Z"),
+                    ),
+                    // Active month (Dec 2026): only R$ 6.000 received so far, planned R$ 10.000
+                    IncomeEntry(
+                        id = "inc-dec-1",
+                        receivedAt = LocalDate(2026, 12, 2),
+                        amountCents = 600_000L,
+                        description = "Adiantamento Dez",
+                        kind = IncomeKind.INCOME,
+                        createdAt = Instant.parse("2026-12-02T10:00:00Z"),
+                    ),
+                )
+            val incomeRepo =
+                object : IncomeRepository {
+                    override suspend fun upsert(entry: IncomeEntry) = Unit
+
+                    override suspend fun delete(id: String) = Unit
+
+                    override suspend fun getById(id: String): IncomeEntry? = storedIncomes.firstOrNull { it.id == id }
+
+                    override suspend fun byMonth(yearMonth: YearMonth): List<IncomeEntry> =
+                        storedIncomes.filter { YearMonth.fromDate(it.receivedAt) == yearMonth }
+
+                    override suspend fun monthlyTotal(yearMonth: YearMonth): Long = byMonth(yearMonth).sumOf { it.amountCents }
+
+                    override suspend fun recurringMonthlyTotal(yearMonth: YearMonth): Long =
+                        byMonth(yearMonth).filter { it.kind != IncomeKind.REFUND }.sumOf { it.amountCents }
+                }
+
+            budgetRepo.createOrUpdateMonth(YearMonth(2026, 11), 1_000_000L)
+            budgetRepo.createOrUpdateMonth(YearMonth(2026, 12), 1_000_000L)
+            budgetRepo.createOrUpdateMonth(YearMonth(2027, 1), 1_050_000L)
+
+            val summaryUseCase =
+                ComputeMonthlySummaryUseCase(
+                    budgetRepository = budgetRepo,
+                    expenseRepository = expenseRepo,
+                    scheduleRepository = scheduleRepo,
+                    incomeRepository = incomeRepo,
+                    now = { Instant.parse("2026-12-05T12:00:00Z") },
+                )
+
+            val closedNov = summaryUseCase(YearMonth(2026, 11))
+            assertEquals(CycleLifecycle.CLOSED, closedNov.cycleLifecycle)
+            assertEquals(1_000_000L, closedNov.explicitPlannedIncomeCents)
+            assertEquals(950_000L, closedNov.receivedIncomeExcludingRefundsCents)
+            assertEquals(965_000L, closedNov.totalIncomeCents)
+
+            val activeDec = summaryUseCase(YearMonth(2026, 12))
+            assertEquals(CycleLifecycle.ACTIVE, activeDec.cycleLifecycle)
+            assertEquals(1_000_000L, activeDec.explicitPlannedIncomeCents)
+            assertEquals(600_000L, activeDec.receivedIncomeExcludingRefundsCents)
+            // Active cycle continues using planned income for remaining balance when planned > received
+            assertEquals(1_000_000L, activeDec.totalIncomeCents)
+
+            val futureJan = summaryUseCase(YearMonth(2027, 1))
+            assertEquals(CycleLifecycle.FUTURE, futureJan.cycleLifecycle)
+            assertEquals(1_050_000L, futureJan.explicitPlannedIncomeCents)
+            assertEquals(0L, futureJan.receivedIncomeExcludingRefundsCents)
+            assertEquals(1_050_000L, futureJan.totalIncomeCents)
+        }
 }
 
 private class FakeBudgetRepository : BudgetRepository {

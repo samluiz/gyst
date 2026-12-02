@@ -113,6 +113,16 @@ internal object AdvisorPromptBuilder {
             context.cycleLabel?.let { append("\" cycle=\"").append(xmlEscape(it)) }
             appendLine("\" />")
             append("  <current_month date=\"").append(formatMonth(context.month, locale))
+            summary?.let { sum ->
+                append("\" cycle_status=\"").append(sum.cycleLifecycle.name.lowercase())
+                val plannedForXml =
+                    when (sum.cycleLifecycle) {
+                        com.samluiz.gyst.domain.model.CycleLifecycle.CLOSED -> sum.explicitPlannedIncomeCents ?: 0L
+                        else -> sum.plannedIncomeCents
+                    }
+                append("\" planned_income=\"").append(formatMoney(plannedForXml, locale))
+                append("\" received_income=\"").append(formatMoney(sum.receivedIncomeExcludingRefundsCents, locale))
+            }
             append("\" income=\"").append(formatMoney(summary?.totalIncomeCents ?: 0L, locale))
             append("\" recorded_expenses=\"").append(formatMoney(summary?.spentTotalCents ?: 0L, locale))
             append("\" commitments=\"").append(formatMoney(summary?.commitmentsCents ?: 0L, locale))

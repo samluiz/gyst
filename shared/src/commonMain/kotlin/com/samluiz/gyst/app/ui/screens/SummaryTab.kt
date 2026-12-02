@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.samluiz.gyst.domain.model.CycleLifecycle
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
@@ -85,21 +86,88 @@ internal fun ResumoTab(
     val goalAllocation = summary?.goalAllocationCents ?: state.totalGoalAllocationCents
     val remaining = summary?.remainingTotalCents ?: (budget - (expenses + billings + goalAllocation))
     val loggedIncome = summary?.loggedIncomeCents ?: 0L
+    val actualReceived =
+        summary?.receivedIncomeExcludingRefundsCents?.takeIf { it > 0L } ?: loggedIncome
     val plannedIncome = summary?.plannedIncomeCents ?: 0L
-
-    val incomeClarityHint =
-        when {
-            loggedIncome > 0L && plannedIncome > loggedIncome ->
-                s.v3.prePaydayHint
-                    .replace("{received}", formatBrl(loggedIncome))
-                    .replace("{expected}", formatBrl(plannedIncome))
-            loggedIncome > 0L -> s.ledger.receivedIncomeHint
-            else -> null
-        }
-
+    val explicitPlannedIncome = summary?.explicitPlannedIncomeCents
     val todayDate = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date }
     val activeCycleMonth = remember(todayDate, state.cycleConfig) { FinancialCycle.cycleMonthForDate(todayDate, state.cycleConfig) }
-    val isActiveCycle = state.currentMonth == activeCycleMonth
+    val lifecycle =
+        summary?.cycleLifecycle ?: when {
+            state.currentMonth < activeCycleMonth -> CycleLifecycle.CLOSED
+            state.currentMonth > activeCycleMonth -> CycleLifecycle.FUTURE
+            else -> CycleLifecycle.ACTIVE
+        }
+    val isActiveCycle = lifecycle == CycleLifecycle.ACTIVE
+    val palette = LocalGystPalette.current
+    val v38 = s.v38
+
+    val heroEyebrow =
+        if (lifecycle == CycleLifecycle.CLOSED) v38.heroBalanceActual else v38.heroBalanceProjected
+    val incomeStatLabel =
+        when (lifecycle) {
+            CycleLifecycle.CLOSED -> v38.incomeActualLabel
+            CycleLifecycle.FUTURE -> v38.incomePlannedLabel
+            CycleLifecycle.ACTIVE ->
+                if (plannedIncome > 0L && actualReceived < plannedIncome) {
+                    v38.incomePlannedLabel
+                } else if (actualReceived > 0L) {
+                    v38.incomeActualLabel
+                } else {
+                    v38.incomePlannedLabel
+                }
+        }
+
+    val incomeStatusPill: Pair<String, Color>? =
+        when (lifecycle) {
+            CycleLifecycle.ACTIVE ->
+                when {
+                    actualReceived == 0L && plannedIncome > 0L ->
+                        v38.incomeActivePendingZero to MaterialTheme.colorScheme.onSurfaceVariant
+                    actualReceived > 0L && plannedIncome > actualReceived ->
+                        v38.incomeActivePartial
+                            .replace("{received}", formatBrl(actualReceived))
+                            .replace("{missing}", formatBrl(plannedIncome - actualReceived)) to
+                            MaterialTheme.colorScheme.primary
+                    actualReceived > 0L && plannedIncome > 0L && actualReceived > plannedIncome ->
+                        v38.incomeActiveExceeded
+                            .replace("{planned}", formatBrl(plannedIncome))
+                            .replace("{delta}", formatBrl((budget - plannedIncome).coerceAtLeast(0L))) to
+                            palette.positive
+                    actualReceived > 0L && plannedIncome > 0L ->
+                        v38.incomeActiveMet to palette.positive
+                    actualReceived > 0L ->
+                        v38.incomeActiveNoPlan to palette.positive
+                    else -> null
+                }
+            CycleLifecycle.CLOSED ->
+                when {
+                    explicitPlannedIncome != null && explicitPlannedIncome > 0L -> {
+                        val delta = budget - explicitPlannedIncome
+                        when {
+                            delta > 0L ->
+                                v38.incomeClosedAbovePlan
+                                    .replace("{planned}", formatBrl(explicitPlannedIncome))
+                                    .replace("{delta}", formatBrl(delta)) to palette.positive
+                            delta < 0L ->
+                                v38.incomeClosedBelowPlan
+                                    .replace("{planned}", formatBrl(explicitPlannedIncome))
+                                    .replace("{delta}", formatBrl(abs(delta))) to palette.negative
+                            else ->
+                                v38.incomeClosedOnPlan
+                                    .replace("{planned}", formatBrl(explicitPlannedIncome)) to palette.positive
+                        }
+                    }
+                    budget > 0L -> v38.incomeClosedActualOnly to MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> null
+                }
+            CycleLifecycle.FUTURE ->
+                if (plannedIncome > 0L) {
+                    v38.incomeFuturePlannedTag to MaterialTheme.colorScheme.primary
+                } else {
+                    null
+                }
+        }
     val (elapsedCycleDays, totalCycleDays) =
         remember(state.currentMonth, todayDate, state.cycleConfig) {
             FinancialCycle.elapsedAndTotalDays(state.currentMonth, todayDate, state.cycleConfig)
@@ -164,12 +232,14 @@ internal fun ResumoTab(
                     item {
                         EditorialPulseHero(
                             s = s,
+                            eyebrow = heroEyebrow,
+                            incomeLabel = incomeStatLabel,
                             budget = budget,
                             expenses = expenses,
                             billings = billings,
                             goalAllocation = goalAllocation,
                             remaining = remaining,
-                            incomeClarityHint = incomeClarityHint,
+                            incomeStatusPill = incomeStatusPill,
                             dailyPaceHint = dailyPaceHint,
                             editingIncome = editingIncome,
                             onToggleEditIncome = { editingIncome = !editingIncome },
@@ -281,12 +351,14 @@ internal fun ResumoTab(
                 item {
                     EditorialPulseHero(
                         s = s,
+                        eyebrow = heroEyebrow,
+                        incomeLabel = incomeStatLabel,
                         budget = budget,
                         expenses = expenses,
                         billings = billings,
                         goalAllocation = goalAllocation,
                         remaining = remaining,
-                        incomeClarityHint = incomeClarityHint,
+                        incomeStatusPill = incomeStatusPill,
                         dailyPaceHint = dailyPaceHint,
                         editingIncome = editingIncome,
                         onToggleEditIncome = { editingIncome = !editingIncome },
@@ -371,12 +443,14 @@ internal fun ResumoTab(
 @Composable
 private fun EditorialPulseHero(
     s: AppStrings,
+    eyebrow: String,
+    incomeLabel: String,
     budget: Long,
     expenses: Long,
     billings: Long,
     goalAllocation: Long,
     remaining: Long,
-    incomeClarityHint: String?,
+    incomeStatusPill: Pair<String, Color>?,
     dailyPaceHint: String?,
     editingIncome: Boolean,
     onToggleEditIncome: () -> Unit,
@@ -390,12 +464,12 @@ private fun EditorialPulseHero(
     val remainingColor = if (remaining >= 0L) palette.positive else palette.negative
 
     EditorialSection(
-        eyebrow = s.remaining,
+        eyebrow = eyebrow,
         trailing = {
             IconCompactButton(
                 onClick = onToggleEditIncome,
                 icon = Icons.Default.Edit,
-                contentDescription = s.editBudget,
+                contentDescription = s.v38.editPlannedIncomeTitle,
                 compact = true,
                 subtle = true,
             )
@@ -413,30 +487,35 @@ private fun EditorialPulseHero(
             horizontalArrangement = Arrangement.spacedBy(18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            HeroStatItem(label = s.monthlyBudget, value = formatBrl(budget))
+            HeroStatItem(label = incomeLabel, value = formatBrl(budget))
             HeroStatItem(label = s.expenses, value = formatBrl(expenses))
             HeroStatItem(label = s.billings, value = formatBrl(billings))
             if (goalAllocation > 0L) {
                 HeroStatItem(label = s.v31.goalAllocationsLabel, value = formatBrl(goalAllocation))
             }
         }
-        if (incomeClarityHint != null || dailyPaceHint != null) {
+        if (incomeStatusPill != null || dailyPaceHint != null) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 dailyPaceHint?.let { StatusPill(label = it, accentColor = palette.positive, showDot = false) }
-                incomeClarityHint?.let {
+                incomeStatusPill?.let { (label, accent) ->
                     StatusPill(
-                        label = it,
-                        accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        label = label,
+                        accentColor = accent,
                         showDot = false,
                     )
                 }
             }
         }
         if (editingIncome) {
-            PanelCard(title = s.editBudget) {
+            PanelCard(title = s.v38.editPlannedIncomeTitle) {
+                Text(
+                    text = s.v38.editPlannedIncomeHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 CompactMoneyInput(
                     centsDigits = budgetCentsDigits,
                     onCentsDigitsChange = onBudgetCentsDigits,
