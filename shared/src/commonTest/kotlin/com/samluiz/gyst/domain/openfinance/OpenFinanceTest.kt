@@ -2691,6 +2691,203 @@ class OpenFinanceTest {
             assertTrue(!magalu.installmentGroupKey.isNullOrBlank())
             assertTrue(!anuidade.installmentGroupKey.isNullOrBlank())
         }
+
+    @Test
+    fun laggedCreditCardBillsStillAllowCurrentOpenCyclePendingTransactions() {
+        val mpCard =
+            OpenFinanceAccount(
+                id = "acc-mp-card",
+                itemId = "item-mp",
+                institutionName = "Mercado Pago",
+                name = "Mercado Pago",
+                number = "2941",
+                type = OpenFinanceAccountType.CREDIT,
+                creditDueDay = 4,
+            )
+        // Mercado Pago's /bills lags 1 month behind (latest bill still Nov 4 while today is Dec 2 and Jan 4 is open)
+        val bills =
+            listOf(
+                OpenFinanceCreditBill(
+                    id = "bill-nov",
+                    accountId = "acc-mp-card",
+                    dueDate = LocalDate(2026, 11, 4),
+                    closingDate = LocalDate(2026, 10, 29),
+                    totalAmountCents = 0L,
+                ),
+            )
+        val today = LocalDate(2026, 12, 2)
+        val openJanPurchase =
+            OpenFinanceTransaction(
+                externalId = "mp-yt",
+                accountId = "acc-mp-card",
+                itemId = "item-mp",
+                institutionName = "Mercado Pago",
+                accountType = OpenFinanceAccountType.CREDIT,
+                date = LocalDate(2026, 11, 30),
+                description = "Google YouTube",
+                amountCents = 5_390L,
+                direction = OpenFinanceDirection.DEBIT,
+                status = "PENDING",
+                billForecastMonth = YearMonth(2027, 1),
+            )
+        val openJanInstallment =
+            OpenFinanceTransaction(
+                externalId = "mp-evo-2",
+                accountId = "acc-mp-card",
+                itemId = "item-mp",
+                institutionName = "Mercado Pago",
+                accountType = OpenFinanceAccountType.CREDIT,
+                date = LocalDate(2026, 12, 25),
+                description = "EVO*Animais e Cia",
+                amountCents = 67_245L,
+                direction = OpenFinanceDirection.DEBIT,
+                status = "PENDING",
+                billForecastMonth = YearMonth(2027, 1),
+                installmentNumber = 2,
+                totalInstallments = 2,
+            )
+        val futureFebInstallment =
+            openJanInstallment.copy(
+                externalId = "mp-feb",
+                date = LocalDate(2027, 1, 25),
+                billForecastMonth = YearMonth(2027, 2),
+            )
+
+        assertTrue(OpenFinanceTransactionMapper.isEligibleForLedger(openJanPurchase, mpCard, bills, today))
+        assertTrue(OpenFinanceTransactionMapper.isEligibleForLedger(openJanInstallment, mpCard, bills, today))
+        assertFalse(OpenFinanceTransactionMapper.isEligibleForLedger(futureFebInstallment, mpCard, bills, today))
+    }
+
+    @Test
+    fun renamedOpenFinanceSubscriptionIsNotDuplicatedOnSubsequentSync() =
+        runTest {
+            val moradiaCat = Category(id = "cat_moradia", name = "Moradia", type = CategoryType.ESSENTIAL)
+            val catRepo = InMemoryCategoryRepository(listOf(moradiaCat))
+            val subRepo = InMemorySubscriptionRepository()
+            val instRepo = InMemoryInstallmentRepository()
+            val schedRepo = InMemoryScheduleRepository()
+            val expRepo = InMemoryExpenseRepository()
+            val incRepo = InMemoryIncomeRepository()
+            val ofRepo = InMemoryOpenFinanceRepository()
+            val settings = InMemorySettingsRepository()
+            val secretStore = InMemorySecretStore()
+
+            // Existing user-renamed subscription ("Aluguel (Pais)") alongside an auto-recreated
+            // raw bank subscription ("Renascer Administradora e Corretora de Imoveis") from prior bug.
+            val userRenamed =
+                Subscription(
+                    id = "sub-user-rent",
+                    name = "Aluguel (Pais)",
+                    amountCents = 55_195L,
+                    billingDay = 27,
+                    categoryId = "cat_moradia",
+                    active = true,
+                    startYearMonth = YearMonth(2026, 12),
+                    matchKeyword = null,
+                )
+            val duplicatedBank =
+                Subscription(
+                    id = "sub-bank-renascer",
+                    name = "Renascer Administradora e Corretora de Imoveis",
+                    amountCents = 55_195L,
+                    billingDay = 28,
+                    categoryId = "cat_moradia",
+                    active = true,
+                    startYearMonth = YearMonth(2026, 12),
+                )
+            subRepo.upsert(userRenamed)
+            subRepo.upsert(duplicatedBank)
+
+            val provider =
+                object : OpenFinanceProvider {
+                    override val id: OpenFinanceProviderId = OpenFinanceProviderId.PLUGGY
+
+                    override suspend fun authenticate(
+                        clientId: String,
+                        clientSecret: String,
+                    ): String = "key"
+
+                    override suspend fun fetchItem(
+                        apiKey: String,
+                        itemId: String,
+                    ): OpenFinanceItemInfo = OpenFinanceItemInfo(itemId, "Itaú", "UPDATED")
+
+                    override suspend fun fetchAccounts(
+                        apiKey: String,
+                        item: OpenFinanceItemInfo,
+                    ): List<OpenFinanceAccount> =
+                        listOf(
+                            OpenFinanceAccount(
+                                id = "acc-itau",
+                                itemId = item.itemId,
+                                institutionName = "Itaú",
+                                name = "itau",
+                                type = OpenFinanceAccountType.BANK,
+                            ),
+                        )
+
+                    override suspend fun fetchTransactions(
+                        apiKey: String,
+                        account: OpenFinanceAccount,
+                        fromDate: LocalDate?,
+                        toDate: LocalDate,
+                    ): List<OpenFinanceTransaction> =
+                        listOf(
+                            OpenFinanceTransaction(
+                                externalId = "tx-renascer-oct",
+                                accountId = account.id,
+                                itemId = account.itemId,
+                                institutionName = "Itaú",
+                                accountType = OpenFinanceAccountType.BANK,
+                                date = LocalDate(2026, 10, 28),
+                                description = "Pagamento de boleto RENASCER ADMINISTRADORA E CORRETORA DE IMOVEIS LTD",
+                                amountCents = 55_195L,
+                                direction = OpenFinanceDirection.DEBIT,
+                            ),
+                            OpenFinanceTransaction(
+                                externalId = "tx-renascer-nov",
+                                accountId = account.id,
+                                itemId = account.itemId,
+                                institutionName = "Itaú",
+                                accountType = OpenFinanceAccountType.BANK,
+                                date = LocalDate(2026, 11, 27),
+                                description = "Pagamento de boleto RENASCER ADMINISTRADORA E CORRETORA DE IMOVEIS LTD",
+                                amountCents = 55_195L,
+                                direction = OpenFinanceDirection.DEBIT,
+                            ),
+                        )
+                }
+
+            val service =
+                DefaultOpenFinanceSyncService(
+                    provider = provider,
+                    secretStore = secretStore,
+                    settingsRepository = settings,
+                    openFinanceRepository = ofRepo,
+                    categoryRepository = catRepo,
+                    creditCardRepository = InMemoryCreditCardRepository(emptyList()),
+                    expenseRepository = expRepo,
+                    incomeRepository = incRepo,
+                    scheduleRepository = schedRepo,
+                    subscriptionRepository = subRepo,
+                    installmentRepository = instRepo,
+                    upsertSubscriptionUseCase = UpsertSubscriptionUseCase(subRepo, schedRepo),
+                    now = { Instant.parse("2026-12-02T15:00:00Z") },
+                )
+            service.saveConfigAndDiscoverAccounts(
+                clientId = "cid",
+                clientSecret = "csec",
+                itemIds = listOf("item-itau"),
+                autoImportWithoutReview = true,
+                liveAutoSyncEnabled = false,
+            )
+            service.syncNow(forceRefreshUpstream = true)
+
+            val activeSubs = subRepo.listActive()
+            assertEquals(1, activeSubs.size)
+            assertEquals("Aluguel (Pais)", activeSubs.single().name)
+            assertTrue(activeSubs.single().matchKeyword.orEmpty().contains("Renascer", ignoreCase = true))
+        }
 }
 
 private class FakeOpenFinanceProvider : OpenFinanceProvider {

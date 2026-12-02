@@ -214,6 +214,10 @@ internal class StoreExpenseActions(
         val safeDay = billingDay.coerceIn(1, 31)
         val currentMonth = getState().currentMonth
         val existing = subscriptionRepository.list().firstOrNull { it.id == subscriptionId }
+        val preservedMatchKeyword =
+            matchKeyword?.trim()?.takeIf(String::isNotBlank)
+                ?: existing?.matchKeyword?.takeIf(String::isNotBlank)
+                ?: existing?.name?.takeIf { !it.equals(safeName, ignoreCase = true) }
         val monthStart = LocalDate(currentMonth.year, currentMonth.month, 1)
         scheduleRepository.deleteByRefAndKindFromDate(subscriptionId, ScheduleKind.SUBSCRIPTION, monthStart)
         upsertSubscriptionUseCase(
@@ -226,7 +230,7 @@ internal class StoreExpenseActions(
                 active = true,
                 startYearMonth = existing?.startYearMonth ?: currentMonth,
                 endYearMonth = endYearMonth,
-                matchKeyword = matchKeyword?.trim()?.takeIf(String::isNotBlank),
+                matchKeyword = preservedMatchKeyword,
             ),
             monthsAhead = 12,
             scheduleStartYearMonth = currentMonth,
@@ -235,11 +239,10 @@ internal class StoreExpenseActions(
     }
 
     suspend fun deleteSubscription(subscriptionId: String) {
-        val currentMonth = getState().currentMonth
         scheduleRepository.deleteByRefAndKindFromDate(
             subscriptionId,
             ScheduleKind.SUBSCRIPTION,
-            LocalDate(currentMonth.year, currentMonth.month, 1),
+            LocalDate(1900, 1, 1),
         )
         subscriptionRepository.deactivate(subscriptionId)
         refresh(false)
@@ -279,11 +282,10 @@ internal class StoreExpenseActions(
     }
 
     suspend fun deleteInstallment(installmentId: String) {
-        val currentMonth = getState().currentMonth
         scheduleRepository.deleteByRefAndKindFromDate(
             installmentId,
             ScheduleKind.INSTALLMENT,
-            LocalDate(currentMonth.year, currentMonth.month, 1),
+            LocalDate(1900, 1, 1),
         )
         installmentRepository.deactivate(installmentId)
         refresh(false)

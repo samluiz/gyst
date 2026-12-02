@@ -295,6 +295,9 @@ data class UiV38Strings(
     val pluggyGuideStep4Tip: String,
     val pluggyGuideSecurityNote: String,
     val pluggyGuideFinishCta: String,
+    // Refunds in income toggle
+    val includeRefundsTitle: String,
+    val includeRefundsHint: String,
 )
 
 @Immutable
@@ -1924,6 +1927,10 @@ private val ptBr =
                 pluggyGuideSecurityNote =
                     "Privacidade: suas credenciais ficam criptografadas apenas neste aparelho e falam direto com api.pluggy.ai.",
                 pluggyGuideFinishCta = "Entendi, preencher credenciais",
+                includeRefundsTitle = "Considerar estornos como receita",
+                includeRefundsHint =
+                    "Quando ativado, reembolsos e cashback entram na receita realizada do mês para compensar compras estornadas. " +
+                        "Nunca altera a previsão de meses futuros.",
             ),
     )
 
@@ -2838,6 +2845,10 @@ private val enUs =
                 pluggyGuideSecurityNote =
                     "Privacy: credentials are stored encrypted only on this device and talk directly to api.pluggy.ai.",
                 pluggyGuideFinishCta = "Got it, enter credentials",
+                includeRefundsTitle = "Count refunds as income",
+                includeRefundsHint =
+                    "When enabled, refunds and cashback count toward actual monthly income to offset refunded purchases. " +
+                        "Never inflates future months.",
             ),
     )
 

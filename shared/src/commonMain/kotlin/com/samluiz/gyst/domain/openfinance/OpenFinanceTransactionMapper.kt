@@ -286,13 +286,27 @@ object OpenFinanceTransactionMapper {
                 return today == null || tx.date <= today || tx.billId != null
             }
             if (today == null) return false
-            val latestBill = accountBills.maxByOrNull { it.dueDate }
-            if (tx.billForecastMonth != null && latestBill != null) {
-                val txDueMonth = tx.billForecastMonth.plusMonths(forecastToDueMonthOffset)
-                val maxOpenBillDueMonth = YearMonth.fromDate(latestBill.dueDate).plusMonths(1)
-                if (txDueMonth > maxOpenBillDueMonth) return false
-            }
             val openClose = currentOpenBillClosingDate(account, accountBills, today)
+            val latestBill = accountBills.maxByOrNull { it.dueDate }
+            if (tx.billForecastMonth != null) {
+                val txDueMonth = tx.billForecastMonth.plusMonths(forecastToDueMonthOffset)
+                val latestBillNextDueMonth = latestBill?.let { YearMonth.fromDate(it.dueDate).plusMonths(1) }
+                // Derive the currently open statement's due month from `today` and the card's
+                // closing/due schedule so banks whose `/bills` list lags by a month (e.g. Mercado
+                // Pago still listing Nov while Dec closed and Jan is open) never drop open-bill
+                // PENDING purchases.
+                val openCycleDueMonth =
+                    openClose?.let { closeDate ->
+                        val dueDay = latestBill?.dueDate?.day ?: account?.creditDueDay
+                        if (dueDay != null && dueDay > closeDate.day) {
+                            YearMonth.fromDate(closeDate)
+                        } else {
+                            YearMonth.fromDate(closeDate).plusMonths(1)
+                        }
+                    }
+                val maxOpenBillDueMonth = listOfNotNull(latestBillNextDueMonth, openCycleDueMonth).maxOrNull()
+                if (maxOpenBillDueMonth != null && txDueMonth > maxOpenBillDueMonth) return false
+            }
             return if (openClose != null) tx.date <= openClose else tx.date <= today
         }
         return !isPending && (today == null || tx.date <= today)

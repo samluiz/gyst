@@ -822,6 +822,126 @@ class FinanceUseCasesTest {
             assertEquals(0L, futureJan.receivedIncomeExcludingRefundsCents)
             assertEquals(1_050_000L, futureJan.totalIncomeCents)
         }
+
+    @Test
+    fun includeRefundsAsIncomeToggleControlsCurrentAndClosedCyclesWithoutInflatingFuture() =
+        runTest {
+            val budgetRepo = FakeBudgetRepository()
+            val expenseRepo = FakeExpenseRepository()
+            val scheduleRepo = FakeScheduleRepository()
+            val recurringRepo = FakeRecurringExpenseRepository()
+            val storedIncomes =
+                listOf(
+                    IncomeEntry(
+                        id = "inc-nov-sal",
+                        receivedAt = LocalDate(2026, 11, 5),
+                        amountCents = 1_400_683L,
+                        description = "Salário Nov",
+                        kind = IncomeKind.INCOME,
+                        createdAt = Instant.parse("2026-11-05T10:00:00Z"),
+                    ),
+                    IncomeEntry(
+                        id = "inc-nov-ref",
+                        receivedAt = LocalDate(2026, 11, 13),
+                        amountCents = 3_555L,
+                        description = "Estorno Nov",
+                        kind = IncomeKind.REFUND,
+                        createdAt = Instant.parse("2026-11-13T10:00:00Z"),
+                    ),
+                    IncomeEntry(
+                        id = "inc-dec-sal",
+                        receivedAt = LocalDate(2026, 12, 1),
+                        amountCents = 1_369_186L,
+                        description = "Salário Dez",
+                        kind = IncomeKind.INCOME,
+                        createdAt = Instant.parse("2026-12-01T10:00:00Z"),
+                    ),
+                    IncomeEntry(
+                        id = "inc-dec-ref",
+                        receivedAt = LocalDate(2026, 12, 3),
+                        amountCents = 16_445L,
+                        description = "Estornos Dez",
+                        kind = IncomeKind.REFUND,
+                        createdAt = Instant.parse("2026-12-03T10:00:00Z"),
+                    ),
+                )
+            val incomeRepo =
+                object : IncomeRepository {
+                    override suspend fun upsert(entry: IncomeEntry) = Unit
+
+                    override suspend fun delete(id: String) = Unit
+
+                    override suspend fun getById(id: String): IncomeEntry? = storedIncomes.firstOrNull { it.id == id }
+
+                    override suspend fun byMonth(yearMonth: YearMonth): List<IncomeEntry> =
+                        storedIncomes.filter { YearMonth.fromDate(it.receivedAt) == yearMonth }
+
+                    override suspend fun monthlyTotal(yearMonth: YearMonth): Long = byMonth(yearMonth).sumOf { it.amountCents }
+
+                    override suspend fun recurringMonthlyTotal(yearMonth: YearMonth): Long =
+                        byMonth(yearMonth).filter { it.kind != IncomeKind.REFUND }.sumOf { it.amountCents }
+                }
+            budgetRepo.createOrUpdateMonth(YearMonth(2026, 12), 1_250_000L)
+            budgetRepo.createOrUpdateMonth(YearMonth(2027, 1), 1_250_000L)
+            recurringRepo.upsert(
+                RecurringExpenseSeries(
+                    id = "rec-legacy",
+                    categoryId = "cat_1",
+                    amountCents = 15_087L,
+                    dayOfMonth = 10,
+                    note = "Legacy recurring",
+                    merchant = null,
+                    paymentMethod = PaymentMethod.DEBIT,
+                    startYearMonth = YearMonth(2026, 12),
+                    endYearMonth = null,
+                    active = true,
+                ),
+            )
+
+            val summaryUseCase =
+                ComputeMonthlySummaryUseCase(
+                    budgetRepository = budgetRepo,
+                    expenseRepository = expenseRepo,
+                    scheduleRepository = scheduleRepo,
+                    incomeRepository = incomeRepo,
+                    now = { Instant.parse("2026-12-05T12:00:00Z") },
+                )
+            val forecastUseCase =
+                ComputeCashFlowForecastUseCase(
+                    budgetRepository = budgetRepo,
+                    scheduleRepository = scheduleRepo,
+                    recurringExpenseRepository = recurringRepo,
+                    expenseRepository = expenseRepo,
+                    incomeRepository = incomeRepo,
+                )
+
+            // Toggle ON: refunds count in current and closed months, never in future
+            val decWithRefunds = summaryUseCase(YearMonth(2026, 12), includeRefundsAsIncome = true)
+            val novWithRefunds = summaryUseCase(YearMonth(2026, 11), includeRefundsAsIncome = true)
+            assertEquals(1_385_631L, decWithRefunds.totalIncomeCents)
+            assertEquals(1_385_631L, decWithRefunds.loggedIncomeCents)
+            assertEquals(1_404_238L, novWithRefunds.totalIncomeCents)
+
+            // Toggle OFF: refunds excluded from both current and closed months
+            val decNoRefunds = summaryUseCase(YearMonth(2026, 12), includeRefundsAsIncome = false)
+            val novNoRefunds = summaryUseCase(YearMonth(2026, 11), includeRefundsAsIncome = false)
+            assertEquals(1_369_186L, decNoRefunds.totalIncomeCents)
+            assertEquals(1_369_186L, decNoRefunds.loggedIncomeCents)
+            assertEquals(1_400_683L, novNoRefunds.totalIncomeCents)
+
+            // Forecast parity in Open Finance mode: excludes legacy recurring series and respects refund toggle
+            val forecastOpenFinanceNoRefunds =
+                forecastUseCase(
+                    fromDate = LocalDate(2026, 12, 1),
+                    monthsAhead = 3,
+                    includeRecurringExpenses = false,
+                    includeRefundsAsIncome = false,
+                )
+            assertEquals(1_369_186L, forecastOpenFinanceNoRefunds[0].incomeCents)
+            assertEquals(0L, forecastOpenFinanceNoRefunds[1].recurringCents)
+            assertEquals(0L, forecastOpenFinanceNoRefunds[2].recurringCents)
+            assertEquals(1_250_000L, forecastOpenFinanceNoRefunds[1].incomeCents)
+        }
 }
 
 private class FakeBudgetRepository : BudgetRepository {

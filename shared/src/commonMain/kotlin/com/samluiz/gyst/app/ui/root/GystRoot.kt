@@ -521,6 +521,7 @@ fun GystRoot() {
                                                         onSetFinancialCycle = { mode, day, confirmation ->
                                                             store.setFinancialCycle(mode, day, confirmation)
                                                         },
+                                                        onSetIncludeRefundsAsIncome = store::setIncludeRefundsAsIncome,
                                                         onCheckForUpdates = store::checkForUpdates,
                                                         onStartUpdate = store::startUpdate,
                                                         onSignInGoogle = store::signInGoogle,

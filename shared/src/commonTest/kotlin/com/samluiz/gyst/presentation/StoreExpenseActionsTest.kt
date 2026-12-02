@@ -140,6 +140,60 @@ class StoreExpenseActionsTest {
             assertEquals("28", settingsValues[StoreSavingsActions.KEY_CYCLE_CUSTOM_DAY])
             assertEquals(FinancialCycleConfig(BudgetCycleMode.CUSTOM_DAY, 28), savingsActions.loadCycleConfig())
         }
+
+    @Test
+    fun updateSubscriptionPreservesOriginalBankNameAsMatchKeywordAndDeletePurgesAllDueSchedules() =
+        runTest {
+            val expenseRepo = FakeExpenseRepo()
+            val subRepo = FakeSubscriptionRepo()
+            val instRepo = FakeInstallmentRepo()
+            val recurringRepo = FakeRecurringExpenseRepo()
+            val scheduleRepo = FakeScheduleRepo()
+            val state = MainState(currentMonth = YearMonth(2027, 1))
+
+            subRepo.upsert(
+                Subscription(
+                    id = "sub-1",
+                    name = "Renascer Administradora e Corretora de Imoveis",
+                    amountCents = 55_195L,
+                    billingDay = 28,
+                    categoryId = "cat-moradia",
+                    active = true,
+                    startYearMonth = YearMonth(2026, 12),
+                ),
+            )
+
+            val actions =
+                StoreExpenseActions(
+                    expenseRepository = expenseRepo,
+                    subscriptionRepository = subRepo,
+                    installmentRepository = instRepo,
+                    recurringExpenseRepository = recurringRepo,
+                    scheduleRepository = scheduleRepo,
+                    addOrUpdateExpenseUseCase = AddOrUpdateExpenseUseCase(expenseRepo),
+                    upsertSubscriptionUseCase = UpsertSubscriptionUseCase(subRepo, scheduleRepo),
+                    createInstallmentPlanUseCase = CreateInstallmentPlanUseCase(instRepo, scheduleRepo),
+                    getState = { state },
+                    refresh = { },
+                )
+
+            actions.updateSubscription(
+                subscriptionId = "sub-1",
+                name = "Aluguel (Pais)",
+                amountCents = 55_195L,
+                billingDay = 27,
+                categoryId = "cat-moradia",
+                endYearMonth = null,
+                matchKeyword = null,
+            )
+
+            val updated = subRepo.listActive().single()
+            assertEquals("Aluguel (Pais)", updated.name)
+            assertEquals("Renascer Administradora e Corretora de Imoveis", updated.matchKeyword)
+
+            actions.deleteSubscription("sub-1")
+            assertEquals(LocalDate(1900, 1, 1), scheduleRepo.deletedFromDates.last())
+        }
 }
 
 private class FakeExpenseRepo : ExpenseRepository {
@@ -256,6 +310,8 @@ private class FakeRecurringExpenseRepo : RecurringExpenseRepository {
 }
 
 private class FakeScheduleRepo : ScheduleRepository {
+    val deletedFromDates = mutableListOf<LocalDate>()
+
     override suspend fun upsert(item: PaymentScheduleItem) = Unit
 
     override suspend fun byDateRange(
@@ -274,7 +330,9 @@ private class FakeScheduleRepo : ScheduleRepository {
         refId: String,
         kind: ScheduleKind,
         fromDateInclusive: LocalDate,
-    ) = Unit
+    ) {
+        deletedFromDates += fromDateInclusive
+    }
 
     override suspend fun markStatus(
         id: String,

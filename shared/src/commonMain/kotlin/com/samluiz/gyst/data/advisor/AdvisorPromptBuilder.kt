@@ -121,7 +121,7 @@ internal object AdvisorPromptBuilder {
                         else -> sum.plannedIncomeCents
                     }
                 append("\" planned_income=\"").append(formatMoney(plannedForXml, locale))
-                append("\" received_income=\"").append(formatMoney(sum.receivedIncomeExcludingRefundsCents, locale))
+                append("\" received_income=\"").append(formatMoney(sum.loggedIncomeCents, locale))
             }
             append("\" income=\"").append(formatMoney(summary?.totalIncomeCents ?: 0L, locale))
             append("\" recorded_expenses=\"").append(formatMoney(summary?.spentTotalCents ?: 0L, locale))

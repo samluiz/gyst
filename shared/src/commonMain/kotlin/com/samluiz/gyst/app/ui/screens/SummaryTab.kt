@@ -86,8 +86,7 @@ internal fun ResumoTab(
     val goalAllocation = summary?.goalAllocationCents ?: state.totalGoalAllocationCents
     val remaining = summary?.remainingTotalCents ?: (budget - (expenses + billings + goalAllocation))
     val loggedIncome = summary?.loggedIncomeCents ?: 0L
-    val actualReceived =
-        summary?.receivedIncomeExcludingRefundsCents?.takeIf { it > 0L } ?: loggedIncome
+    val actualReceived = loggedIncome
     val plannedIncome = summary?.plannedIncomeCents ?: 0L
     val explicitPlannedIncome = summary?.explicitPlannedIncomeCents
     val todayDate = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date }

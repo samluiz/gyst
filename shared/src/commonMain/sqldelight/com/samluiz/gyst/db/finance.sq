@@ -796,7 +796,27 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 }
 
 selectScheduleByDateRange:
-SELECT * FROM payment_schedule_item WHERE due_date >= :fromDate AND due_date <= :toDate ORDER BY due_date ASC;
+SELECT *
+FROM payment_schedule_item
+WHERE due_date >= :fromDate AND due_date <= :toDate
+  AND (
+      status != 'DUE'
+      OR (kind = 'SUBSCRIPTION' AND EXISTS (
+          SELECT 1 FROM subscription s
+          WHERE s.id = payment_schedule_item.ref_id
+            AND s.active = 1
+            AND substr(payment_schedule_item.due_date, 1, 7) >= s.start_year_month
+            AND (s.end_year_month IS NULL OR substr(payment_schedule_item.due_date, 1, 7) <= s.end_year_month)
+      ))
+      OR (kind = 'INSTALLMENT' AND EXISTS (
+          SELECT 1 FROM installment_plan i
+          WHERE i.id = payment_schedule_item.ref_id
+            AND i.active = 1
+            AND substr(payment_schedule_item.due_date, 1, 7) >= i.start_year_month
+            AND substr(payment_schedule_item.due_date, 1, 7) <= i.end_year_month
+      ))
+  )
+ORDER BY due_date ASC;
 
 selectDueScheduleItemsByRefAndDate:
 SELECT * FROM payment_schedule_item WHERE ref_id = :refId AND due_date = :dueDate LIMIT 1;
@@ -814,6 +834,26 @@ WHERE ref_id = :refId
   AND due_date >= :fromDate
   AND status = 'DUE';
 
+deleteOrphanDueScheduleItems:
+DELETE FROM payment_schedule_item
+WHERE status = 'DUE'
+  AND (
+      (kind = 'SUBSCRIPTION' AND NOT EXISTS (
+          SELECT 1 FROM subscription s
+          WHERE s.id = payment_schedule_item.ref_id
+            AND s.active = 1
+            AND substr(payment_schedule_item.due_date, 1, 7) >= s.start_year_month
+            AND (s.end_year_month IS NULL OR substr(payment_schedule_item.due_date, 1, 7) <= s.end_year_month)
+      ))
+      OR (kind = 'INSTALLMENT' AND NOT EXISTS (
+          SELECT 1 FROM installment_plan i
+          WHERE i.id = payment_schedule_item.ref_id
+            AND i.active = 1
+            AND substr(payment_schedule_item.due_date, 1, 7) >= i.start_year_month
+            AND substr(payment_schedule_item.due_date, 1, 7) <= i.end_year_month
+      ))
+  );
+
 updateScheduleStatus:
 UPDATE payment_schedule_item SET status = ?, paid_at = ? WHERE id = ?;
 
@@ -822,7 +862,23 @@ SELECT COALESCE(SUM(amount_cents), 0)
 FROM payment_schedule_item
 WHERE due_date >= :fromDate AND due_date <= :toDate
   AND kind IN (:firstKind, :secondKind)
-  AND status = 'DUE';
+  AND status = 'DUE'
+  AND (
+      (kind = 'SUBSCRIPTION' AND EXISTS (
+          SELECT 1 FROM subscription s
+          WHERE s.id = payment_schedule_item.ref_id
+            AND s.active = 1
+            AND substr(payment_schedule_item.due_date, 1, 7) >= s.start_year_month
+            AND (s.end_year_month IS NULL OR substr(payment_schedule_item.due_date, 1, 7) <= s.end_year_month)
+      ))
+      OR (kind = 'INSTALLMENT' AND EXISTS (
+          SELECT 1 FROM installment_plan i
+          WHERE i.id = payment_schedule_item.ref_id
+            AND i.active = 1
+            AND substr(payment_schedule_item.due_date, 1, 7) >= i.start_year_month
+            AND substr(payment_schedule_item.due_date, 1, 7) <= i.end_year_month
+      ))
+  );
 
 upsertAppSetting {
 UPDATE app_setting

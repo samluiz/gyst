@@ -5,6 +5,7 @@ import com.samluiz.gyst.domain.model.BudgetCycleMode
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.YearMonth
+import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.repository.BudgetRepository
 import com.samluiz.gyst.domain.repository.CategoryRepository
@@ -23,6 +24,7 @@ import com.samluiz.gyst.domain.usecase.ComputeCashFlowForecastUseCase
 import com.samluiz.gyst.domain.usecase.ComputeMonthlySummaryUseCase
 import com.samluiz.gyst.domain.usecase.FinancialAnalytics
 import com.samluiz.gyst.logging.AppLogger
+import com.samluiz.gyst.presentation.StoreOpenFinanceActions
 import com.samluiz.gyst.presentation.StoreSavingsActions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -110,6 +112,14 @@ class DefaultGoogleSheetsSyncService(
                 val cycleMode = BudgetCycleMode.fromId(settingsRepository.getString(StoreSavingsActions.KEY_CYCLE_MODE))
                 val cycleDay = settingsRepository.getString(StoreSavingsActions.KEY_CYCLE_CUSTOM_DAY)?.toIntOrNull() ?: 1
                 val cycleConfig = FinancialCycleConfig(mode = cycleMode, customDay = cycleDay)
+                val ledgerMode =
+                    StoreOpenFinanceActions.parseLedgerMode(
+                        settingsRepository.getString(StoreOpenFinanceActions.KEY_LEDGER_MODE),
+                    )
+                val includeRefundsAsIncome =
+                    settingsRepository
+                        .getString(StoreSavingsActions.KEY_INCLUDE_REFUNDS_AS_INCOME)
+                        ?.let { it != "false" } ?: true
                 val currentMonth = FinancialCycle.cycleMonthForDate(today, cycleConfig)
                 val goalAllocationBps =
                     savingsRepository?.listGoals().orEmpty()
@@ -159,6 +169,7 @@ class DefaultGoogleSheetsSyncService(
                                     month == currentMonth -> currentCycleIncomeFallback
                                     else -> 0L
                                 },
+                            includeRefundsAsIncome = includeRefundsAsIncome,
                         )
                     }
                 val (cycleStart, cycleEnd) = FinancialCycle.bounds(currentMonth, cycleConfig)
@@ -181,6 +192,8 @@ class DefaultGoogleSheetsSyncService(
                         cycleConfig = cycleConfig,
                         goalAllocationPercentBps = goalAllocationBps,
                         fallbackIncomeCents = currentCycleIncomeFallback,
+                        includeRecurringExpenses = ledgerMode != LedgerMode.OPEN_FINANCE,
+                        includeRefundsAsIncome = includeRefundsAsIncome,
                     )
                 val workbook =
                     GoogleSheetsSnapshotBuilder.build(

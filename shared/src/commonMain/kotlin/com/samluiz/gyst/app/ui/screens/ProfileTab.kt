@@ -65,6 +65,7 @@ internal fun ProfileTab(
     onSetLanguage: (String) -> Unit,
     onSetTheme: (String) -> Unit,
     onSetFinancialCycle: (BudgetCycleMode, Int, String?) -> Unit = { _, _, _ -> },
+    onSetIncludeRefundsAsIncome: (Boolean) -> Unit = {},
     onCheckForUpdates: () -> Unit,
     onStartUpdate: () -> Unit,
     onSignInGoogle: () -> Unit,
@@ -169,6 +170,28 @@ internal fun ProfileTab(
                 cycleConfig = state.cycleConfig,
                 onSelectCycle = onSetFinancialCycle,
             )
+        }
+        item {
+            PanelCard(title = s.v38.includeRefundsTitle, icon = Icons.Default.Refresh) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = s.v38.includeRefundsHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = state.includeRefundsAsIncome,
+                        onCheckedChange = onSetIncludeRefundsAsIncome,
+                        colors = appSwitchColors(),
+                        modifier = Modifier.scale(0.85f),
+                    )
+                }
+            }
         }
         item {
             OpenFinanceCard(

@@ -55,6 +55,7 @@ class ComputeMonthlySummaryUseCase(
         cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
         goalAllocationPercentBps: Int = 0,
         fallbackIncomeCents: Long = 0L,
+        includeRefundsAsIncome: Boolean = true,
     ): MonthlySummary {
         val budget = budgetRepository.findByYearMonth(yearMonth)
         val plannedIncomeCents = budget?.totalIncomeCents ?: 0L
@@ -71,6 +72,8 @@ class ComputeMonthlySummaryUseCase(
             } else {
                 incomeRepository?.recurringMonthlyTotal(yearMonth) ?: 0L
             }
+        val activeLoggedIncomeCents =
+            if (includeRefundsAsIncome) loggedIncomeCents else loggedRecurringIncomeCents
         val today = now().toLocalDateTime(TimeZone.currentSystemDefault()).date
         val todayCycleMonth = FinancialCycle.cycleMonthForDate(today, cycleConfig)
         val cycleLifecycle =
@@ -86,8 +89,8 @@ class ComputeMonthlySummaryUseCase(
                 yearMonth > todayCycleMonth && baselinePlannedIncome > 0L ->
                     maxOf(loggedRecurringIncomeCents, baselinePlannedIncome)
                 yearMonth == todayCycleMonth && baselinePlannedIncome > 0L ->
-                    maxOf(loggedIncomeCents, baselinePlannedIncome)
-                loggedIncomeCents > 0L -> loggedIncomeCents
+                    maxOf(activeLoggedIncomeCents, baselinePlannedIncome)
+                activeLoggedIncomeCents > 0L -> activeLoggedIncomeCents
                 else -> baselinePlannedIncome
             }
         val recurringIncomeBaseCents =
@@ -157,7 +160,7 @@ class ComputeMonthlySummaryUseCase(
             remainingTotalCents = effectiveIncomeCents - spentTotal - commitments - goalAllocationCents,
             commitmentsCents = commitments,
             perCategory = categories,
-            loggedIncomeCents = if (yearMonth > todayCycleMonth) loggedRecurringIncomeCents else loggedIncomeCents,
+            loggedIncomeCents = if (yearMonth > todayCycleMonth) loggedRecurringIncomeCents else activeLoggedIncomeCents,
             plannedIncomeCents = baselinePlannedIncome,
             goalAllocationCents = goalAllocationCents,
             cycleStartDate = cycleStart,
@@ -183,6 +186,8 @@ class ComputeCashFlowForecastUseCase(
         variableBaselineCents: Long = 0L,
         goalAllocationPercentBps: Int = 0,
         fallbackIncomeCents: Long = 0L,
+        includeRecurringExpenses: Boolean = true,
+        includeRefundsAsIncome: Boolean = true,
     ): List<ForecastMonth> {
         val start = FinancialCycle.cycleMonthForDate(fromDate, cycleConfig)
         val startBudget = budgetRepository.findByYearMonth(start)
@@ -221,7 +226,12 @@ class ComputeCashFlowForecastUseCase(
             // Each subscription/installment has 1 schedule entry per logical YearMonth; querying by
             // commitmentsForMonth(ym) avoids 0x/2x sawtooth jumps on end-of-month payday cycles.
             val commitments = scheduleRepository.commitmentsForMonth(ym)
-            val recurring = recurringExpenseRepository.activeForMonth(ym).sumOf { it.amountCents }
+            val recurring =
+                if (includeRecurringExpenses) {
+                    recurringExpenseRepository.activeForMonth(ym).sumOf { it.amountCents }
+                } else {
+                    0L
+                }
             val loggedRecurringIncome =
                 when {
                     offset == 0 -> startLoggedRecurringIncome
@@ -240,9 +250,11 @@ class ComputeCashFlowForecastUseCase(
                 carryIncome = recurringIncomeForMonth
                 if (allocations.isNotEmpty()) carryPlanned = allocations.sumOf { it.plannedCents }
             }
+            val currentMonthLoggedIncome =
+                if (includeRefundsAsIncome) startLoggedTotalIncome else startLoggedRecurringIncome
             val income =
                 if (offset == 0) {
-                    maxOf(startLoggedTotalIncome, recurringIncomeForMonth)
+                    maxOf(currentMonthLoggedIncome, recurringIncomeForMonth)
                 } else {
                     recurringIncomeForMonth
                 }

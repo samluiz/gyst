@@ -72,6 +72,7 @@ data class MainState(
     val language: String = "system",
     val themeMode: String = "obsidian_brass",
     val ledgerMode: LedgerMode = LedgerMode.MANUAL,
+    val includeRefundsAsIncome: Boolean = true,
     val googleSync: GoogleSyncState =
         GoogleSyncState(
             isAvailable = false,

@@ -163,6 +163,8 @@ interface ScheduleRepository {
         fromDateInclusive: LocalDate,
     )
 
+    suspend fun deleteOrphanDue() {}
+
     suspend fun markStatus(
         id: String,
         status: ScheduleStatus,

@@ -106,6 +106,12 @@ class SqlScheduleRepository(private val holder: DatabaseHolder) : ScheduleReposi
         }
     }
 
+    override suspend fun deleteOrphanDue() {
+        holder.withDatabase { db ->
+            db.financeQueries.deleteOrphanDueScheduleItems()
+        }
+    }
+
     override suspend fun markStatus(
         id: String,
         status: ScheduleStatus,

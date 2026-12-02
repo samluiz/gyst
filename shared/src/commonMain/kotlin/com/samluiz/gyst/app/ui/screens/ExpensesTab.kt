@@ -1014,8 +1014,7 @@ private fun IncomesSectionList(
             else -> summary.plannedIncomeCents
         }
     val receivedForStrip =
-        summary?.receivedIncomeExcludingRefundsCents?.takeIf { it > 0L }
-            ?: summary?.loggedIncomeCents
+        summary?.loggedIncomeCents
             ?: incomes.filter { it.kind != IncomeKind.REFUND }.sumOf { it.amountCents }
     LazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
         if (plannedForStrip > 0L) {

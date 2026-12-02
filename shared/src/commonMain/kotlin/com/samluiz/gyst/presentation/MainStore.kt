@@ -405,6 +405,17 @@ class MainStore(
         }
     }
 
+    fun setIncludeRefundsAsIncome(enabled: Boolean) {
+        scope.launchSafely {
+            settingsRepository.setString(
+                StoreSavingsActions.KEY_INCLUDE_REFUNDS_AS_INCOME,
+                enabled.toString(),
+            )
+            _state.update { it.copy(includeRefundsAsIncome = enabled) }
+            refreshInternal(showSkeleton = false)
+        }
+    }
+
     fun completeOnboarding(
         mode: BudgetCycleMode,
         customDay: Int,
@@ -830,11 +841,10 @@ class MainStore(
                     }
                 }
             if (existingSub != null) {
-                val fromMonth = _state.value.currentMonth
                 scheduleRepository.deleteByRefAndKindFromDate(
                     refId = existingSub.id,
                     kind = ScheduleKind.SUBSCRIPTION,
-                    fromDateInclusive = LocalDate(fromMonth.year, fromMonth.month, 1),
+                    fromDateInclusive = LocalDate(1900, 1, 1),
                 )
                 subscriptionRepository.deactivate(existingSub.id)
                 _state.update { it.copy(infoMessage = removedMessage) }
@@ -1599,6 +1609,12 @@ class MainStore(
         val currentMonth = _state.value.currentMonth
         val now = profiled("now_date") { nowProvider().toLocalDateTime(TimeZone.currentSystemDefault()).date }
         val cycleConfig = profiled("load_cycle_config") { savingsActions.loadCycleConfig() }
+        val persistedLedgerMode =
+            StoreOpenFinanceActions.parseLedgerMode(
+                settingsRepository.getString(StoreOpenFinanceActions.KEY_LEDGER_MODE),
+            )
+        val includeRefundsAsIncome =
+            settingsRepository.getString(StoreSavingsActions.KEY_INCLUDE_REFUNDS_AS_INCOME)?.let { it != "false" } ?: true
         val (cycleStart, cycleEnd) = FinancialCycle.bounds(currentMonth, cycleConfig)
         val reservesAndGoals =
             coroutineScope {
@@ -1785,6 +1801,7 @@ class MainStore(
                                 cycleConfig = cycleConfig,
                                 goalAllocationPercentBps = totalGoalAllocationBps,
                                 fallbackIncomeCents = fallbackIncomeCents,
+                                includeRefundsAsIncome = includeRefundsAsIncome,
                             )
                         }
                     }
@@ -1798,6 +1815,8 @@ class MainStore(
                                 variableBaselineCents = forecastVariableCents,
                                 goalAllocationPercentBps = totalGoalAllocationBps,
                                 fallbackIncomeCents = fallbackIncomeCents,
+                                includeRecurringExpenses = persistedLedgerMode != LedgerMode.OPEN_FINANCE,
+                                includeRefundsAsIncome = includeRefundsAsIncome,
                             )
                         }
                     }
@@ -1855,6 +1874,7 @@ class MainStore(
                             cycleConfig = cycleConfig,
                             goalAllocationPercentBps = totalGoalAllocationBps,
                             fallbackIncomeCents = if (ym > activeCycleMonth) futureCycleFallbackIncomeCents else 0L,
+                            includeRefundsAsIncome = includeRefundsAsIncome,
                         )
                     }
                 }.map { it.await() }
@@ -1913,10 +1933,6 @@ class MainStore(
                 subscriptions = subs,
                 entityMetadata = entityMetadataMap,
                 cardLookupExpenses = cardLookupExpenses,
-            )
-        val persistedLedgerMode =
-            StoreOpenFinanceActions.parseLedgerMode(
-                settingsRepository.getString(StoreOpenFinanceActions.KEY_LEDGER_MODE),
             )
         val detectedFromLedger =
             FinancialAnalytics.detectOpenFinanceInstallments(
@@ -2086,6 +2102,7 @@ class MainStore(
                 language = language,
                 themeMode = themeMode,
                 ledgerMode = persistedLedgerMode,
+                includeRefundsAsIncome = includeRefundsAsIncome,
                 googleSync = googleAuthSyncService.state.value,
                 googleSheets = googleSheetsSyncService?.state?.value ?: GoogleSheetsSyncState(),
                 openFinance = openFinanceSnapshot,

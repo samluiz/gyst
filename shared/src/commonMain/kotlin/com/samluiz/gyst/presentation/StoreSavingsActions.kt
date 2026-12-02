@@ -223,5 +223,6 @@ internal class StoreSavingsActions(
     companion object {
         const val KEY_CYCLE_MODE = "finance.cycle_mode"
         const val KEY_CYCLE_CUSTOM_DAY = "finance.cycle_custom_day"
+        const val KEY_INCLUDE_REFUNDS_AS_INCOME = "finance.include_refunds_as_income"
     }
 }

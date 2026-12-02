@@ -95,6 +95,7 @@ enum class OpenFinanceEntityKind {
     EXPENSE,
     INCOME,
     INSTALLMENT,
+    SUBSCRIPTION,
     RESERVE,
 }
 

@@ -9,9 +9,14 @@ import com.samluiz.gyst.domain.model.CreditCard
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.IncomeKind
+import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.PaymentMethod
+import com.samluiz.gyst.domain.model.PaymentScheduleItem
 import com.samluiz.gyst.domain.model.RecurrenceType
 import com.samluiz.gyst.domain.model.RecurringExpenseSeries
+import com.samluiz.gyst.domain.model.ScheduleKind
+import com.samluiz.gyst.domain.model.ScheduleStatus
+import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.YearMonth
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDate
@@ -151,6 +156,110 @@ class SqlExpenseRepositoryTest {
 
             incomes.delete(refund.id)
             assertEquals(500_000L, incomes.monthlyTotal(YearMonth(2026, 7)))
+        }
+
+    @Test
+    fun orphanDueSchedulesAreExcludedFromCommitmentsAndPurged() =
+        runTest {
+            val subs = SqlSubscriptionRepository(holder)
+            val insts = SqlInstallmentRepository(holder)
+            val schedules = SqlScheduleRepository(holder)
+
+            // Active future plan (starts 2027-01) that still had a stale DUE schedule in 2026-12
+            insts.upsert(
+                InstallmentPlan(
+                    id = "inst-luiza",
+                    name = "Magazine Luiza",
+                    totalInstallments = 21,
+                    totalAmountCents = 388_899L,
+                    monthlyAmountCents = 18_519L,
+                    startYearMonth = YearMonth(2027, 1),
+                    endYearMonth = YearMonth(2028, 9),
+                    categoryId = "home",
+                    active = true,
+                ),
+            )
+            // Deactivated plan that still had a leftover DUE schedule in 2026-12
+            insts.upsert(
+                InstallmentPlan(
+                    id = "inst-cancelled",
+                    name = "Anuidade Diferenci01/12",
+                    totalInstallments = 12,
+                    totalAmountCents = 9_660L,
+                    monthlyAmountCents = 805L,
+                    startYearMonth = YearMonth(2026, 12),
+                    endYearMonth = YearMonth(2027, 11),
+                    categoryId = "home",
+                    active = false,
+                ),
+            )
+            subs.upsert(
+                Subscription(
+                    id = "sub-active",
+                    name = "Aluguel (Pais)",
+                    amountCents = 55_195L,
+                    billingDay = 27,
+                    categoryId = "home",
+                    active = true,
+                    startYearMonth = YearMonth(2026, 12),
+                ),
+            )
+
+            schedules.upsert(
+                PaymentScheduleItem(
+                    id = "sch-stale-before-start",
+                    kind = ScheduleKind.INSTALLMENT,
+                    refId = "inst-luiza",
+                    categoryId = "home",
+                    dueDate = LocalDate(2026, 12, 10),
+                    amountCents = 18_519L,
+                    status = ScheduleStatus.DUE,
+                ),
+            )
+            schedules.upsert(
+                PaymentScheduleItem(
+                    id = "sch-valid-jan",
+                    kind = ScheduleKind.INSTALLMENT,
+                    refId = "inst-luiza",
+                    categoryId = "home",
+                    dueDate = LocalDate(2027, 1, 10),
+                    amountCents = 18_519L,
+                    status = ScheduleStatus.DUE,
+                ),
+            )
+            schedules.upsert(
+                PaymentScheduleItem(
+                    id = "sch-cancelled-plan",
+                    kind = ScheduleKind.INSTALLMENT,
+                    refId = "inst-cancelled",
+                    categoryId = "home",
+                    dueDate = LocalDate(2026, 12, 10),
+                    amountCents = 805L,
+                    status = ScheduleStatus.DUE,
+                ),
+            )
+            schedules.upsert(
+                PaymentScheduleItem(
+                    id = "sch-valid-sub",
+                    kind = ScheduleKind.SUBSCRIPTION,
+                    refId = "sub-active",
+                    categoryId = "home",
+                    dueDate = LocalDate(2026, 12, 27),
+                    amountCents = 55_195L,
+                    status = ScheduleStatus.DUE,
+                ),
+            )
+
+            // 2026-12 counts ONLY the active subscription (55_195), ignoring both orphan installment items
+            assertEquals(55_195L, schedules.commitmentsForMonth(YearMonth(2026, 12)))
+            assertEquals(18_519L, schedules.commitmentsForMonth(YearMonth(2027, 1)))
+            assertEquals(1, schedules.byDateRange(LocalDate(2026, 12, 1), LocalDate(2026, 12, 31)).size)
+
+            schedules.deleteOrphanDue()
+            assertNull(schedules.findById("sch-stale-before-start"))
+            assertNull(schedules.findById("sch-cancelled-plan"))
+            assertEquals(18_519L, schedules.findById("sch-valid-jan")?.amountCents)
+            assertEquals(55_195L, schedules.findById("sch-valid-sub")?.amountCents)
         }
 
     private fun expense(

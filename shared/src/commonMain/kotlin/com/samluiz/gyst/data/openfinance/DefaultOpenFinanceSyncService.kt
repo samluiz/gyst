@@ -1264,15 +1264,23 @@ class DefaultOpenFinanceSyncService(
                 sub.id to cycles
             }
         val seenCanonicalSubKeys = mutableSetOf<String>()
+        val keptActiveSubs = mutableListOf<Subscription>()
         activeSubs
             .sortedWith(
-                compareByDescending<Subscription> { subCycleCounts[it.id] ?: 0 }
+                compareByDescending<Subscription> { sub ->
+                    // Put user-renamed custom subscriptions (which don't match raw bank text yet)
+                    // ahead of auto-recreated raw bank names so deduplication keeps the user's title
+                    // and transfers the bank's matchKeyword to it.
+                    if ((subCycleCounts[sub.id] ?: 0) == 0) 1 else 0
+                }
+                    .thenByDescending { subCycleCounts[it.id] ?: 0 }
                     .thenBy { it.name.startsWith("Pagamento ", ignoreCase = true) }
                     .thenByDescending { it.amountCents }
                     .thenByDescending { it.startYearMonth.year * 100 + it.startYearMonth.month },
             )
             .forEach { sub ->
                 val canonicalKey = MerchantCleaner.canonicalMerchantKey(sub.name)
+                val keywordCanonical = sub.matchKeyword?.let(MerchantCleaner::canonicalMerchantKey).orEmpty()
                 val isFuel = BrazilianMerchantBrain.isFuelMerchant(sub.name)
                 val isInvoice =
                     OpenFinanceTransactionMapper.isHistoricalNoiseExpense(
@@ -1290,8 +1298,25 @@ class DefaultOpenFinanceSyncService(
                             ),
                         hasConnectedCreditCard = hasConnectedCreditCard,
                     )
-                val isDuplicateCanonical = canonicalKey.length >= 3 && !seenCanonicalSubKeys.add(canonicalKey)
+                val isDuplicateCanonical =
+                    (canonicalKey.length >= 3 && canonicalKey in seenCanonicalSubKeys) ||
+                        (keywordCanonical.length >= 3 && keywordCanonical in seenCanonicalSubKeys)
                 val matchingImportedCycles = subCycleCounts[sub.id] ?: 0
+                // Detect auto-recreated bank bills that duplicate a user-renamed subscription
+                // (e.g. "Renascer Administradora" matching imported bank cycles vs user-renamed
+                // "Aluguel (Pais)" with same category, identical amount within 1%, and day ±3).
+                val renamedDuplicateTarget =
+                    if (!isDuplicateCanonical && matchingImportedCycles >= 2) {
+                        val tol = maxOf(100L, sub.amountCents / 100L)
+                        keptActiveSubs.firstOrNull { kept ->
+                            (subCycleCounts[kept.id] ?: 0) == 0 &&
+                                kept.categoryId == sub.categoryId &&
+                                abs(kept.amountCents - sub.amountCents) <= tol &&
+                                abs(kept.billingDay - sub.billingDay) <= 3
+                        }
+                    } else {
+                        null
+                    }
                 val isSingleCycleAutoSub =
                     matchingImportedCycles == 1 &&
                         (
@@ -1299,16 +1324,25 @@ class DefaultOpenFinanceSyncService(
                                 sub.name.startsWith("Pix • ") ||
                                 sub.name.startsWith("Pagamento ", ignoreCase = true)
                         )
-                if (isFuel || isInvoice || isDuplicateCanonical || isSingleCycleAutoSub) {
+                if (isFuel || isInvoice || isDuplicateCanonical || renamedDuplicateTarget != null || isSingleCycleAutoSub) {
                     runCatching {
+                        if (renamedDuplicateTarget != null && renamedDuplicateTarget.matchKeyword.isNullOrBlank()) {
+                            subscriptionRepository?.upsert(
+                                renamedDuplicateTarget.copy(matchKeyword = sub.matchKeyword ?: sub.name),
+                            )
+                        }
                         subscriptionRepository?.deactivate(sub.id)
                         scheduleRepository?.deleteByRefAndKindFromDate(
                             refId = sub.id,
                             kind = ScheduleKind.SUBSCRIPTION,
-                            fromDateInclusive = LocalDate(sub.startYearMonth.year, sub.startYearMonth.month, 1),
+                            fromDateInclusive = LocalDate(1900, 1, 1),
                         )
                     }
                     changes++
+                } else {
+                    if (canonicalKey.length >= 3) seenCanonicalSubKeys.add(canonicalKey)
+                    if (keywordCanonical.length >= 3) seenCanonicalSubKeys.add(keywordCanonical)
+                    keptActiveSubs.add(sub)
                 }
             }
 
@@ -1392,7 +1426,7 @@ class DefaultOpenFinanceSyncService(
                         scheduleRepository?.deleteByRefAndKindFromDate(
                             refId = plan.id,
                             kind = ScheduleKind.INSTALLMENT,
-                            fromDateInclusive = LocalDate(plan.startYearMonth.year, plan.startYearMonth.month, 1),
+                            fromDateInclusive = LocalDate(1900, 1, 1),
                         )
                     }
                     changes++
@@ -1406,7 +1440,9 @@ class DefaultOpenFinanceSyncService(
             }
 
         // 3. Mark all past-cycle (< currentCycle) DUE schedule items PAID so historical months never
-        //    inflate Commitments after a rebuild or upgrade.
+        //    inflate Commitments after a rebuild or upgrade, and purge any orphan DUE rows belonging
+        //    to deactivated or shifted plans.
+        runCatching { scheduleRepository?.deleteOrphanDue() }
         val pastHorizonStart = LocalDate(currentCycle.year - 2, 1, 1)
         val currentCycleMonthStart = LocalDate(currentCycle.year, currentCycle.month, 1)
         scheduleRepository?.byDateRange(pastHorizonStart, currentCycleMonthStart.minus(DatePeriod(days = 1)))
@@ -1862,11 +1898,28 @@ class DefaultOpenFinanceSyncService(
         val useCase = upsertSubscriptionUseCase ?: return 0
         val fallbackCatId = BrazilianMerchantBrain.pickSafeFallbackCategoryId(categories) ?: return 0
         val connectedAccounts = accountsById.values.toList()
+        val activeExistingSubs = existingSubscriptions.filter { it.active }
+        val subMetaById =
+            openFinanceRepository
+                .listAllEntityMetadata()
+                .filter { it.entityKind == OpenFinanceEntityKind.SUBSCRIPTION }
+                .associateBy { it.entityId }
         val trackedCanonicalKeys =
             buildSet {
-                existingSubscriptions.filter { it.active }.forEach {
-                    add(MerchantCleaner.canonicalMerchantKey(it.name))
-                    add(normalizeTransactionText(it.name))
+                activeExistingSubs.forEach { sub ->
+                    add(MerchantCleaner.canonicalMerchantKey(sub.name))
+                    add(normalizeTransactionText(sub.name))
+                    sub.matchKeyword?.takeIf(String::isNotBlank)?.let { kw ->
+                        add(MerchantCleaner.canonicalMerchantKey(kw))
+                        add(normalizeTransactionText(kw))
+                    }
+                    subMetaById[sub.id]?.let { meta ->
+                        listOfNotNull(meta.descriptionRaw, meta.merchantName, meta.merchantBusinessName, meta.counterpartyName)
+                            .forEach { raw ->
+                                add(MerchantCleaner.canonicalMerchantKey(raw))
+                                add(normalizeTransactionText(raw))
+                            }
+                    }
                 }
                 existingInstallments.filter { it.active }.forEach {
                     add(MerchantCleaner.canonicalMerchantKey(it.name))
@@ -1938,6 +1991,14 @@ class DefaultOpenFinanceSyncService(
             val subId = idFactory("sub")
             val typicalDay =
                 (entries.map { it.second.date.day }.sorted()[entries.size / 2]).coerceIn(1, 28)
+            val amountTol = maxOf(100L, latestTx.amountCents / 100L)
+            val alreadyTrackedByAmountAndDay =
+                activeExistingSubs.any { existing ->
+                    existing.categoryId == catId &&
+                        abs(existing.amountCents - latestTx.amountCents) <= amountTol &&
+                        abs(existing.billingDay - typicalDay) <= 3
+                }
+            if (alreadyTrackedByAmountAndDay) return@forEach
             runCatching {
                 useCase(
                     subscription =
@@ -1949,10 +2010,19 @@ class DefaultOpenFinanceSyncService(
                             categoryId = catId,
                             startYearMonth = currentCycle,
                             active = true,
+                            matchKeyword = latestCleanName,
                         ),
                     monthsAhead = 12,
                     scheduleStartYearMonth = currentCycle,
                     persistSubscription = true,
+                )
+                openFinanceRepository.upsertEntityMetadata(
+                    latestTx.toEntityMetadata(
+                        kind = OpenFinanceEntityKind.SUBSCRIPTION,
+                        entityId = subId,
+                        account = accountsById[latestTx.accountId],
+                        syncedAtIso = syncedAt.toString(),
+                    ),
                 )
                 if (currentCycle in distinctCycles) {
                     val (mStart, mEnd) = monthBounds(currentCycle)
@@ -2775,7 +2845,7 @@ class DefaultOpenFinanceSyncService(
         const val KEY_ITEM_OVERRIDES_JSON = "openfinance.item_overrides_json"
         const val KEY_IGNORED_RESERVES_JSON = "openfinance.ignored_reserves_json"
         const val KEY_CLEANUP_VERSION = "openfinance.cleanup_version"
-        const val CURRENT_CLEANUP_VERSION = "v370"
+        const val CURRENT_CLEANUP_VERSION = "v381"
         val TRUNCATED_TRAILING_PREPOSITION_REGEX = Regex("\\b(de|da|do|das|dos|para|em)$", RegexOption.IGNORE_CASE)
         const val LOOKBACK_OVERLAP_DAYS = 10
         const val CREDIT_INSTALLMENT_LOOKBACK_DAYS = 45
