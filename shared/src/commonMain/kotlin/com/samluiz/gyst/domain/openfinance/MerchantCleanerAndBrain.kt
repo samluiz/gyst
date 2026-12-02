@@ -246,6 +246,9 @@ object BrazilianMerchantBrain {
                         "brisanet",
                         "desktop internet",
                         "fibra optica",
+                        "servicos de rede",
+                        "banda larga",
+                        "provedor de internet",
                         "iptu",
                     ),
                 categoryKeywords = listOf("moradia", "casa", "aluguel", "contas", "internet", "housing", "utilities"),
@@ -321,6 +324,7 @@ object BrazilianMerchantBrain {
                         "atacadao",
                         "pao de acucar",
                         "supermercado",
+                        " superm ",
                         "mercadinho",
                         "hortifruti",
                         "sacolao",
@@ -371,9 +375,9 @@ object BrazilianMerchantBrain {
                         "academia",
                         "crossfit",
                         "pilates",
-                        "vivo ",
-                        "claro ",
-                        "tim ",
+                        " vivo ",
+                        " claro ",
+                        " tim ",
                     ),
                 categoryKeywords = listOf("assinatura", "streaming", "tecnologia", "digital", "subscription"),
             ),
@@ -384,13 +388,13 @@ object BrazilianMerchantBrain {
                         "uber",
                         "99app",
                         "99pop",
-                        "99 ",
+                        " 99 ",
                         "shell",
                         "ipiranga",
                         "petrobras",
                         "br mania",
-                        "posto ",
-                        "auto posto",
+                        " posto ",
+                        " auto posto",
                         "combustivel",
                         "sem parar",
                         "veloe",
@@ -417,6 +421,7 @@ object BrazilianMerchantBrain {
                         "renner",
                         "riachuelo",
                         "c&a",
+                        " cea ",
                         "hering",
                         "centauro",
                         "nike",
@@ -431,7 +436,9 @@ object BrazilianMerchantBrain {
                         "sephora",
                         "arezzo",
                         "schutz",
-                        "moda ",
+                        "melissa",
+                        "sneaker",
+                        " moda ",
                         "calcados",
                         "perfumaria",
                         "cosmeticos",
@@ -496,7 +503,7 @@ object BrazilianMerchantBrain {
                         "universidade",
                         "livraria",
                     ),
-                categoryKeywords = listOf("educacao", "curso", "estudo", "education"),
+                categoryKeywords = listOf("educacao", "curso", "estudo", "education", "lazer"),
             ),
         )
 
@@ -558,9 +565,20 @@ object BrazilianMerchantBrain {
             ),
         )
 
-    private val ESSENTIAL_RECURRING_CNAE_PREFIXES = listOf("35", "36", "37", "68", "8112", "61")
+    private val ESSENTIAL_RECURRING_CNAE_PREFIXES = listOf("35", "36", "37", "68", "8112")
     private val ESSENTIAL_RECURRING_PROVIDER_CATEGORIES =
-        setOf("electricity", "water", "gas", "utilities", "housing", "rent", "telecommunications", "internet")
+        setOf("electricity", "water", "utilities", "housing", "rent", "internet")
+    private val FUEL_MERCHANT_KEYWORDS =
+        listOf(
+            " posto ",
+            " auto posto",
+            "combustivel",
+            "gasolina",
+            "shell",
+            "ipiranga",
+            "petrobras",
+            "br mania",
+        )
     private val ESSENTIAL_RECURRING_KEYWORDS =
         listOf(
             "aluguel",
@@ -586,12 +604,19 @@ object BrazilianMerchantBrain {
             "embasa",
             "cagece",
             "saneamento",
+            "aguas de",
+            "aguas do",
             "comgas",
+            "gas natural",
             "vivo fibra",
             "claro resid",
             "tim fibra",
             "oi fibra",
             "brisanet",
+            "fibra optica",
+            "servicos de rede",
+            "banda larga",
+            "provedor de internet",
         )
 
     private val FALLBACK_CATEGORY_KEYWORDS = listOf("outros", "outro", "other", "geral", "diversos", "variados", "sem categoria")
@@ -609,11 +634,24 @@ object BrazilianMerchantBrain {
                 "$description ${merchantName.orEmpty()} ${businessName.orEmpty()} ${counterpartyName.orEmpty()}",
             )} "
         for (rule in RULES) {
-            val matchedMerchant = rule.merchantKeywords.any { kw -> combined.contains(normalizeTransactionText(kw)) }
+            val matchedMerchant = rule.merchantKeywords.any { kw -> matchesKeyword(combined, kw) }
             if (!matchedMerchant) continue
             matchCategoryKeywords(rule.categoryKeywords, categories)?.let { return it }
         }
         return null
+    }
+
+    fun isFuelMerchant(
+        description: String,
+        businessName: String? = null,
+        counterpartyName: String? = null,
+        cnae: String? = null,
+    ): Boolean {
+        val digits = cnae?.filter(Char::isDigit).orEmpty()
+        if (digits.startsWith("4731")) return true
+        val combined =
+            " ${normalizeTransactionText("$description ${businessName.orEmpty()} ${counterpartyName.orEmpty()}")} "
+        return FUEL_MERCHANT_KEYWORDS.any { kw -> matchesKeyword(combined, kw) }
     }
 
     fun suggestCategoryByCnae(
@@ -665,13 +703,29 @@ object BrazilianMerchantBrain {
         cnae: String? = null,
         providerCategory: String? = null,
     ): Boolean {
+        if (isFuelMerchant(description, businessName, counterpartyName, cnae)) return false
         val digits = cnae?.filter(Char::isDigit).orEmpty()
         if (digits.length >= 2 && ESSENTIAL_RECURRING_CNAE_PREFIXES.any { digits.startsWith(it) }) return true
         val normProvider = normalizeTransactionText(providerCategory.orEmpty())
         if (normProvider.isNotBlank() && ESSENTIAL_RECURRING_PROVIDER_CATEGORIES.any { normProvider.contains(it) }) return true
         val combined =
             " ${normalizeTransactionText("$description ${businessName.orEmpty()} ${counterpartyName.orEmpty()}")} "
-        return ESSENTIAL_RECURRING_KEYWORDS.any { kw -> combined.contains(normalizeTransactionText(kw)) }
+        return ESSENTIAL_RECURRING_KEYWORDS.any { kw -> matchesKeyword(combined, kw) }
+    }
+
+    private fun matchesKeyword(
+        combinedWithSpaces: String,
+        keyword: String,
+    ): Boolean {
+        val normKw = normalizeTransactionText(keyword)
+        if (normKw.isBlank()) return false
+        val pattern =
+            buildString {
+                if (keyword.startsWith(' ')) append(' ')
+                append(normKw)
+                if (keyword.endsWith(' ')) append(' ')
+            }
+        return combinedWithSpaces.contains(pattern)
     }
 
     fun hasDedicatedFallbackCategory(categories: List<Category>): Boolean =

@@ -4,6 +4,13 @@ import com.samluiz.gyst.domain.model.PaymentMethod
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.time.Instant
 
+data class OpenFinanceImportedRecord(
+    val externalId: String,
+    val accountId: String,
+    val targetKind: String,
+    val targetId: String,
+)
+
 interface OpenFinanceRepository {
     suspend fun listImportedExternalIds(provider: OpenFinanceProviderId): Set<String>
 
@@ -24,6 +31,15 @@ interface OpenFinanceRepository {
     suspend fun clearLedgerForOpenFinanceRebuild() = Unit
 
     suspend fun listImportedTargetsByProvider(provider: OpenFinanceProviderId): Map<String, Pair<String, String>> = emptyMap()
+
+    suspend fun listImportedRecordsByProvider(provider: OpenFinanceProviderId): List<OpenFinanceImportedRecord> = emptyList()
+
+    suspend fun deleteImportedTransaction(externalId: String) = Unit
+
+    suspend fun deleteImportedTransactionByTarget(
+        targetKind: String,
+        targetId: String,
+    ) = Unit
 
     suspend fun upsertEntityMetadata(metadata: OpenFinanceEntityMetadata) = Unit
 

@@ -1,10 +1,12 @@
 package com.samluiz.gyst.domain.export
 
 import com.samluiz.gyst.data.sync.GoogleSheetsFormatting
+import com.samluiz.gyst.domain.model.BudgetCycleMode
 import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.CategoryType
 import com.samluiz.gyst.domain.model.CreditCard
 import com.samluiz.gyst.domain.model.Expense
+import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.ForecastMonth
 import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.IncomeKind
@@ -141,9 +143,11 @@ class GoogleSheetsSnapshotBuilderTest {
         val firstMonthRow = summaryTab.rows[7]
         assertEquals(SheetCell.MonthDate(YearMonth(2026, 7)), firstMonthRow[0])
         assertEquals(SheetCell.CurrencyCents(500_000L), firstMonthRow[1])
-        assertEquals(SheetCell.Formula.call("IF", "B8>0", "E8/B8", "0"), firstMonthRow[5])
-        assertEquals("=IF(B8>0;E8/B8;0)", (firstMonthRow[5] as SheetCell.Formula).render(";"))
-        assertEquals("=IF(B8>0,E8/B8,0)", (firstMonthRow[5] as SheetCell.Formula).render(","))
+        assertEquals(SheetCell.CurrencyCents(0L), firstMonthRow[4]) // Metas
+        assertEquals(SheetCell.CurrencyCents(452_420L), firstMonthRow[5]) // Saldo Livre
+        assertEquals(SheetCell.Formula.call("IF", "B8>0", "(E8+F8)/B8", "0"), firstMonthRow[6])
+        assertEquals("=IF(B8>0;(E8+F8)/B8;0)", (firstMonthRow[6] as SheetCell.Formula).render(";"))
+        assertEquals("=IF(B8>0,(E8+F8)/B8,0)", (firstMonthRow[6] as SheetCell.Formula).render(","))
 
         val transactions = workbook.tabs[1].rows
         assertEquals(3, transactions.size) // header + 1 expense + 1 income
@@ -214,31 +218,33 @@ class GoogleSheetsSnapshotBuilderTest {
                 tabColor = SheetRgbColor(0.1, 0.1, 0.1),
                 headerRowIndex = 6,
                 rows =
-                    List(7) { List(6) { SheetCell.Text("hdr") } } +
+                    List(7) { List(7) { SheetCell.Text("hdr") } } +
                         listOf(
                             listOf(
                                 SheetCell.MonthDate(YearMonth(2026, 7)),
                                 SheetCell.CurrencyCents(500_000L),
                                 SheetCell.CurrencyCents(4_590L),
                                 SheetCell.CurrencyCents(0L),
-                                SheetCell.CurrencyCents(495_410L),
-                                SheetCell.Formula.call("IF", "B8>0", "E8/B8", "0"),
+                                SheetCell.CurrencyCents(50_000L),
+                                SheetCell.CurrencyCents(445_410L),
+                                SheetCell.Formula.call("IF", "B8>0", "(E8+F8)/B8", "0"),
                             ),
                             listOf(
                                 SheetCell.MonthDate(YearMonth(2026, 6)),
                                 SheetCell.CurrencyCents(400_000L),
                                 SheetCell.CurrencyCents(10_000L),
                                 SheetCell.CurrencyCents(0L),
+                                SheetCell.CurrencyCents(0L),
                                 SheetCell.CurrencyCents(390_000L),
-                                SheetCell.Formula.call("IF", "B9>0", "E9/B9", "0"),
+                                SheetCell.Formula.call("IF", "B9>0", "(E9+F9)/B9", "0"),
                             ),
-                            List(6) { SheetCell.Text("Total") },
+                            List(7) { SheetCell.Text("Total") },
                         ),
                 totalRowIndex = 9,
-                currencyColumnIndices = setOf(1, 2, 3, 4),
-                percentColumnIndices = setOf(5),
+                currencyColumnIndices = setOf(1, 2, 3, 4, 5),
+                percentColumnIndices = setOf(6),
                 monthDateColumnIndices = setOf(0),
-                signedBalanceColumnIndex = 4,
+                signedBalanceColumnIndex = 5,
             )
         val categoriesTab =
             ManagedSheetTab(
@@ -293,7 +299,7 @@ class GoogleSheetsSnapshotBuilderTest {
         val reparsedCore = Json.parseToJsonElement(coreRequests.toString()).jsonArray
         assertTrue(reparsedCore.isNotEmpty())
         assertTrue(coreRequests.toString().contains("\"numberValue\":5000.00"))
-        assertTrue(coreRequests.toString().contains("\"formulaValue\":\"=IF(B8>0;E8/B8;0)\""))
+        assertTrue(coreRequests.toString().contains("\"formulaValue\":\"=IF(B8>0;(E8+F8)/B8;0)\""))
 
         assertEquals(";", GoogleSheetsFormatting.formulaArgumentSeparatorForLocale("pt_BR", "en"))
         assertEquals(",", GoogleSheetsFormatting.formulaArgumentSeparatorForLocale("en_US", "pt"))
@@ -406,5 +412,90 @@ class GoogleSheetsSnapshotBuilderTest {
             }
         assertTrue(payloads.toString().contains("3450.00"))
         assertTrue(payloads.toString().contains("1285.00"))
+    }
+
+    @Test
+    fun alignsCategoriesAndTransactionsToCustomPaydayCycleAndShowsGoalsColumn() {
+        val cycleConfig = FinancialCycleConfig(mode = BudgetCycleMode.PENULTIMATE_BUSINESS_DAY)
+        val categories = listOf(Category("cat-home", "Moradia", CategoryType.ESSENTIAL))
+        // Nov 27 belongs to Cycle Dec 2026 (27 nov .. 29 dez)
+        val expenses =
+            listOf(
+                Expense(
+                    id = "e-nov27",
+                    occurredAt = LocalDate(2026, 11, 27),
+                    amountCents = 55_195L,
+                    categoryId = "cat-home",
+                    note = "Aluguel",
+                    paymentMethod = PaymentMethod.DEBIT,
+                    createdAt = Instant.parse("2026-11-27T12:00:00Z"),
+                ),
+                Expense(
+                    id = "e-dec01",
+                    occurredAt = LocalDate(2026, 12, 1),
+                    amountCents = 10_000L,
+                    categoryId = "cat-home",
+                    note = "Conta",
+                    paymentMethod = PaymentMethod.PIX,
+                    createdAt = Instant.parse("2026-12-01T12:00:00Z"),
+                ),
+            )
+        val summaries =
+            listOf(
+                MonthlySummary(
+                    yearMonth = YearMonth(2026, 12),
+                    totalIncomeCents = 1_000_000L,
+                    plannedTotalCents = 0L,
+                    spentTotalCents = 65_195L,
+                    remainingTotalCents = 634_805L,
+                    commitmentsCents = 100_000L,
+                    perCategory = emptyList(),
+                    goalAllocationCents = 200_000L,
+                ),
+            )
+        val forecast =
+            listOf(
+                ForecastMonth(
+                    yearMonth = YearMonth(2026, 12),
+                    incomeCents = 1_000_000L,
+                    plannedCents = 0L,
+                    commitmentsCents = 100_000L,
+                    recurringCents = 0L,
+                    expectedSpendCents = 365_195L,
+                    expectedFreeBalanceCents = 634_805L,
+                    goalAllocationCents = 200_000L,
+                ),
+            )
+        val workbook =
+            GoogleSheetsSnapshotBuilder.build(
+                expenses = expenses,
+                incomes = emptyList(),
+                categories = categories,
+                creditCards = emptyList(),
+                subscriptions = emptyList(),
+                installments = emptyList(),
+                monthlySummaries = summaries,
+                forecast = forecast,
+                currentMonth = YearMonth(2026, 12),
+                generatedAtLabel = "2026-12-01 22:30",
+                languageCode = "pt",
+                cycleConfig = cycleConfig,
+            )
+
+        val summaryRow = workbook.tabs[0].rows[7]
+        assertEquals(SheetCell.CurrencyCents(200_000L), summaryRow[4]) // Metas
+        assertEquals(SheetCell.CurrencyCents(634_805L), summaryRow[5]) // Saldo Livre
+
+        // Both Nov 27 and Dec 01 must carry Month = 2026-12 in Lançamentos and sum to R$ 651,95 in Categorias!
+        val txRows = workbook.tabs[1].rows
+        assertEquals(SheetCell.MonthDate(YearMonth(2026, 12)), txRows[1][1])
+        assertEquals(SheetCell.MonthDate(YearMonth(2026, 12)), txRows[2][1])
+
+        val categoriesRow = workbook.tabs[2].rows[1]
+        assertEquals(SheetCell.CurrencyCents(65_195L), categoriesRow[1])
+
+        val forecastRow = workbook.tabs[4].rows[1]
+        assertEquals(SheetCell.CurrencyCents(200_000L), forecastRow[4]) // Metas
+        assertEquals(SheetCell.CurrencyCents(634_805L), forecastRow[6]) // Saldo Livre
     }
 }

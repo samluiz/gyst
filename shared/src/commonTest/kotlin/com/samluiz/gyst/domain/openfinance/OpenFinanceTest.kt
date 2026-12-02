@@ -8,16 +8,19 @@ import com.samluiz.gyst.domain.model.CategoryType
 import com.samluiz.gyst.domain.model.CreditCard
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.IncomeEntry
+import com.samluiz.gyst.domain.model.IncomeKind
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.PaymentScheduleItem
 import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
+import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.repository.CategoryRepository
 import com.samluiz.gyst.domain.repository.CreditCardRepository
 import com.samluiz.gyst.domain.repository.ExpenseRepository
 import com.samluiz.gyst.domain.repository.IncomeRepository
 import com.samluiz.gyst.domain.repository.SettingsRepository
+import com.samluiz.gyst.domain.repository.SubscriptionRepository
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -634,6 +637,381 @@ class OpenFinanceTest {
         assertEquals(2 to 10, OpenFinanceTransactionMapper.parseInstallmentFraction("LOJA X Parcela 02 de 10"))
         assertEquals(1 to 6, OpenFinanceTransactionMapper.parseInstallmentFraction("Mercado Livre (1/6)"))
     }
+
+    @Test
+    fun preservesExternalSelfNamedSalaryWhileFilteringPiggyBanksCarryOverAndBillBoletos() {
+        val categories =
+            listOf(
+                Category("cat-market", "Mercado", CategoryType.VARIABLE),
+                Category("cat-clothing", "Vestuário", CategoryType.VARIABLE),
+                Category("cat-health", "Saúde", CategoryType.ESSENTIAL),
+                Category("cat-other", "Outros", CategoryType.VARIABLE),
+            )
+        val accounts =
+            mapOf(
+                "acc-itau" to
+                    OpenFinanceAccount(
+                        id = "acc-itau",
+                        itemId = "item-1",
+                        institutionName = "Itaú",
+                        name = "Conta",
+                        type = OpenFinanceAccountType.BANK,
+                        ownerName = "JOAO CARLOS SILVA",
+                        ownerTaxNumber = "12345678901",
+                    ),
+                "acc-mp" to
+                    OpenFinanceAccount(
+                        id = "acc-mp",
+                        itemId = "item-2",
+                        institutionName = "Mercado Pago",
+                        name = "Conta",
+                        type = OpenFinanceAccountType.BANK,
+                        ownerName = "JOAO CARLOS SILVA",
+                        ownerTaxNumber = "12345678901",
+                    ),
+                "acc-card" to
+                    OpenFinanceAccount(
+                        id = "acc-card",
+                        itemId = "item-3",
+                        institutionName = "Caixa",
+                        name = "Elo Nanquim",
+                        type = OpenFinanceAccountType.CREDIT,
+                        mappedCreditCardId = "card-elo",
+                    ),
+            )
+
+        val txs =
+            listOf(
+                // Unpaired external salary in owner's own name (from external PJ bank) -> MUST BE KEPT!
+                OpenFinanceTransaction(
+                    externalId = "tx-ext-salary",
+                    accountId = "acc-itau",
+                    itemId = "item-1",
+                    institutionName = "Itaú",
+                    accountType = OpenFinanceAccountType.BANK,
+                    date = LocalDate(2026, 11, 27),
+                    description = "Pix recebido JOAO CARLOS SILVA",
+                    amountCents = 1_250_000L,
+                    direction = OpenFinanceDirection.CREDIT,
+                    operationType = "PIX",
+                    counterpartyName = "JOAO CARLOS SILVA",
+                ),
+                // Piggy-bank reserve sweep -> MUST BE FILTERED!
+                OpenFinanceTransaction(
+                    externalId = "tx-piggy-out",
+                    accountId = "acc-mp",
+                    itemId = "item-2",
+                    institutionName = "Mercado Pago",
+                    accountType = OpenFinanceAccountType.BANK,
+                    date = LocalDate(2026, 11, 27),
+                    description = "Dinheiro reservado Reserva",
+                    amountCents = 500_000L,
+                    direction = OpenFinanceDirection.DEBIT,
+                ),
+                // RDB redemption -> MUST BE FILTERED!
+                OpenFinanceTransaction(
+                    externalId = "tx-rdb-in",
+                    accountId = "acc-itau",
+                    itemId = "item-1",
+                    institutionName = "Itaú",
+                    accountType = OpenFinanceAccountType.BANK,
+                    date = LocalDate(2026, 12, 1),
+                    description = "Resgate RDB",
+                    amountCents = 16_611L,
+                    direction = OpenFinanceDirection.CREDIT,
+                ),
+                // Credit card carry-over summary line -> MUST BE FILTERED!
+                OpenFinanceTransaction(
+                    externalId = "tx-carryover",
+                    accountId = "acc-card",
+                    itemId = "item-3",
+                    institutionName = "Caixa",
+                    accountType = OpenFinanceAccountType.CREDIT,
+                    date = LocalDate(2026, 11, 22),
+                    description = "Total da Fatura Anterior",
+                    amountCents = 607_298L,
+                    direction = OpenFinanceDirection.DEBIT,
+                ),
+                // Credit card bill payment boleto -> MUST BE FILTERED!
+                OpenFinanceTransaction(
+                    externalId = "tx-card-boleto",
+                    accountId = "acc-card",
+                    itemId = "item-3",
+                    institutionName = "Caixa",
+                    accountType = OpenFinanceAccountType.CREDIT,
+                    date = LocalDate(2026, 11, 28),
+                    description = "PAGTO.BOLETO",
+                    amountCents = 607_272L,
+                    direction = OpenFinanceDirection.CREDIT,
+                ),
+                // Installment purchase -> detected & categorized as Saúde (not Outros!)
+                OpenFinanceTransaction(
+                    externalId = "tx-inst-drugstore",
+                    accountId = "acc-card",
+                    itemId = "item-3",
+                    institutionName = "Caixa",
+                    accountType = OpenFinanceAccountType.CREDIT,
+                    date = LocalDate(2026, 11, 11),
+                    description = "Drogaria Globo 1/3",
+                    amountCents = 33_300L,
+                    direction = OpenFinanceDirection.DEBIT,
+                ),
+            )
+
+        val review =
+            OpenFinanceTransactionMapper.buildReviewItems(
+                transactions = txs,
+                accountsById = accounts,
+                alreadyImportedExternalIds = emptySet(),
+                existingExpenses = emptyList(),
+                existingIncomes = emptyList(),
+                categories = categories,
+                hasConnectedCreditCard = true,
+                today = LocalDate(2026, 12, 1),
+            ).associateBy { it.transaction.externalId }
+
+        assertTrue(review["tx-ext-salary"]!!.selected, "Unpaired external self-named salary must remain real income")
+        assertFalse(review["tx-ext-salary"]!!.isInternalTransfer)
+
+        assertFalse(review["tx-piggy-out"]!!.selected)
+        assertTrue(review["tx-piggy-out"]!!.isInternalTransfer)
+
+        assertFalse(review["tx-rdb-in"]!!.selected)
+        assertTrue(review["tx-rdb-in"]!!.isInternalTransfer)
+
+        assertFalse(review["tx-carryover"]!!.selected)
+        assertTrue(review["tx-carryover"]!!.isInvoiceNoise)
+
+        assertFalse(review["tx-card-boleto"]!!.selected)
+        assertTrue(review["tx-card-boleto"]!!.isInvoiceNoise)
+
+        val detected =
+            OpenFinanceTransactionMapper.detectStructuredInstallments(
+                transactions = txs,
+                existingPlans = emptyList(),
+                accountsById = accounts,
+                fallbackCategoryId = "cat-other",
+                currentMonth = YearMonth(2026, 12),
+                categories = categories,
+            )
+        assertEquals(1, detected.size)
+        assertEquals("cat-health", detected.single().categoryId)
+    }
+
+    @Test
+    fun historicalCleanupPurgesNoiseBackfillsCardsDeactivatesGasSubsAndRecoversExternalSalary() =
+        runTest {
+            val clockEpoch = Instant.parse("2026-12-01T12:00:00Z")
+            val secretStore = InMemorySecretStore()
+            val settings = InMemorySettingsRepository()
+            val openFinanceRepo = InMemoryOpenFinanceRepository()
+            val expenses = InMemoryExpenseRepository()
+            val incomes = InMemoryIncomeRepository()
+            val subs = InMemorySubscriptionRepository()
+            val categories =
+                InMemoryCategoryRepository(
+                    listOf(
+                        Category("cat-subs", "Assinaturas", CategoryType.FIXED),
+                        Category("cat-car", "Carro", CategoryType.VARIABLE),
+                        Category("cat-other", "Outros", CategoryType.VARIABLE),
+                    ),
+                )
+            val cards = InMemoryCreditCardRepository(listOf(CreditCard("card-nu", "Nubank", 25, 5, true)))
+            var nextId = 1
+
+            // Seed polluted historical Open Finance records + 1 manual expense + 1 orphaned deleted salary marker
+            val created = Instant.parse("2026-09-18T10:00:00Z")
+            expenses.upsert(
+                Expense(
+                    "exp-piggy",
+                    LocalDate(2026, 9, 18),
+                    1_100_000L,
+                    "cat-other",
+                    "Dinheiro reservado Reserva",
+                    paymentMethod = PaymentMethod.CASH,
+                    createdAt = created,
+                ),
+            )
+            openFinanceRepo.recordImportedTransaction(
+                "ext-piggy",
+                OpenFinanceProviderId.PLUGGY,
+                "acc-nu-bank",
+                "EXPENSE",
+                "exp-piggy",
+                created,
+            )
+
+            expenses.upsert(
+                Expense(
+                    "exp-carry",
+                    LocalDate(2026, 9, 21),
+                    607_298L,
+                    "cat-other",
+                    "Total da Fatura Anterior",
+                    paymentMethod = PaymentMethod.CREDIT,
+                    createdAt = created,
+                ),
+            )
+            openFinanceRepo.recordImportedTransaction(
+                "ext-carry",
+                OpenFinanceProviderId.PLUGGY,
+                "acc-nu-card",
+                "EXPENSE",
+                "exp-carry",
+                created,
+            )
+
+            // Historical credit card purchase missing creditCardId -> must be backfilled to card-nu!
+            expenses.upsert(
+                Expense(
+                    "exp-cc-nocard",
+                    LocalDate(2026, 10, 10),
+                    15_000L,
+                    "cat-other",
+                    "Loja Centro",
+                    paymentMethod = PaymentMethod.CREDIT,
+                    createdAt = created,
+                    creditCardId = null,
+                ),
+            )
+            openFinanceRepo.recordImportedTransaction(
+                "ext-cc-nocard",
+                OpenFinanceProviderId.PLUGGY,
+                "acc-nu-card",
+                "EXPENSE",
+                "exp-cc-nocard",
+                created,
+            )
+
+            // Manual expense with similar name must NEVER be touched (not in open_finance_imported_tx)
+            expenses.upsert(
+                Expense(
+                    "exp-manual",
+                    LocalDate(2026, 10, 12),
+                    20_000L,
+                    "cat-other",
+                    "Dinheiro guardado manual",
+                    paymentMethod = PaymentMethod.CASH,
+                    createdAt = created,
+                ),
+            )
+
+            // Historical noisy income (Resgate RDB) -> must be deleted!
+            incomes.upsert(
+                IncomeEntry("inc-rdb", LocalDate(2026, 11, 30), 8_400L, "Resgate RDB", IncomeKind.INCOME, created),
+            )
+            openFinanceRepo.recordImportedTransaction("ext-rdb", OpenFinanceProviderId.PLUGGY, "acc-nu-bank", "INCOME", "inc-rdb", created)
+
+            // Orphaned marker from v3.3.0 deleting external self-named salary -> MUST BE RECOVERED!
+            openFinanceRepo.recordImportedTransaction(
+                "ext-ext-salary",
+                OpenFinanceProviderId.PLUGGY,
+                "acc-nu-bank",
+                "INCOME",
+                "inc-deleted-salary",
+                created,
+            )
+
+            // False-positive gas station subscription -> must be deactivated!
+            subs.upsert(Subscription("sub-gas", "Pagamento Posto valentim", 10_000L, 27, "cat-subs", true, YearMonth(2026, 11)))
+            subs.upsert(Subscription("sub-real", "YouTube Premium", 5_390L, 2, "cat-subs", true, YearMonth(2026, 2)))
+
+            val provider =
+                object : OpenFinanceProvider {
+                    override val id: OpenFinanceProviderId = OpenFinanceProviderId.PLUGGY
+
+                    override suspend fun authenticate(
+                        clientId: String,
+                        clientSecret: String,
+                    ): String = "key"
+
+                    override suspend fun fetchItem(
+                        apiKey: String,
+                        itemId: String,
+                    ): OpenFinanceItemInfo = OpenFinanceItemInfo(itemId, "Nubank", "UPDATED")
+
+                    override suspend fun fetchAccounts(
+                        apiKey: String,
+                        item: OpenFinanceItemInfo,
+                    ): List<OpenFinanceAccount> =
+                        listOf(
+                            OpenFinanceAccount(
+                                "acc-nu-bank",
+                                item.itemId,
+                                "Nubank",
+                                "Conta",
+                                type = OpenFinanceAccountType.BANK,
+                                ownerName = "MARIA CLARA PEREIRA",
+                                ownerTaxNumber = "12345678901",
+                            ),
+                            OpenFinanceAccount("acc-nu-card", item.itemId, "Nubank", "Cartão", type = OpenFinanceAccountType.CREDIT),
+                        )
+
+                    override suspend fun fetchTransactions(
+                        apiKey: String,
+                        account: OpenFinanceAccount,
+                        fromDate: LocalDate?,
+                        toDate: LocalDate,
+                    ): List<OpenFinanceTransaction> =
+                        if (account.type == OpenFinanceAccountType.BANK) {
+                            listOf(
+                                OpenFinanceTransaction(
+                                    externalId = "ext-ext-salary",
+                                    accountId = account.id,
+                                    itemId = account.itemId,
+                                    institutionName = "Nubank",
+                                    accountType = OpenFinanceAccountType.BANK,
+                                    date = LocalDate(2026, 11, 27),
+                                    description = "Pix recebido MARIA CLARA PEREIRA",
+                                    amountCents = 1_250_000L,
+                                    direction = OpenFinanceDirection.CREDIT,
+                                    operationType = "PIX",
+                                    counterpartyName = "MARIA CLARA PEREIRA",
+                                ),
+                            )
+                        } else {
+                            emptyList()
+                        }
+                }
+
+            val service =
+                DefaultOpenFinanceSyncService(
+                    provider = provider,
+                    secretStore = secretStore,
+                    settingsRepository = settings,
+                    openFinanceRepository = openFinanceRepo,
+                    categoryRepository = categories,
+                    creditCardRepository = cards,
+                    expenseRepository = expenses,
+                    incomeRepository = incomes,
+                    subscriptionRepository = subs,
+                    now = { clockEpoch },
+                    idFactory = { prefix -> "${prefix}_${nextId++}" },
+                )
+            service.saveConfigAndDiscoverAccounts(
+                "cid",
+                "csec",
+                listOf("item-nu"),
+                autoImportWithoutReview = true,
+                liveAutoSyncEnabled = false,
+            )
+            assertTrue(service.syncNow())
+
+            // Noise expenses purged, manual preserved, creditCardId backfilled
+            assertNull(expenses.getById("exp-piggy"))
+            assertNull(expenses.getById("exp-carry"))
+            assertEquals("card-nu", expenses.getById("exp-cc-nocard")?.creditCardId)
+            assertTrue(expenses.getById("exp-manual") != null)
+
+            // Noisy RDB income purged, deleted external salary recovered!
+            assertNull(incomes.getById("inc-rdb"))
+            assertEquals(1, incomes.stored.size)
+            assertEquals(1_250_000L, incomes.stored.single().amountCents)
+
+            // Gas station sub deactivated, real sub untouched
+            assertFalse(subs.list().first { it.id == "sub-gas" }.active)
+            assertTrue(subs.list().first { it.id == "sub-real" }.active)
+        }
 }
 
 private class FakeOpenFinanceProvider : OpenFinanceProvider {
@@ -742,9 +1120,27 @@ private class InMemorySettingsRepository : SettingsRepository {
 }
 
 private class InMemoryOpenFinanceRepository : OpenFinanceRepository {
-    private val ids = mutableSetOf<String>()
+    private val records = linkedMapOf<String, OpenFinanceImportedRecord>()
 
-    override suspend fun listImportedExternalIds(provider: OpenFinanceProviderId): Set<String> = ids.toSet()
+    override suspend fun listImportedExternalIds(provider: OpenFinanceProviderId): Set<String> = records.keys.toSet()
+
+    override suspend fun listImportedTargetsByProvider(provider: OpenFinanceProviderId): Map<String, Pair<String, String>> =
+        records.values.associate { it.externalId to (it.targetKind to it.targetId) }
+
+    override suspend fun listImportedRecordsByProvider(provider: OpenFinanceProviderId): List<OpenFinanceImportedRecord> =
+        records.values.toList()
+
+    override suspend fun deleteImportedTransaction(externalId: String) {
+        records.remove(externalId)
+    }
+
+    override suspend fun deleteImportedTransactionByTarget(
+        targetKind: String,
+        targetId: String,
+    ) {
+        val keys = records.values.filter { it.targetKind == targetKind && it.targetId == targetId }.map { it.externalId }
+        keys.forEach { records.remove(it) }
+    }
 
     override suspend fun recordImportedTransaction(
         externalId: String,
@@ -754,8 +1150,26 @@ private class InMemoryOpenFinanceRepository : OpenFinanceRepository {
         targetId: String,
         importedAt: Instant,
     ) {
-        ids += externalId
+        records[externalId] = OpenFinanceImportedRecord(externalId, accountId, targetKind, targetId)
     }
+}
+
+private class InMemorySubscriptionRepository : SubscriptionRepository {
+    private val items = mutableListOf<Subscription>()
+
+    override suspend fun upsert(subscription: Subscription) {
+        items.removeAll { it.id == subscription.id }
+        items += subscription
+    }
+
+    override suspend fun deactivate(id: String) {
+        val idx = items.indexOfFirst { it.id == id }
+        if (idx >= 0) items[idx] = items[idx].copy(active = false)
+    }
+
+    override suspend fun list(): List<Subscription> = items.toList()
+
+    override suspend fun listActive(): List<Subscription> = items.filter { it.active }
 }
 
 private class InMemoryCategoryRepository(

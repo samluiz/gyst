@@ -726,6 +726,9 @@ SELECT * FROM subscription ORDER BY active DESC, amount_cents DESC;
 selectActiveSubscriptions:
 SELECT * FROM subscription WHERE active = 1 ORDER BY amount_cents DESC;
 
+selectSubscriptionById:
+SELECT * FROM subscription WHERE id = ? LIMIT 1;
+
 deactivateSubscription:
 UPDATE subscription SET active = 0 WHERE id = ?;
 
@@ -752,6 +755,9 @@ SELECT * FROM installment_plan ORDER BY active DESC, end_year_month ASC;
 
 selectActiveInstallments:
 SELECT * FROM installment_plan WHERE active = 1 ORDER BY end_year_month ASC;
+
+selectInstallmentPlanById:
+SELECT * FROM installment_plan WHERE id = ? LIMIT 1;
 
 deactivateInstallmentPlan:
 UPDATE installment_plan SET active = 0 WHERE id = ?;
@@ -1452,6 +1458,15 @@ DELETE FROM savings_goal;
 
 selectOpenFinanceImportedTargetsByProvider:
 SELECT external_id, target_kind, target_id FROM open_finance_imported_tx WHERE provider_id = ?;
+
+selectOpenFinanceImportedRecordsByProvider:
+SELECT external_id, account_id, target_kind, target_id FROM open_finance_imported_tx WHERE provider_id = ?;
+
+deleteOpenFinanceImportedTxByExternalId:
+DELETE FROM open_finance_imported_tx WHERE external_id = ?;
+
+deleteOpenFinanceImportedTxByTarget:
+DELETE FROM open_finance_imported_tx WHERE target_kind = ? AND target_id = ?;
 
 upsertOpenFinanceEntityMetadata:
 INSERT OR REPLACE INTO open_finance_entity_metadata(

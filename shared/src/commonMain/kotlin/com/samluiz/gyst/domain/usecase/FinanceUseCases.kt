@@ -80,9 +80,13 @@ class ComputeMonthlySummaryUseCase(
             } else {
                 expenseRepository.monthlySpentByCategory(yearMonth)
             }
+        // Each active subscription/installment generates exactly one schedule entry per logical YearMonth.
+        // Querying by calendar monthBounds(yearMonth) guarantees every commitment is counted 1x per cycle
+        // instead of 0x or 2x when payday cycle bounds shift across days 26..30.
+        val (monthStart, monthEnd) = monthBounds(yearMonth)
         val monthScheduleItems =
             scheduleRepository
-                .byDateRange(cycleStart, cycleEnd)
+                .byDateRange(monthStart, monthEnd)
                 .filter { it.status == ScheduleStatus.DUE }
 
         val plannedTotal = allocations.sumOf { it.plannedCents }
@@ -92,14 +96,9 @@ class ComputeMonthlySummaryUseCase(
             } else {
                 expenseRepository.monthlyTotal(yearMonth)
             }
-        val commitments =
-            if (cycleConfig.isCustomCycle) {
-                scheduleRepository.commitmentsForDateRange(cycleStart, cycleEnd)
-            } else {
-                scheduleRepository.commitmentsForMonth(yearMonth)
-            }
+        val commitments = scheduleRepository.commitmentsForMonth(yearMonth)
         val goalAllocationCents =
-            if (goalAllocationPercentBps > 0 && effectiveIncomeCents > 0L) {
+            if (yearMonth >= todayCycleMonth && goalAllocationPercentBps > 0 && effectiveIncomeCents > 0L) {
                 (effectiveIncomeCents * goalAllocationPercentBps.coerceIn(0, 10_000).toLong()) / 10_000L
             } else {
                 0L
@@ -184,12 +183,9 @@ class ComputeCashFlowForecastUseCase(
                     budget == null || allocations.isEmpty() -> carryPlanned
                     else -> allocations.sumOf { it.plannedCents }
                 }
-            val commitments =
-                if (cycleConfig.isCustomCycle) {
-                    scheduleRepository.commitmentsForDateRange(ymFrom, ymTo)
-                } else {
-                    scheduleRepository.commitmentsForMonth(ym)
-                }
+            // Each subscription/installment has 1 schedule entry per logical YearMonth; querying by
+            // commitmentsForMonth(ym) avoids 0x/2x sawtooth jumps on end-of-month payday cycles.
+            val commitments = scheduleRepository.commitmentsForMonth(ym)
             val recurring = recurringExpenseRepository.activeForMonth(ym).sumOf { it.amountCents }
             val loggedIncome =
                 when {
@@ -343,12 +339,13 @@ class MarkSchedulePaidUseCase(
         scheduleItemId: String,
         categoryId: String,
         paymentMethod: PaymentMethod = PaymentMethod.TRANSFER,
+        note: String? = null,
     ) {
         commitmentPaymentRepository.markSchedulePaidAndCreateExpense(
             scheduleItemId = scheduleItemId,
             categoryId = categoryId,
             paymentMethod = paymentMethod,
-            note = "Pagamento agendado",
+            note = note,
         )
     }
 }

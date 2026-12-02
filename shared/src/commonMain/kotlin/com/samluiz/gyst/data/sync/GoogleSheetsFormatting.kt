@@ -85,7 +85,7 @@ internal object GoogleSheetsFormatting {
         requests.add(
             buildJsonObject {
                 putJsonObject("unmergeCells") {
-                    put("range", gridRange(sheetId, 0, 20, 0, managedColCount.coerceAtLeast(6)))
+                    put("range", gridRange(sheetId, 0, 20, 0, managedColCount.coerceAtLeast(7)))
                 }
             },
         )
@@ -170,7 +170,7 @@ internal object GoogleSheetsFormatting {
         requests.add(updateCellsRequest(sheetId, tab, formulaArgSeparator))
 
         if (tab.role == SheetTabRole.SUMMARY) {
-            appendSummaryChromeRequests(requests, sheetId)
+            appendSummaryChromeRequests(requests, sheetId, colCount)
         }
 
         appendDimensionHeights(requests, sheetId, tab, rowCount)
@@ -389,12 +389,14 @@ internal object GoogleSheetsFormatting {
     private fun appendSummaryChromeRequests(
         requests: JsonArrayBuilder,
         sheetId: Int,
+        colCount: Int = 7,
     ) {
-        // Merge banner title & subtitle across A:F
-        requests.add(mergeCellsRequest(sheetId, 0, 1, 0, 6))
-        requests.add(mergeCellsRequest(sheetId, 1, 2, 0, 6))
-        // Merge 3 KPI cards across A:B, C:D, E:F for label row (3) and value row (4)
-        listOf(0 to 2, 2 to 4, 4 to 6).forEach { (startCol, endCol) ->
+        val safeCols = colCount.coerceAtLeast(6)
+        // Merge banner title & subtitle across A:G
+        requests.add(mergeCellsRequest(sheetId, 0, 1, 0, safeCols))
+        requests.add(mergeCellsRequest(sheetId, 1, 2, 0, safeCols))
+        // Merge 3 KPI cards across A:B, C:D, E:G for label row (3) and value row (4)
+        listOf(0 to 2, 2 to 4, 4 to safeCols).forEach { (startCol, endCol) ->
             requests.add(mergeCellsRequest(sheetId, 3, 4, startCol, endCol))
             requests.add(mergeCellsRequest(sheetId, 4, 5, startCol, endCol))
             requests.add(
@@ -524,7 +526,8 @@ internal object GoogleSheetsFormatting {
         }
 
         if (tab.role == SheetTabRole.SUMMARY) {
-            val pctRange = gridRange(sheetId, dataStart, dataEnd, 5, 6)
+            val pctCol = tab.percentColumnIndices.firstOrNull() ?: 6
+            val pctRange = gridRange(sheetId, dataStart, dataEnd, pctCol, pctCol + 1)
             requests.add(
                 conditionalRuleRequest(
                     range = pctRange,
@@ -601,7 +604,7 @@ internal object GoogleSheetsFormatting {
                         title = if (pt) "Receitas × Despesas × Compromissos" else "Income × Expenses × Commitments",
                         chartType = "COLUMN",
                         anchorRow = 7,
-                        anchorCol = 7,
+                        anchorCol = 8,
                         widthPx = 620,
                         heightPx = 360,
                         domainRange = gridRange(sheetId, tab.headerRowIndex, chartEnd, 0, 1),
@@ -634,19 +637,20 @@ internal object GoogleSheetsFormatting {
                 )
             }
             SheetTabRole.FORECAST -> {
+                val freeCol = tab.signedBalanceColumnIndex ?: 6
                 requests.add(
                     basicChartRequest(
                         sheetId = sheetId,
                         title = if (pt) "Evolução do Saldo Livre (12 Meses)" else "Projected Free Balance (12M)",
                         chartType = "AREA",
                         anchorRow = 1,
-                        anchorCol = 7,
+                        anchorCol = 8,
                         widthPx = 580,
                         heightPx = 340,
                         domainRange = gridRange(sheetId, tab.headerRowIndex, dataEnd, 0, 1),
                         series =
                             listOf(
-                                ChartSeriesSpec(gridRange(sheetId, tab.headerRowIndex, dataEnd, 5, 6), COLOR_CHART_EMERALD),
+                                ChartSeriesSpec(gridRange(sheetId, tab.headerRowIndex, dataEnd, freeCol, freeCol + 1), COLOR_CHART_EMERALD),
                             ),
                     ),
                 )
@@ -662,11 +666,11 @@ internal object GoogleSheetsFormatting {
     ) {
         val widths =
             when (tab.role) {
-                SheetTabRole.SUMMARY -> mapOf(0 to 115, 1 to 140, 2 to 140, 3 to 140, 4 to 145, 5 to 120)
+                SheetTabRole.SUMMARY -> mapOf(0 to 115, 1 to 135, 2 to 135, 3 to 135, 4 to 130, 5 to 140, 6 to 115)
                 SheetTabRole.TRANSACTIONS -> mapOf(0 to 110, 1 to 100, 2 to 105, 3 to 290, 4 to 150, 5 to 115, 6 to 125, 7 to 135)
                 SheetTabRole.CATEGORIES -> mapOf(0 to 190, 1 to 135, 2 to 145, 3 to 115, 4 to 110)
                 SheetTabRole.COMMITMENTS -> mapOf(0 to 125, 1 to 230, 2 to 145, 3 to 135, 4 to 95, 5 to 105, 6 to 105, 7 to 115)
-                SheetTabRole.FORECAST -> mapOf(0 to 115, 1 to 140, 2 to 140, 3 to 140, 4 to 140, 5 to 145)
+                SheetTabRole.FORECAST -> mapOf(0 to 115, 1 to 135, 2 to 135, 3 to 125, 4 to 130, 5 to 135, 6 to 140)
             }
         widths.forEach { (col, px) ->
             requests.add(

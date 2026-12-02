@@ -20,6 +20,7 @@ import com.samluiz.gyst.domain.service.GoogleSheetsSyncService
 import com.samluiz.gyst.domain.service.GoogleSheetsSyncState
 import com.samluiz.gyst.domain.usecase.ComputeCashFlowForecastUseCase
 import com.samluiz.gyst.domain.usecase.ComputeMonthlySummaryUseCase
+import com.samluiz.gyst.domain.usecase.FinancialAnalytics
 import com.samluiz.gyst.logging.AppLogger
 import com.samluiz.gyst.presentation.StoreSavingsActions
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -124,12 +125,25 @@ class DefaultGoogleSheetsSyncService(
                         incomes.forEach { add(FinancialCycle.cycleMonthForDate(it.receivedAt, cycleConfig)) }
                     }.sortedByDescending { it.year * 100 + it.month }
 
+                val trailingIncomeFallback =
+                    FinancialAnalytics.computeTrailingMedianIncomeCents(
+                        listOf(currentMonth.plusMonths(-1), currentMonth.plusMonths(-2), currentMonth.plusMonths(-3)).map { ym ->
+                            val (s, e) = FinancialCycle.bounds(ym, cycleConfig)
+                            if (cycleConfig.isCustomCycle) {
+                                incomeRepository.totalByDateRange(s, e)
+                            } else {
+                                incomeRepository.monthlyTotal(ym)
+                            }
+                        },
+                    )
+
                 val summaries =
                     allMonths.map { month ->
                         computeMonthlySummaryUseCase(
                             yearMonth = month,
                             cycleConfig = cycleConfig,
                             goalAllocationPercentBps = goalAllocationBps,
+                            fallbackIncomeCents = if (month >= currentMonth) trailingIncomeFallback else 0L,
                         )
                     }
                 val (cycleStart, _) = FinancialCycle.bounds(currentMonth, cycleConfig)
@@ -139,6 +153,7 @@ class DefaultGoogleSheetsSyncService(
                         monthsAhead = 12,
                         cycleConfig = cycleConfig,
                         goalAllocationPercentBps = goalAllocationBps,
+                        fallbackIncomeCents = trailingIncomeFallback,
                     )
                 val workbook =
                     GoogleSheetsSnapshotBuilder.build(
@@ -154,6 +169,7 @@ class DefaultGoogleSheetsSyncService(
                         generatedAtLabel = generatedAtLabel,
                         languageCode = languageCode,
                         openFinanceAccounts = openFinanceSyncService?.state?.value?.accounts.orEmpty(),
+                        cycleConfig = cycleConfig,
                     )
 
                 val existingId =

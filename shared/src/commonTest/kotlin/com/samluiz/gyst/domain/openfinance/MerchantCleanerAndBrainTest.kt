@@ -128,6 +128,42 @@ class MerchantCleanerAndBrainTest {
                 providerCategory = "Eating out",
             ),
         )
+        // Gas stations must NEVER be flagged as essential recurring bills nor matched as Telecom ("tim" in "valentim")
+        assertFalse(
+            BrazilianMerchantBrain.isEssentialRecurringBill(
+                description = "Pagamento Posto valentim",
+                providerCategory = "Gas",
+            ),
+        )
+        assertFalse(
+            BrazilianMerchantBrain.isEssentialRecurringBill(
+                description = "Pagamento Posto evandro",
+                cnae = "4731800",
+                providerCategory = "Gas",
+            ),
+        )
+        assertTrue(BrazilianMerchantBrain.isFuelMerchant("Pagamento Posto valentim"))
+        val gasCats =
+            listOf(
+                Category("cat-subs", "Assinaturas", CategoryType.FIXED),
+                Category("cat-car", "Carro", CategoryType.VARIABLE),
+            )
+        assertEquals(
+            "cat-car",
+            BrazilianMerchantBrain.suggestCategoryId("Pagamento Posto valentim", null, gasCats),
+        )
+        // Real ISP ("servicos de rede") remains essential, whereas a one-off electronics shop does not
+        assertTrue(
+            BrazilianMerchantBrain.isEssentialRecurringBill(
+                description = "Pix • Client Co Servicos de Rede Nordeste",
+            ),
+        )
+        assertFalse(
+            BrazilianMerchantBrain.isEssentialRecurringBill(
+                description = "Pix • Loja Solucoes Eletronicas",
+                providerCategory = "Telecommunications",
+            ),
+        )
 
         assertEquals("Banco do Brasil (001)", BrazilianBankBrand.formatCompeRoutingInfo("001"))
         assertEquals(

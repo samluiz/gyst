@@ -466,6 +466,70 @@ class FinanceUseCasesTest {
             assertEquals(5_000_00, forecast[1].incomeCents)
             assertEquals(4_500_00, forecast[1].expectedFreeBalanceCents)
         }
+
+    @Test
+    fun monthlySummaryAppliesGoalAllocationOnlyToCurrentAndFutureCycles() =
+        runTest {
+            val budgetRepo = FakeBudgetRepository()
+            val expenseRepo = FakeExpenseRepository()
+            val scheduleRepo = FakeScheduleRepository()
+            val incomeRepo = FakeIncomeRepository()
+
+            val pastMonth = YearMonth(2025, 1)
+            val futureMonth = YearMonth(2099, 1)
+            budgetRepo.createOrUpdateMonth(pastMonth, 1_000_000L)
+            budgetRepo.createOrUpdateMonth(futureMonth, 1_000_000L)
+
+            val useCase = ComputeMonthlySummaryUseCase(budgetRepo, expenseRepo, scheduleRepo, incomeRepo)
+            val pastSummary = useCase(pastMonth, goalAllocationPercentBps = 5_000)
+            val futureSummary = useCase(futureMonth, goalAllocationPercentBps = 5_000)
+
+            assertEquals(0L, pastSummary.goalAllocationCents)
+            assertEquals(1_000_000L, pastSummary.remainingTotalCents)
+
+            assertEquals(500_000L, futureSummary.goalAllocationCents)
+            assertEquals(500_000L, futureSummary.remainingTotalCents)
+        }
+
+    @Test
+    fun forecastWithPenultimateBusinessDayCycleCountsMonthlyCommitmentsOncePerCycle() =
+        runTest {
+            val budgetRepo = FakeBudgetRepository()
+            val scheduleRepo = FakeScheduleRepository()
+            val recurringRepo = FakeRecurringExpenseRepository()
+            val subRepo = FakeSubscriptionRepository()
+
+            val cycleConfig = FinancialCycleConfig(mode = BudgetCycleMode.PENULTIMATE_BUSINESS_DAY)
+            budgetRepo.createOrUpdateMonth(YearMonth(2027, 1), 1_250_000L)
+            // Subscriptions billed on days 27 & 28 used to fall 0x in Feb and 2x in Mar under date-range queries
+            UpsertSubscriptionUseCase(subRepo, scheduleRepo)(
+                subscription = Subscription("sub-rent", "Aluguel", 55_195L, 27, "cat-home", true, YearMonth(2027, 1)),
+                monthsAhead = 6,
+                scheduleStartYearMonth = YearMonth(2027, 1),
+            )
+            UpsertSubscriptionUseCase(subRepo, scheduleRepo)(
+                subscription = Subscription("sub-power", "Energia", 17_140L, 28, "cat-home", true, YearMonth(2027, 1)),
+                monthsAhead = 6,
+                scheduleStartYearMonth = YearMonth(2027, 1),
+            )
+
+            val (janCycleStart, _) = FinancialCycle.bounds(YearMonth(2027, 1), cycleConfig)
+            val forecast =
+                ComputeCashFlowForecastUseCase(budgetRepo, scheduleRepo, recurringRepo)(
+                    fromDate = janCycleStart,
+                    monthsAhead = 6,
+                    cycleConfig = cycleConfig,
+                )
+
+            assertEquals(6, forecast.size)
+            forecast.forEach { month ->
+                assertEquals(
+                    72_335L,
+                    month.commitmentsCents,
+                    "Expected smooth 1x commitment total in ${month.yearMonth} with no 0x/2x sawtooth jump",
+                )
+            }
+        }
 }
 
 private class FakeBudgetRepository : BudgetRepository {
@@ -630,7 +694,19 @@ private class FakeScheduleRepository : ScheduleRepository {
         paidAtIso: String?,
     ) {}
 
-    override suspend fun commitmentsForMonth(yearMonth: YearMonth): Long = commitments[yearMonth.toString()] ?: 0
+    override suspend fun commitmentsForMonth(yearMonth: YearMonth): Long {
+        commitments[yearMonth.toString()]?.let { return it }
+        val (from, to) = monthBounds(yearMonth)
+        return commitmentsForDateRange(from, to)
+    }
+
+    override suspend fun commitmentsForDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): Long =
+        byId.values
+            .filter { it.status == ScheduleStatus.DUE && it.dueDate >= from && it.dueDate <= to }
+            .sumOf { it.amountCents }
 }
 
 private class FakeRecurringExpenseRepository : RecurringExpenseRepository {

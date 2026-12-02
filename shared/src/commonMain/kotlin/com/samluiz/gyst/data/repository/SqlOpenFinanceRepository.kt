@@ -3,6 +3,7 @@ package com.samluiz.gyst.data.repository
 import com.samluiz.gyst.db.Open_finance_entity_metadata
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityMetadata
+import com.samluiz.gyst.domain.openfinance.OpenFinanceImportedRecord
 import com.samluiz.gyst.domain.openfinance.OpenFinanceProviderId
 import com.samluiz.gyst.domain.openfinance.OpenFinanceRepository
 import kotlinx.datetime.LocalDate
@@ -26,6 +27,36 @@ class SqlOpenFinanceRepository(
                 .executeAsList()
                 .associate { row -> row.external_id to (row.target_kind to row.target_id) }
         }
+
+    override suspend fun listImportedRecordsByProvider(provider: OpenFinanceProviderId): List<OpenFinanceImportedRecord> =
+        holder.withDatabase { db ->
+            db.financeQueries
+                .selectOpenFinanceImportedRecordsByProvider(provider.wireId)
+                .executeAsList()
+                .map { row ->
+                    OpenFinanceImportedRecord(
+                        externalId = row.external_id,
+                        accountId = row.account_id,
+                        targetKind = row.target_kind,
+                        targetId = row.target_id,
+                    )
+                }
+        }
+
+    override suspend fun deleteImportedTransaction(externalId: String) {
+        holder.withDatabase { db ->
+            db.financeQueries.deleteOpenFinanceImportedTxByExternalId(externalId)
+        }
+    }
+
+    override suspend fun deleteImportedTransactionByTarget(
+        targetKind: String,
+        targetId: String,
+    ) {
+        holder.withDatabase { db ->
+            db.financeQueries.deleteOpenFinanceImportedTxByTarget(targetKind, targetId)
+        }
+    }
 
     override suspend fun recordImportedTransaction(
         externalId: String,
