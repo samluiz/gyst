@@ -178,4 +178,46 @@ class StatementParsersTest {
         assertEquals("cat-work", matcher.matchCategoryId("Cafeteria do Escritorio"))
         assertEquals("cat-transport", matcher.matchCategoryId("Uber Trip"))
     }
+
+    @Test
+    fun merchantCategoryMatcherIgnoresOutrosFallbackWhenLearningUserPreference() {
+        val categories =
+            listOf(
+                Category("cat-housing", "Moradia", CategoryType.ESSENTIAL),
+                Category("cat-other", "Outros", CategoryType.VARIABLE),
+            )
+        val history =
+            listOf(
+                Expense(
+                    id = "e1",
+                    occurredAt = LocalDate(2026, 9, 27),
+                    amountCents = 231_500L,
+                    categoryId = "cat-other",
+                    note = "Pix • Proprietaria Aluguel",
+                    paymentMethod = PaymentMethod.PIX,
+                    createdAt = Instant.parse("2026-09-27T10:00:00Z"),
+                ),
+                Expense(
+                    id = "e2",
+                    occurredAt = LocalDate(2026, 10, 27),
+                    amountCents = 231_500L,
+                    categoryId = "cat-other",
+                    note = "Pix • Proprietaria Aluguel",
+                    paymentMethod = PaymentMethod.PIX,
+                    createdAt = Instant.parse("2026-10-27T10:00:00Z"),
+                ),
+                Expense(
+                    id = "e3",
+                    occurredAt = LocalDate(2026, 11, 27),
+                    amountCents = 231_500L,
+                    categoryId = "cat-housing",
+                    note = "Pix • Proprietaria Aluguel",
+                    paymentMethod = PaymentMethod.PIX,
+                    createdAt = Instant.parse("2026-11-27T10:00:00Z"),
+                ),
+            )
+
+        val matcher = MerchantCategoryMatcher(history, categories)
+        assertEquals("cat-housing", matcher.matchLearnedCategoryId("Pix • Proprietaria Aluguel"))
+    }
 }

@@ -171,4 +171,65 @@ class MerchantCleanerAndBrainTest {
             BrazilianBankBrand.formatCompeRoutingInfo("237 • Ag 3099 • Cc 00004131-9"),
         )
     }
+
+    @Test
+    fun categorizesExpandedBrazilianDefaultCatalogWithHighPrecision() {
+        val categories = com.samluiz.gyst.domain.usecase.DefaultCategoryCatalog.missingRecommendedCategories(emptyList(), "pt")
+
+        assertEquals(14, categories.size)
+        // Custom synonym preservation: existing "Comida" prevents duplicating "Alimentação"
+        val customUserCategories =
+            listOf(
+                Category("c1", "Moradia", CategoryType.ESSENTIAL),
+                Category("c2", "Comida", CategoryType.VARIABLE),
+                Category("c3", "Vestuário", CategoryType.VARIABLE),
+                Category("c4", "Compras", CategoryType.VARIABLE),
+                Category("c5", "Outros", CategoryType.VARIABLE),
+            )
+        val missing = com.samluiz.gyst.domain.usecase.DefaultCategoryCatalog.missingRecommendedCategories(customUserCategories, "pt")
+        assertFalse(missing.any { it.name == "Alimentação" })
+        assertFalse(missing.any { it.name == "Vestuário" })
+        assertFalse(missing.any { it.name == "Compras" })
+        assertTrue(missing.any { it.name == "Saúde" })
+        assertTrue(missing.any { it.name == "Lazer" })
+        assertTrue(missing.any { it.name == "Educação" })
+        assertTrue(missing.any { it.name == "Pets" })
+
+        fun resolve(
+            desc: String,
+            cnae: String? = null,
+            providerCat: String? = null,
+        ): String? =
+            BrazilianMerchantBrain.resolveBestCategoryId(
+                description = desc,
+                merchantName = null,
+                businessName = null,
+                counterpartyName = null,
+                cnae = cnae,
+                providerCategory = providerCat,
+                categories = categories,
+            )
+
+        assertEquals("cat_pets", resolve("EVO Animais e Cia (2/2)", providerCat = "Gyms and fitness centers"))
+        assertEquals("cat_pets", resolve("CLINICA VETERINARIA RACAO E CIA", providerCat = "Pet supplies and vet"))
+        assertEquals("cat_saude", resolve("Drogaria Globo 1/3"))
+        assertEquals("cat_saude", resolve("Atacadao Toureirofarma"))
+        assertEquals("cat_alimentacao", resolve("Mlp Aiqfome-Pizzaria", cnae = "6203", providerCat = "Digital services"))
+        assertEquals("cat_alimentacao", resolve("Outback Shopping"))
+        assertEquals("cat_lazer", resolve("Microsoft Xbox", cnae = "6203", providerCat = "Digital services"))
+        assertEquals("cat_lazer", resolve("Hotel Central", cnae = "5510", providerCat = "Accomodation"))
+        assertEquals("cat_assinaturas", resolve("Microsoft Subscription", providerCat = "Digital services"))
+        assertEquals("cat_assinaturas", resolve("Amazon AWS Servicos Br", providerCat = "Bookstore"))
+        assertEquals("cat_compras", resolve("Amazon Marketplace", providerCat = "Bookstore"))
+        assertEquals("cat_compras", resolve("Lojas Americanas", cnae = "4711", providerCat = "Food and drinks"))
+        assertEquals("cat_vestuario", resolve("Cea Ppi 336 Ecpc"))
+        assertEquals("cat_vestuario", resolve("Mooz Solucoe Oboticari"))
+        assertEquals("cat_vestuario", resolve("Pix • Boticario Produtos de Beleza"))
+        assertEquals("cat_mercado", resolve("Supermercado da Familia"))
+        assertEquals("cat_vestuario", resolve("Clube Melissa"))
+        assertEquals("cat_educacao", resolve("Livraria Leitura"))
+        assertEquals("cat_educacao", resolve("Ser Educacional"))
+        assertEquals("cat_moradia", resolve("Servicos Hidraulicos MEI", cnae = "4322000", providerCat = "Services"))
+        assertEquals("cat_transporte", resolve("Auto Posto Central", providerCat = "Gas stations"))
+    }
 }

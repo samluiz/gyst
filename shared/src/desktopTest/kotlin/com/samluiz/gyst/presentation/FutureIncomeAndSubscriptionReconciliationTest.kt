@@ -34,6 +34,8 @@ import com.samluiz.gyst.domain.export.GoogleSheetsWorkbookSnapshot
 import com.samluiz.gyst.domain.export.SheetCell
 import com.samluiz.gyst.domain.export.SheetTabRole
 import com.samluiz.gyst.domain.model.BudgetCycleMode
+import com.samluiz.gyst.domain.model.Category
+import com.samluiz.gyst.domain.model.CategoryType
 import com.samluiz.gyst.domain.model.CreditCard
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.IncomeEntry
@@ -288,6 +290,91 @@ class FutureIncomeAndSubscriptionReconciliationTest {
 
                 val febState = env.store.selectMonthAndAwait(YearMonth(2027, 2))
                 assertEquals(5_390L + 3_462L, febState.summary?.commitmentsCents)
+            } finally {
+                env.close()
+            }
+        }
+
+    @Test
+    fun categoryCatalogUpgradeAddsMissingDefaultsWithoutDuplicatesAndReclassifiesOutrosOnly() =
+        runBlocking {
+            val env = createEnvironment(now = Instant.parse("2026-12-02T15:00:00Z"))
+            try {
+                // Simulate existing pre-v3.6.0 install with custom "Comida" and expenses stuck in "Outros"
+                env.settingsRepo.setString("seeded", "true")
+                env.categoryRepo.upsert(Category("c-home", "Moradia", CategoryType.ESSENTIAL))
+                env.categoryRepo.upsert(Category("c-food", "Comida", CategoryType.VARIABLE))
+                env.categoryRepo.upsert(Category("c-other", "Outros", CategoryType.VARIABLE))
+                env.expenseRepo.upsert(
+                    Expense(
+                        id = "e-manual",
+                        occurredAt = LocalDate(2026, 12, 1),
+                        amountCents = 50_000L,
+                        categoryId = "c-home",
+                        note = "Compra manual preservada",
+                        merchant = "Outback",
+                        paymentMethod = PaymentMethod.CREDIT,
+                        recurrenceType = RecurrenceType.ONE_TIME,
+                        createdAt = env.now,
+                    ),
+                )
+                env.expenseRepo.upsert(
+                    Expense(
+                        id = "e-outros-pharma",
+                        occurredAt = LocalDate(2026, 12, 1),
+                        amountCents = 12_000L,
+                        categoryId = "c-other",
+                        note = "Drogaria Globo",
+                        merchant = "Drogaria Globo",
+                        paymentMethod = PaymentMethod.CREDIT,
+                        recurrenceType = RecurrenceType.ONE_TIME,
+                        createdAt = env.now,
+                    ),
+                )
+                env.expenseRepo.upsert(
+                    Expense(
+                        id = "e-outros-pet",
+                        occurredAt = LocalDate(2026, 12, 1),
+                        amountCents = 15_000L,
+                        categoryId = "c-other",
+                        note = "Animais e Cia",
+                        merchant = "Animais e Cia",
+                        paymentMethod = PaymentMethod.CREDIT,
+                        recurrenceType = RecurrenceType.ONE_TIME,
+                        createdAt = env.now,
+                    ),
+                )
+                env.expenseRepo.upsert(
+                    Expense(
+                        id = "e-outros-food",
+                        occurredAt = LocalDate(2026, 12, 1),
+                        amountCents = 9_500L,
+                        categoryId = "c-other",
+                        note = "Outback Shopping",
+                        merchant = "Outback Shopping",
+                        paymentMethod = PaymentMethod.CREDIT,
+                        recurrenceType = RecurrenceType.ONE_TIME,
+                        createdAt = env.now,
+                    ),
+                )
+
+                env.store.bootstrapAndAwait()
+
+                val cats = env.categoryRepo.list()
+                // "Alimentação" was NOT duplicated because user already had "Comida"
+                assertTrue(cats.none { it.name == "Alimentação" })
+                assertTrue(cats.any { it.name == "Saúde" })
+                assertTrue(cats.any { it.name == "Pets" })
+                assertTrue(cats.any { it.name == "Vestuário" })
+                assertTrue(cats.any { it.name == "Compras" })
+                assertTrue(cats.any { it.name == "Lazer" })
+                assertTrue(cats.any { it.name == "Educação" })
+
+                // Manual non-Outros expense was preserved, while Outros expenses jumped into exact categories
+                assertEquals("c-home", env.expenseRepo.getById("e-manual")?.categoryId)
+                assertEquals("cat_saude", env.expenseRepo.getById("e-outros-pharma")?.categoryId)
+                assertEquals("cat_pets", env.expenseRepo.getById("e-outros-pet")?.categoryId)
+                assertEquals("c-food", env.expenseRepo.getById("e-outros-food")?.categoryId)
             } finally {
                 env.close()
             }

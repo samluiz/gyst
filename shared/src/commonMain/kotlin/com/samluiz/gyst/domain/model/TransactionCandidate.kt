@@ -634,19 +634,99 @@ private val CATEGORY_INFERENCE_RULES =
     listOf(
         CategoryInferenceRule(
             categoryTerms = setOf("moradia", "housing", "casa", "home"),
-            evidenceTerms = setOf("aluguel", "condominio", "energia", "eletric", "agua", "gas", "internet", "imovel"),
+            evidenceTerms = setOf("aluguel", "condominio", "energia", "eletric", "agua", "gas", "internet", "imovel", "construcao"),
         ),
         CategoryInferenceRule(
-            categoryTerms = setOf("mercado", "food", "aliment", "grocer"),
-            evidenceTerms = setOf("mercado", "supermerc", "padaria", "restaurante", "lanch", "delivery", "ifood", "comida"),
+            categoryTerms = setOf("pets", "pet", "veterin", "animais"),
+            evidenceTerms = setOf("petz", "cobasi", "petshop", "racao", "racoes", "veterin", "mascote"),
         ),
         CategoryInferenceRule(
-            categoryTerms = setOf("transporte", "transport", "mobilidade"),
-            evidenceTerms = setOf("uber", "99", "taxi", "onibus", "metro", "combust", "gasolina", "posto", "pedagio"),
+            categoryTerms = setOf("saude", "health", "farmac", "medic"),
+            evidenceTerms = setOf("farmac", "drogaria", "drogasil", "pague", "hospital", "clinica", "odonto", "laborat", "medic"),
         ),
         CategoryInferenceRule(
-            categoryTerms = setOf("assinatura", "subscription", "servico"),
-            evidenceTerms = setOf("netflix", "spotify", "youtube", "prime", "assinatura", "subscription", "mensalidade"),
+            categoryTerms = setOf("aliment", "comida", "delivery", "restaur", "food", "dining"),
+            evidenceTerms =
+                setOf(
+                    "ifood",
+                    "aiqfome",
+                    "rappi",
+                    "restaurante",
+                    "lanch",
+                    "delivery",
+                    "pizza",
+                    "burger",
+                    "sushi",
+                    "acai",
+                    "padaria",
+                    "cafe",
+                ),
+        ),
+        CategoryInferenceRule(
+            categoryTerms = setOf("mercado", "supermerc", "grocer"),
+            evidenceTerms = setOf("mercado", "supermerc", "atacad", "hortifruti", "acougue", "convenienc", "mercearia"),
+        ),
+        CategoryInferenceRule(
+            categoryTerms = setOf("transporte", "transport", "carro", "mobilidade"),
+            evidenceTerms =
+                setOf(
+                    "uber",
+                    "99",
+                    "taxi",
+                    "onibus",
+                    "metro",
+                    "combust",
+                    "gasolina",
+                    "posto",
+                    "pedagio",
+                    "autopec",
+                    "estacion",
+                ),
+        ),
+        CategoryInferenceRule(
+            categoryTerms = setOf("gaming", "lazer", "entreten", "leisure", "viagem"),
+            evidenceTerms = setOf("xbox", "playstation", "steam", "nintendo", "cinema", "ingresso", "hotel", "pousada", "airbnb"),
+        ),
+        CategoryInferenceRule(
+            categoryTerms = setOf("assinatura", "subscription", "streaming"),
+            evidenceTerms =
+                setOf(
+                    "netflix",
+                    "spotify",
+                    "youtube",
+                    "prime",
+                    "assinatura",
+                    "subscription",
+                    "mensalidade",
+                    "claro",
+                    "vivo",
+                    "tim",
+                ),
+        ),
+        CategoryInferenceRule(
+            categoryTerms = setOf("vestuario", "roupa", "beleza", "clothing", "fashion"),
+            evidenceTerms =
+                setOf(
+                    "renner",
+                    "riachuelo",
+                    "zara",
+                    "shein",
+                    "melissa",
+                    "boticario",
+                    "natura",
+                    "roupa",
+                    "calcado",
+                    "salao",
+                    "esmalteria",
+                ),
+        ),
+        CategoryInferenceRule(
+            categoryTerms = setOf("compras", "shopping", "varejo"),
+            evidenceTerms = setOf("magalu", "mercadolivre", "shopee", "aliexpress", "amazon", "americanas", "kabum", "pichau"),
+        ),
+        CategoryInferenceRule(
+            categoryTerms = setOf("educacao", "education", "curso", "estudo"),
+            evidenceTerms = setOf("faculdade", "universidade", "escola", "livraria", "papelaria", "curso", "uninter", "udemy", "alura"),
         ),
     )
 private val SUMMARY_ROW_TERMS =

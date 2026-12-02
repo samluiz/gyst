@@ -75,102 +75,157 @@ object OpenFinanceTransactionMapper {
                 .filter { it.status == ScheduleStatus.DUE }
                 .toMutableList()
 
-        return eligible.mapNotNull { tx ->
-            if (!seenExternalIds.add(tx.externalId)) return@mapNotNull null
+        val initialItems =
+            eligible.mapNotNull { tx ->
+                if (!seenExternalIds.add(tx.externalId)) return@mapNotNull null
 
-            val account = accountsById[tx.accountId]
-            val isCreditAccount = tx.accountType == OpenFinanceAccountType.CREDIT
-            val accountBills = creditBillsByAccount[tx.accountId].orEmpty()
-            val effectiveDate =
-                if (isCreditAccount) {
-                    resolveCreditCardBillDueDate(tx, account, accountBills)
-                } else {
-                    tx.date
-                }
-            val originalPurchaseDate = if (isCreditAccount) tx.purchaseDate ?: tx.date else tx.purchaseDate
-            val effectiveTx =
-                tx.copy(
-                    date = effectiveDate,
-                    purchaseDate = originalPurchaseDate,
-                )
+                val account = accountsById[tx.accountId]
+                val isCreditAccount = tx.accountType == OpenFinanceAccountType.CREDIT
+                val accountBills = creditBillsByAccount[tx.accountId].orEmpty()
+                val effectiveDate =
+                    if (isCreditAccount) {
+                        resolveCreditCardBillDueDate(tx, account, accountBills)
+                    } else {
+                        tx.date
+                    }
+                val originalPurchaseDate = if (isCreditAccount) tx.purchaseDate ?: tx.date else tx.purchaseDate
+                val effectiveTx =
+                    tx.copy(
+                        date = effectiveDate,
+                        purchaseDate = originalPurchaseDate,
+                    )
 
-            val displayDescription = formatDisplayDescription(effectiveTx)
-            val kind = classifyKind(effectiveTx, isCreditAccount)
-            val invoiceNoise = isInvoicePaymentNoise(effectiveTx, isCreditAccount, hasConnectedCreditCard)
-            val internalTransfer =
-                isInternalBankTransfer(
-                    tx = effectiveTx,
-                    displayDescription = displayDescription,
-                    pairedInternalIds = internalTransferIds,
-                    connectedAccounts = connectedAccounts,
-                    existingExpenses = existingExpenses,
-                    existingIncomes = existingIncomes,
-                )
-            val duplicate =
-                isHeuristicDuplicate(
-                    tx = effectiveTx,
-                    originalPurchaseDate = originalPurchaseDate,
-                    description = displayDescription,
-                    kind = kind,
-                    existingExpenses = manualExpensesForDedup,
-                    existingIncomes = manualIncomesForDedup,
-                )
-            val paymentMethod =
-                if (isCreditAccount) {
-                    PaymentMethod.CREDIT
-                } else {
-                    inferStatementPaymentMethod(displayDescription, isCreditCard = false)
-                }
-
-            val matchedSchedule =
-                if (kind == StatementRowKind.EXPENSE && !duplicate && !invoiceNoise && !internalTransfer) {
-                    claimMatchingScheduleItem(
+                val displayDescription = formatDisplayDescription(effectiveTx)
+                val kind = classifyKind(effectiveTx, isCreditAccount)
+                val invoiceNoise = isInvoicePaymentNoise(effectiveTx, isCreditAccount, hasConnectedCreditCard)
+                val internalTransfer =
+                    isInternalBankTransfer(
                         tx = effectiveTx,
                         displayDescription = displayDescription,
-                        remainingDueSchedules = remainingDueSchedules,
-                        commitmentNamesByRefId = commitmentNamesByRefId,
-                        cycleConfig = cycleConfig,
+                        pairedInternalIds = internalTransferIds,
+                        connectedAccounts = connectedAccounts,
+                        existingExpenses = existingExpenses,
+                        existingIncomes = existingIncomes,
                     )
-                } else {
-                    null
-                }
+                val duplicate =
+                    isHeuristicDuplicate(
+                        tx = effectiveTx,
+                        originalPurchaseDate = originalPurchaseDate,
+                        description = displayDescription,
+                        kind = kind,
+                        existingExpenses = manualExpensesForDedup,
+                        existingIncomes = manualIncomesForDedup,
+                    )
+                val paymentMethod =
+                    if (isCreditAccount) {
+                        PaymentMethod.CREDIT
+                    } else {
+                        inferStatementPaymentMethod(displayDescription, isCreditCard = false)
+                    }
 
-            val categoryId =
-                if (kind == StatementRowKind.EXPENSE) {
-                    matchedSchedule?.categoryId
-                        ?: BrazilianMerchantBrain.resolveBestCategoryId(
-                            description = "${effectiveTx.descriptionRaw ?: effectiveTx.description} $displayDescription",
-                            merchantName = effectiveTx.merchantName,
-                            businessName = effectiveTx.merchantBusinessName,
-                            counterpartyName = effectiveTx.counterpartyName,
-                            cnae = effectiveTx.merchantCnae,
-                            providerCategory = effectiveTx.providerCategory,
-                            categories = categories,
+                val matchedSchedule =
+                    if (kind == StatementRowKind.EXPENSE && !duplicate && !invoiceNoise && !internalTransfer) {
+                        claimMatchingScheduleItem(
+                            tx = effectiveTx,
+                            displayDescription = displayDescription,
+                            remainingDueSchedules = remainingDueSchedules,
+                            commitmentNamesByRefId = commitmentNamesByRefId,
+                            cycleConfig = cycleConfig,
                         )
-                        ?: matcher.matchCategoryId(description = displayDescription)
-                        ?: fallbackCategoryId
-                } else {
-                    null
-                }
-            val creditCardId =
-                if (isCreditAccount && kind == StatementRowKind.EXPENSE) {
-                    account?.mappedCreditCardId
-                } else {
-                    null
-                }
+                    } else {
+                        null
+                    }
 
-            OpenFinanceReviewItem(
-                transaction = effectiveTx.copy(description = displayDescription),
-                selected = !duplicate && !invoiceNoise && !internalTransfer,
-                kind = kind,
-                categoryId = categoryId,
-                paymentMethod = paymentMethod,
-                creditCardId = creditCardId,
-                isPossibleDuplicate = duplicate,
-                isInvoiceNoise = invoiceNoise,
-                isInternalTransfer = internalTransfer,
-                matchedScheduleItemId = matchedSchedule?.id,
-            )
+                val categoryId =
+                    if (kind == StatementRowKind.EXPENSE) {
+                        val learnedCategoryId = matcher.matchLearnedCategoryId(description = displayDescription)
+                        val resolvedCategoryId =
+                            BrazilianMerchantBrain.resolveBestCategoryId(
+                                description = "${effectiveTx.descriptionRaw ?: effectiveTx.description} $displayDescription",
+                                merchantName = effectiveTx.merchantName,
+                                businessName = effectiveTx.merchantBusinessName,
+                                counterpartyName = effectiveTx.counterpartyName,
+                                cnae = effectiveTx.merchantCnae,
+                                providerCategory = effectiveTx.providerCategory,
+                                categories = categories,
+                            )
+                        matchedSchedule?.categoryId
+                            ?: resolvedCategoryId?.takeUnless { it == fallbackCategoryId && learnedCategoryId != null }
+                            ?: learnedCategoryId
+                            ?: matcher.matchCategoryId(description = displayDescription)
+                            ?: fallbackCategoryId
+                    } else {
+                        null
+                    }
+                val creditCardId =
+                    if (isCreditAccount && kind == StatementRowKind.EXPENSE) {
+                        account?.mappedCreditCardId
+                    } else {
+                        null
+                    }
+
+                OpenFinanceReviewItem(
+                    transaction = effectiveTx.copy(description = displayDescription),
+                    selected = !duplicate && !invoiceNoise && !internalTransfer,
+                    kind = kind,
+                    categoryId = categoryId,
+                    paymentMethod = paymentMethod,
+                    creditCardId = creditCardId,
+                    isPossibleDuplicate = duplicate,
+                    isInvoiceNoise = invoiceNoise,
+                    isInternalTransfer = internalTransfer,
+                    matchedScheduleItemId = matchedSchedule?.id,
+                )
+            }
+        return enrichFallbackCategoriesFromBatch(initialItems, categories, fallbackCategoryId)
+    }
+
+    /**
+     * Propagates high-confidence categories (e.g. learned from a Pix payment carrying an official
+     * IBGE CNAE) to fallback (`Outros`) transactions from the same merchant in the same sync batch
+     * (e.g. credit card purchases where the bank omitted CNAE metadata).
+     */
+    private fun enrichFallbackCategoriesFromBatch(
+        items: List<OpenFinanceReviewItem>,
+        categories: List<Category>,
+        fallbackCategoryId: String?,
+    ): List<OpenFinanceReviewItem> {
+        if (fallbackCategoryId == null || items.isEmpty()) return items
+        val classifiedBatchExpenses =
+            items.mapNotNull { item ->
+                val catId = item.categoryId
+                if (item.kind != StatementRowKind.EXPENSE || catId == null || catId == fallbackCategoryId) {
+                    null
+                } else {
+                    Expense(
+                        id = item.transaction.externalId,
+                        occurredAt = item.transaction.date,
+                        amountCents = item.transaction.amountCents,
+                        categoryId = catId,
+                        note = item.transaction.description,
+                        merchant = item.transaction.description,
+                        paymentMethod = item.paymentMethod,
+                        recurrenceType = RecurrenceType.ONE_TIME,
+                        createdAt = kotlin.time.Instant.fromEpochMilliseconds(0L),
+                    )
+                }
+            }
+        if (classifiedBatchExpenses.isEmpty()) return items
+        val batchMatcher = MerchantCategoryMatcher(classifiedBatchExpenses, categories)
+        return items.map { item ->
+            if (item.kind == StatementRowKind.EXPENSE &&
+                item.categoryId == fallbackCategoryId &&
+                item.matchedScheduleItemId == null
+            ) {
+                val rescued = batchMatcher.matchLearnedCategoryId(item.transaction.description)
+                if (rescued != null && rescued != fallbackCategoryId) {
+                    item.copy(categoryId = rescued)
+                } else {
+                    item
+                }
+            } else {
+                item
+            }
         }
     }
 
@@ -991,68 +1046,91 @@ object OpenFinanceTransactionMapper {
 
     private val PROVIDER_CATEGORY_SYNONYMS =
         mapOf(
-            "groceries" to listOf("mercado", "supermercado", "alimentacao", "grocery"),
-            "supermarket" to listOf("mercado", "supermercado", "alimentacao", "grocery"),
-            "eating out" to listOf("delivery", "lanche", "restaurante", "alimentacao", "food"),
-            "food delivery" to listOf("delivery", "lanche", "restaurante", "alimentacao"),
-            "fast food" to listOf("delivery", "lanche", "restaurante", "alimentacao"),
-            "bakery" to listOf("delivery", "lanche", "mercado", "alimentacao"),
-            "coffee" to listOf("delivery", "lanche", "alimentacao"),
-            "restaurant" to listOf("delivery", "restaurante", "lanche", "alimentacao", "food"),
-            "food" to listOf("delivery", "mercado", "alimentacao", "food"),
-            "pharmacy" to listOf("saude", "farmacia", "health"),
+            "groceries" to listOf("mercado", "supermercado", "groceries", "grocery", "alimentacao"),
+            "supermarket" to listOf("mercado", "supermercado", "groceries", "grocery", "alimentacao"),
+            "eating out" to listOf("alimentacao", "comida", "delivery", "restaurante", "lanche", "food", "dining"),
+            "food delivery" to listOf("alimentacao", "comida", "delivery", "restaurante", "lanche", "food"),
+            "fast food" to listOf("alimentacao", "comida", "delivery", "restaurante", "lanche", "food"),
+            "bakery" to listOf("alimentacao", "comida", "lanche", "mercado", "food"),
+            "coffee" to listOf("alimentacao", "comida", "lanche", "food"),
+            "restaurant" to listOf("alimentacao", "comida", "restaurante", "delivery", "lanche", "food"),
+            "food and drinks" to listOf("alimentacao", "comida", "mercado", "delivery", "food"),
+            "food" to listOf("alimentacao", "comida", "delivery", "mercado", "food"),
+            "pet supplies" to listOf("pets", "pet", "veterinario", "animais"),
+            "pets" to listOf("pets", "pet", "veterinario", "animais"),
+            "vet" to listOf("pets", "pet", "veterinario", "animais"),
+            "pharmacy" to listOf("saude", "farmacia", "health", "pharmacy"),
+            "hospital clinics" to listOf("saude", "medico", "health"),
             "healthcare" to listOf("saude", "medico", "health"),
             "health" to listOf("saude", "health"),
             "hospital" to listOf("saude", "medico", "health"),
+            "clinic" to listOf("saude", "medico", "health"),
             "medical" to listOf("saude", "medico", "health"),
             "dentist" to listOf("saude", "medico", "health"),
-            "electricity" to listOf("moradia", "casa", "contas", "utilities"),
-            "energy" to listOf("moradia", "casa", "contas", "utilities"),
-            "water" to listOf("moradia", "casa", "contas", "utilities"),
+            "electricity" to listOf("moradia", "casa", "contas", "housing", "utilities"),
+            "energy" to listOf("moradia", "casa", "contas", "housing", "utilities"),
+            "water" to listOf("moradia", "casa", "contas", "housing", "utilities"),
             "housing" to listOf("moradia", "casa", "aluguel", "housing"),
             "rent" to listOf("moradia", "casa", "aluguel", "housing"),
             "real estate" to listOf("moradia", "casa", "aluguel", "housing"),
             "condominium" to listOf("moradia", "casa", "aluguel", "housing"),
-            "utilities" to listOf("moradia", "contas", "casa", "utilities"),
-            "telecommunications" to listOf("assinatura", "internet", "celular", "moradia", "telecom"),
-            "telecommunication" to listOf("assinatura", "internet", "celular", "moradia", "telecom"),
-            "mobile" to listOf("assinatura", "internet", "celular", "moradia"),
-            "internet" to listOf("moradia", "assinatura", "internet"),
-            "transportation" to listOf("carro", "transporte", "uber", "combustivel", "transport"),
-            "automotive" to listOf("carro", "transporte", "combustivel", "auto"),
-            "parking" to listOf("carro", "transporte", "estacionamento"),
-            "toll" to listOf("carro", "transporte"),
-            "taxi" to listOf("carro", "transporte", "uber"),
-            "ride" to listOf("carro", "transporte", "uber"),
-            "fuel" to listOf("carro", "combustivel", "transporte"),
-            "gas" to listOf("carro", "combustivel", "moradia", "transporte"),
-            "entertainment" to listOf("lazer", "entretenimento", "assinatura", "entertainment"),
-            "beauty" to listOf("vestuario", "beleza", "saude", "compras"),
-            "cosmetics" to listOf("vestuario", "beleza", "saude", "compras"),
+            "utilities" to listOf("moradia", "contas", "casa", "housing", "utilities"),
+            "houseware" to listOf("moradia", "casa", "compras", "shopping"),
+            "home appliances" to listOf("moradia", "casa", "compras", "shopping"),
+            "furniture" to listOf("moradia", "casa", "compras", "shopping"),
+            "gas station" to listOf("transporte", "carro", "combustivel", "transport", "auto"),
+            "vehicle" to listOf("transporte", "carro", "combustivel", "transport", "auto"),
+            "transportation" to listOf("transporte", "carro", "uber", "combustivel", "transport"),
+            "automotive" to listOf("transporte", "carro", "combustivel", "transport", "auto"),
+            "parking" to listOf("transporte", "carro", "estacionamento", "transport"),
+            "toll" to listOf("transporte", "carro", "transport"),
+            "taxi" to listOf("transporte", "carro", "uber", "transport"),
+            "ride" to listOf("transporte", "carro", "uber", "transport"),
+            "fuel" to listOf("transporte", "carro", "combustivel", "transport"),
+            "gas" to listOf("moradia", "casa", "transporte", "carro", "combustivel"),
+            "telecommunications" to listOf("assinatura", "assinaturas", "internet", "celular", "moradia", "subscription"),
+            "telecommunication" to listOf("assinatura", "assinaturas", "internet", "celular", "moradia", "subscription"),
+            "mobile" to listOf("assinatura", "assinaturas", "internet", "celular", "moradia", "subscription"),
+            "internet" to listOf("moradia", "assinatura", "assinaturas", "internet"),
+            "digital services" to listOf("assinatura", "assinaturas", "tecnologia", "digital", "subscription"),
+            "streaming" to listOf("assinatura", "assinaturas", "streaming", "lazer", "subscription"),
+            "subscription" to listOf("assinatura", "assinaturas", "streaming", "subscription"),
+            "software" to listOf("assinatura", "assinaturas", "tecnologia", "subscription"),
+            "fitness" to listOf("assinatura", "assinaturas", "saude", "lazer"),
+            "gym" to listOf("assinatura", "assinaturas", "saude", "lazer"),
+            "beauty" to listOf("vestuario", "beleza", "roupa", "clothing", "beauty", "compras"),
+            "cosmetics" to listOf("vestuario", "beleza", "roupa", "clothing", "beauty", "compras"),
             "personal care" to listOf("vestuario", "beleza", "saude", "compras"),
-            "clothing" to listOf("vestuario", "roupa", "compras", "shopping"),
-            "fashion" to listOf("vestuario", "roupa", "compras", "shopping"),
-            "shopping" to listOf("compras", "vestuario", "outros", "shopping"),
-            "electronics" to listOf("compras", "tecnologia", "outros"),
-            "home appliances" to listOf("moradia", "casa", "compras", "outros"),
-            "furniture" to listOf("moradia", "casa", "compras", "outros"),
-            "digital services" to listOf("assinatura", "tecnologia", "produtividade", "digital"),
-            "streaming" to listOf("assinatura", "streaming", "lazer"),
-            "subscription" to listOf("assinatura", "streaming"),
-            "software" to listOf("assinatura", "tecnologia", "produtividade"),
-            "fitness" to listOf("assinatura", "saude", "lazer"),
-            "gym" to listOf("assinatura", "saude", "lazer"),
-            "services" to listOf("outros", "servicos", "moradia", "assinatura"),
-            "insurance" to listOf("carro", "saude", "moradia", "outros"),
-            "tax" to listOf("outros", "moradia", "carro"),
-            "travel" to listOf("lazer", "viagem", "outros"),
-            "airline" to listOf("lazer", "viagem", "outros"),
-            "lodging" to listOf("lazer", "viagem", "outros"),
-            "hotel" to listOf("lazer", "viagem", "outros"),
-            "pets" to listOf("pet", "veterinario", "outros"),
-            "investments" to listOf("investimento", "reserva", "investment"),
+            "clothing" to listOf("vestuario", "roupa", "clothing", "fashion", "compras"),
+            "fashion" to listOf("vestuario", "roupa", "clothing", "fashion", "compras"),
+            "online shopping" to listOf("compras", "shopping", "varejo"),
+            "shopping" to listOf("compras", "shopping", "vestuario"),
+            "electronics" to listOf("compras", "shopping", "tecnologia"),
+            "sports goods" to listOf("compras", "lazer", "shopping"),
+            "kids and toys" to listOf("compras", "lazer", "shopping"),
+            "office supplies" to listOf("educacao", "compras", "shopping"),
+            "leisure" to listOf("lazer", "entretenimento", "leisure", "entertainment"),
+            "entertainment" to listOf("lazer", "entretenimento", "leisure", "entertainment"),
+            "cinema" to listOf("lazer", "entretenimento", "leisure", "entertainment"),
+            "theater" to listOf("lazer", "entretenimento", "leisure", "entertainment"),
+            "concerts" to listOf("lazer", "entretenimento", "leisure", "entertainment"),
+            "tickets" to listOf("lazer", "entretenimento", "leisure", "entertainment"),
+            "travel" to listOf("lazer", "viagem", "leisure", "travel"),
+            "airline" to listOf("lazer", "viagem", "transporte", "travel"),
+            "lodging" to listOf("lazer", "viagem", "leisure", "travel"),
+            "accomodation" to listOf("lazer", "viagem", "leisure", "travel"),
+            "accommodation" to listOf("lazer", "viagem", "leisure", "travel"),
+            "hotel" to listOf("lazer", "viagem", "leisure", "travel"),
+            "university" to listOf("educacao", "curso", "education"),
+            "college" to listOf("educacao", "curso", "education"),
+            "school" to listOf("educacao", "curso", "education"),
             "education" to listOf("educacao", "curso", "education"),
-            "books" to listOf("educacao", "lazer", "outros"),
+            "bookstore" to listOf("educacao", "lazer", "compras", "education"),
+            "books" to listOf("educacao", "lazer", "compras", "education"),
+            "investments" to listOf("investimento", "reserva", "investment", "reserve"),
+            "fixed income" to listOf("investimento", "reserva", "investment", "reserve"),
+            "insurance" to listOf("saude", "transporte", "carro", "moradia"),
+            "services" to listOf("servicos", "outros"),
         )
 }
 

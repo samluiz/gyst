@@ -1,6 +1,7 @@
 package com.samluiz.gyst.presentation
 
 import com.samluiz.gyst.domain.export.LedgerCsvExporter
+import com.samluiz.gyst.domain.importer.MerchantCategoryMatcher
 import com.samluiz.gyst.domain.model.*
 import com.samluiz.gyst.domain.openfinance.BrazilianMerchantBrain
 import com.samluiz.gyst.domain.openfinance.LedgerMode
@@ -258,6 +259,7 @@ class MainStore(
             )
         }
         seedDataInitializer.ensureSeedData()
+        upgradeFallbackCategorizationIfNeeded()
         val now = nowProvider().toLocalDateTime(TimeZone.currentSystemDefault()).date
         val month = FinancialCycle.cycleMonthForDate(now, cycleConfig)
         _state.update { it.copy(currentMonth = month) }
@@ -539,6 +541,12 @@ class MainStore(
         scope.launchSafely {
             var categories = categoryRepository.list()
             if (categories.isEmpty()) return@launchSafely
+            val language = settingsRepository.getString("app.language") ?: "pt"
+            val missingCategories = DefaultCategoryCatalog.missingRecommendedCategories(categories, language)
+            if (missingCategories.isNotEmpty()) {
+                missingCategories.forEach { cat -> runCatching { categoryRepository.upsert(cat) } }
+                categories = categoryRepository.list()
+            }
             if (!BrazilianMerchantBrain.hasDedicatedFallbackCategory(categories)) {
                 runCatching {
                     categoryRepository.upsert(Category(id = "cat_outros", name = "Outros", type = CategoryType.VARIABLE))
@@ -625,9 +633,10 @@ class MainStore(
                 }
             }
 
-            // 2. Clean titles & reclassify remaining expenses via Brand + IBGE CNAE + Pluggy providerCategory + Outros fallback
-            allExpenses
-                .filterNot { it.id in removedExpenseIds }
+            // 2. Clean titles & reclassify remaining expenses via Brand + IBGE CNAE + Pluggy providerCategory + learned history
+            val remainingExpenses = allExpenses.filterNot { it.id in removedExpenseIds }
+            val matcher = MerchantCategoryMatcher(remainingExpenses, categories)
+            remainingExpenses
                 .forEach { expense ->
                     val meta = allMeta["${OpenFinanceEntityKind.EXPENSE.name}:${expense.id}"]
                     val rawDesc = meta?.descriptionRaw ?: expense.displayDescription().orEmpty()
@@ -638,7 +647,8 @@ class MainStore(
                             counterpartyName = meta?.counterpartyName,
                             merchantBusinessName = meta?.merchantBusinessName,
                         ).ifBlank { expense.displayDescription().orEmpty() }
-                    val suggestedCat =
+                    val learnedCat = matcher.matchLearnedCategoryId(cleanedTitle)
+                    val resolvedCat =
                         BrazilianMerchantBrain.resolveBestCategoryId(
                             description = "$rawDesc $cleanedTitle",
                             merchantName = meta?.merchantName,
@@ -648,6 +658,9 @@ class MainStore(
                             providerCategory = meta?.providerCategory,
                             categories = categories,
                         )
+                    val suggestedCat =
+                        resolvedCat?.takeUnless { it == fallbackCatId && learnedCat != null }
+                            ?: learnedCat
                     val targetCatId =
                         when {
                             suggestedCat != null -> suggestedCat
@@ -675,6 +688,56 @@ class MainStore(
             }
             refreshInternal(showSkeleton = false)
         }
+    }
+
+    /**
+     * One-time non-destructive upgrade pass executed right after the expanded default category
+     * catalog is seeded on existing installs. Reclassifies ONLY expenses currently sitting in the
+     * generic fallback category (`Outros`/`Other`), preserving every manual user categorization.
+     */
+    private suspend fun upgradeFallbackCategorizationIfNeeded() {
+        if (settingsRepository.getString(SeedDataInitializer.KEY_PENDING_FALLBACK_RECLASSIFY) != "true") {
+            return
+        }
+        val categories = categoryRepository.list()
+        val fallbackCatId =
+            if (BrazilianMerchantBrain.hasDedicatedFallbackCategory(categories)) {
+                BrazilianMerchantBrain.pickSafeFallbackCategoryId(categories)
+            } else {
+                null
+            }
+        if (fallbackCatId != null) {
+            val allExpenses = expenseRepository.listAll()
+            val allMeta =
+                openFinanceRepository?.listAllEntityMetadata().orEmpty()
+                    .associateBy { "${it.entityKind.name}:${it.entityId}" }
+            val matcher = MerchantCategoryMatcher(allExpenses, categories)
+            allExpenses
+                .filter { it.categoryId == fallbackCatId }
+                .forEach { expense ->
+                    val meta = allMeta["${OpenFinanceEntityKind.EXPENSE.name}:${expense.id}"]
+                    val rawDesc = meta?.descriptionRaw ?: expense.displayDescription().orEmpty()
+                    val displayDesc = expense.displayDescription().orEmpty()
+                    val learnedCat = matcher.matchLearnedCategoryId(displayDesc)
+                    val resolvedCat =
+                        BrazilianMerchantBrain.resolveBestCategoryId(
+                            description = "$rawDesc $displayDesc",
+                            merchantName = meta?.merchantName,
+                            businessName = meta?.merchantBusinessName,
+                            counterpartyName = meta?.counterpartyName,
+                            cnae = meta?.merchantCnae,
+                            providerCategory = meta?.providerCategory,
+                            categories = categories,
+                        )
+                    val targetCat =
+                        resolvedCat?.takeUnless { it == fallbackCatId }
+                            ?: learnedCat?.takeUnless { it == fallbackCatId }
+                    if (targetCat != null && targetCat != expense.categoryId) {
+                        expenseRepository.upsert(expense.copy(categoryId = targetCat))
+                    }
+                }
+        }
+        settingsRepository.setString(SeedDataInitializer.KEY_PENDING_FALLBACK_RECLASSIFY, "false")
     }
 
     fun toggleExpenseAsFixedRecurring(
