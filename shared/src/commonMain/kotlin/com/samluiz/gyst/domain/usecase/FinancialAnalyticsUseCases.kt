@@ -60,6 +60,8 @@ data class DetectedOpenFinanceInstallment(
     val endYearMonth: YearMonth,
     val categoryId: String,
     val creditCardId: String?,
+    val installmentGroupKey: String? = null,
+    val sourceExternalId: String? = null,
 )
 
 data class DetectedRecurringBill(
@@ -469,16 +471,55 @@ object FinancialAnalytics {
 
     /**
      * Returns true when a credit-card [expense] satisfies an [InstallmentPlan]'s monthly installment.
+     * Prefers structured Open Finance identity (`installmentGroupKey`, `purchaseDate` + `totalInstallments`,
+     * or `ANNUAL_FEE` metadata) before falling back to normalized merchant name matching.
      */
     fun expenseMatchesInstallment(
         expense: Expense,
         plan: InstallmentPlan,
         scheduledAmountCents: Long = plan.monthlyAmountCents,
+        expenseMeta: OpenFinanceEntityMetadata? = null,
+        planMeta: OpenFinanceEntityMetadata? = null,
     ): Boolean {
         if (expense.paymentMethod != PaymentMethod.CREDIT) return false
-        if (abs(expense.amountCents - scheduledAmountCents) > 200L) return false
-        val canonicalKey = MerchantCleaner.canonicalMerchantKey(plan.name)
-        return matchesCanonicalOrNormalized(expense.displayDescription().orEmpty(), plan.name, canonicalKey)
+        val amountTol = maxOf(200L, (scheduledAmountCents * 2L) / 100L)
+        if (abs(expense.amountCents - scheduledAmountCents) > amountTol) return false
+        if (expenseMeta != null && planMeta != null) {
+            val expGroup = expenseMeta.installmentGroupKey
+            val planGroup = planMeta.installmentGroupKey
+            if (!expGroup.isNullOrBlank() && expGroup == planGroup) return true
+            val sameTotal =
+                expenseMeta.totalInstallments == plan.totalInstallments &&
+                    planMeta.totalInstallments == plan.totalInstallments
+            val sameCard =
+                expenseMeta.cardLastDigits.isNullOrBlank() ||
+                    planMeta.cardLastDigits.isNullOrBlank() ||
+                    expenseMeta.cardLastDigits == planMeta.cardLastDigits
+            if (sameTotal && sameCard) {
+                if (expenseMeta.purchaseDate != null && expenseMeta.purchaseDate == planMeta.purchaseDate) {
+                    return true
+                }
+                if (expenseMeta.feeType.equals("ANNUAL_FEE", ignoreCase = true) &&
+                    planMeta.feeType.equals("ANNUAL_FEE", ignoreCase = true)
+                ) {
+                    return true
+                }
+            }
+        }
+        val cleanExpenseDesc =
+            OpenFinanceTransactionMapper.stripEmbeddedInstallmentSuffix(
+                raw = expense.displayDescription().orEmpty(),
+                installmentNumber = expenseMeta?.installmentNumber,
+                totalInstallments = expenseMeta?.totalInstallments ?: plan.totalInstallments,
+            )
+        val cleanPlanName =
+            OpenFinanceTransactionMapper.stripEmbeddedInstallmentSuffix(
+                raw = plan.name,
+                installmentNumber = planMeta?.installmentNumber,
+                totalInstallments = plan.totalInstallments,
+            )
+        val canonicalKey = MerchantCleaner.canonicalMerchantKey(cleanPlanName)
+        return matchesCanonicalOrNormalized(cleanExpenseDesc, cleanPlanName, canonicalKey)
     }
 
     fun matchesCanonicalOrNormalized(
@@ -581,10 +622,18 @@ object FinancialAnalytics {
         entityMetadata: Map<String, OpenFinanceEntityMetadata> = emptyMap(),
         cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
     ): List<DetectedOpenFinanceInstallment> {
-        val existingNormNames =
-            existingPlans
-                .filter { it.active }
-                .map { normalizeTransactionText(it.name) to it.monthlyAmountCents }
+        val existingActivePlans = existingPlans.filter { it.active }
+        val existingTracked =
+            existingActivePlans.map { plan ->
+                val pMeta = entityMetadata["${OpenFinanceEntityKind.INSTALLMENT.name}:${plan.id}"]
+                val strippedPlan =
+                    OpenFinanceTransactionMapper.stripEmbeddedInstallmentSuffix(
+                        raw = plan.name,
+                        installmentNumber = pMeta?.installmentNumber,
+                        totalInstallments = plan.totalInstallments,
+                    )
+                Triple(plan, pMeta, normalizeTransactionText(strippedPlan))
+            }
         val candidates = mutableListOf<DetectedOpenFinanceInstallment>()
 
         recentExpenses
@@ -610,33 +659,62 @@ object FinancialAnalytics {
                 if (total < 2 || total > 48 || num < 1 || num >= total) return@forEach
 
                 val cleanName =
-                    rawDesc
-                        .replace(INSTALLMENT_REGEX, "")
-                        .replace(INSTALLMENT_DE_REGEX, "")
-                        .replace(Regex("\\s{2,}"), " ")
-                        .trim(' ', '-', '/', '(', ')')
-                        .ifBlank { rawDesc }
+                    OpenFinanceTransactionMapper.stripEmbeddedInstallmentSuffix(
+                        raw = rawDesc,
+                        installmentNumber = num,
+                        totalInstallments = total,
+                    ).ifBlank { rawDesc }
                 val normName = normalizeTransactionText(cleanName)
                 val txMonth = FinancialCycle.cycleMonthForDate(exp.occurredAt, cycleConfig)
                 val startMonth = txMonth.plusMonths(-(num - 1))
                 val endMonth = startMonth.plusMonths(total - 1)
                 if (endMonth < currentMonth) return@forEach
 
+                val groupKey =
+                    meta?.installmentGroupKey
+                        ?: OpenFinanceTransactionMapper.buildInstallmentGroupKey(
+                            cardScope = exp.creditCardId ?: meta?.cardLastDigits ?: meta?.accountName,
+                            purchaseDate = meta?.purchaseDate,
+                            totalInstallments = total,
+                            feeType = meta?.feeType,
+                            startYearMonth = startMonth,
+                        )
                 val amountTol = maxOf(200L, (exp.amountCents * 2L) / 100L)
                 val alreadyTracked =
-                    existingNormNames.any { (existingName, existingAmount) ->
-                        (existingName == normName || existingName.contains(normName) || normName.contains(existingName)) &&
-                            abs(existingAmount - exp.amountCents) <= amountTol
+                    existingTracked.any { (existingPlan, existingMeta, existingName) ->
+                        val amountMatches = abs(existingPlan.monthlyAmountCents - exp.amountCents) <= amountTol
+                        if (!amountMatches) return@any false
+                        val structuredMatch =
+                            !groupKey.isNullOrBlank() && groupKey == existingMeta?.installmentGroupKey
+                        val purchaseDateMatch =
+                            meta?.purchaseDate != null &&
+                                meta.purchaseDate == existingMeta?.purchaseDate &&
+                                existingPlan.totalInstallments == total &&
+                                !meta.feeType.equals("ANNUAL_FEE", ignoreCase = true)
+                        val nameMatch =
+                            existingName == normName ||
+                                (
+                                    existingName.length >= 4 &&
+                                        normName.length >= 4 &&
+                                        (existingName.contains(normName) || normName.contains(existingName))
+                                )
+                        structuredMatch || purchaseDateMatch || nameMatch
                     }
                 if (alreadyTracked) return@forEach
 
                 val duplicateInBatch =
                     candidates.any { existing ->
+                        val amountMatches = abs(existing.monthlyAmountCents - exp.amountCents) <= amountTol
+                        if (!amountMatches || existing.totalInstallments != total) return@any false
+                        if (!groupKey.isNullOrBlank() && groupKey == existing.installmentGroupKey) return@any true
                         val existingNormName = normalizeTransactionText(existing.name)
                         val nameOverlap =
                             existingNormName == normName ||
-                                existingNormName.contains(normName) ||
-                                normName.contains(existingNormName)
+                                (
+                                    existingNormName.length >= 4 &&
+                                        normName.length >= 4 &&
+                                        (existingNormName.contains(normName) || normName.contains(existingNormName))
+                                )
                         val sameCard =
                             existing.creditCardId == null ||
                                 exp.creditCardId == null ||
@@ -646,18 +724,14 @@ object FinancialAnalytics {
                                 (existing.startYearMonth.year * 12 + existing.startYearMonth.month) -
                                     (startMonth.year * 12 + startMonth.month),
                             )
-                        nameOverlap &&
-                            existing.totalInstallments == total &&
-                            sameCard &&
-                            startDelta <= 1 &&
-                            abs(existing.monthlyAmountCents - exp.amountCents) <= amountTol
+                        nameOverlap && sameCard && startDelta <= 1
                     }
                 if (duplicateInBatch) return@forEach
 
                 val remaining =
                     ((endMonth.year - currentMonth.year) * 12 + (endMonth.month - currentMonth.month) + 1)
                         .coerceIn(1, total)
-                val key = "$normName|$total|${exp.amountCents}"
+                val key = groupKey?.let { "$it|${exp.amountCents / 1000L}" } ?: "$normName|$total|${exp.amountCents}"
                 candidates +=
                     DetectedOpenFinanceInstallment(
                         key = key,
@@ -670,6 +744,8 @@ object FinancialAnalytics {
                         endYearMonth = endMonth,
                         categoryId = exp.categoryId,
                         creditCardId = exp.creditCardId,
+                        installmentGroupKey = groupKey,
+                        sourceExternalId = meta?.externalId,
                     )
             }
         return candidates

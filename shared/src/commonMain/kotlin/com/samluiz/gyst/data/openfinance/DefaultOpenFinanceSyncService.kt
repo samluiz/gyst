@@ -687,6 +687,7 @@ class DefaultOpenFinanceSyncService(
                             categories = categories,
                             hasConnectedCreditCard = hasConnectedCredit,
                             today = today,
+                            cycleConfig = cycleConfig,
                             syncedAtIso = syncedAtIso,
                         )
 
@@ -702,6 +703,12 @@ class DefaultOpenFinanceSyncService(
                     } else {
                         existingIncomes
                     }
+
+                val existingPlanMetadata =
+                    openFinanceRepository
+                        .listAllEntityMetadata()
+                        .filter { it.entityKind == OpenFinanceEntityKind.INSTALLMENT }
+                        .associateBy { "${it.entityKind.name}:${it.entityId}" }
 
                 val upcomingScheduled =
                     OpenFinanceTransactionMapper.extractUpcomingScheduledDebits(
@@ -719,6 +726,7 @@ class DefaultOpenFinanceSyncService(
                         categories = categories,
                         creditBills = effectiveBills,
                         cycleConfig = cycleConfig,
+                        existingPlanMetadata = existingPlanMetadata,
                     )
                 val reviewItems =
                     OpenFinanceTransactionMapper.buildReviewItems(
@@ -740,7 +748,7 @@ class DefaultOpenFinanceSyncService(
                 settingsRepository.setString(KEY_LAST_SYNCED_AT, syncedAtIso)
 
                 if (config.autoImportWithoutReview) {
-                    val summary = persistReviewItems(reviewItems, syncedAt, accountsById)
+                    val summary = persistReviewItems(reviewItems, syncedAt, accountsById, cycleConfig)
                     val autoTrackedInstallments =
                         autoTrackDetectedInstallments(
                             candidates = detectedInstallments,
@@ -951,6 +959,7 @@ class DefaultOpenFinanceSyncService(
         items: List<OpenFinanceReviewItem>,
         importedAt: Instant,
         accountsById: Map<String, OpenFinanceAccount> = emptyMap(),
+        cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
     ): OpenFinanceSyncSummary {
         val fallbackCategoryId = BrazilianMerchantBrain.pickSafeFallbackCategoryId(categoryRepository.list())
         var importedExpenses = 0
@@ -1003,12 +1012,19 @@ class DefaultOpenFinanceSyncService(
                         targetId = expenseId,
                         importedAt = importedAt,
                     )
+                    val installmentStartMonth =
+                        if (tx.installmentNumber != null && tx.totalInstallments != null && tx.totalInstallments >= 2) {
+                            FinancialCycle.cycleMonthForDate(tx.date, cycleConfig).plusMonths(-(tx.installmentNumber - 1))
+                        } else {
+                            null
+                        }
                     openFinanceRepository.upsertEntityMetadata(
                         tx.toEntityMetadata(
                             kind = OpenFinanceEntityKind.EXPENSE,
                             entityId = expenseId,
                             account = account,
                             syncedAtIso = importedAt.toString(),
+                            startYearMonth = installmentStartMonth,
                         ),
                     )
                     importedExpenses++
@@ -1166,6 +1182,7 @@ class DefaultOpenFinanceSyncService(
                         cnae = meta?.merchantCnae,
                         providerCategory = meta?.providerCategory,
                         categories = categories,
+                        payeeMcc = meta?.payeeMcc,
                     )
                 if (resolvedCat != null && resolvedCat != updated.categoryId) {
                     updated = updated.copy(categoryId = resolvedCat)
@@ -1306,17 +1323,60 @@ class DefaultOpenFinanceSyncService(
                 syncedAtIso = syncedAtIso,
             )
 
-        // 2b. Deduplicate active installment plans split by centavo rounding on installment 1/N
-        //     (e.g. R$ 235,22 on 1/10 vs R$ 235,17 on 2/10..10/10 for the same purchase).
+        // 2b. Deduplicate active installment plans using structured metadata identity FIRST
+        //     (`installmentGroupKey`, `purchaseDate + totalInstallments`, `ANNUAL_FEE`) and
+        //     stripped-glued-suffix name overlap as legacy fallback (e.g. `Diferenci01/12` vs `02/12`,
+        //     `Magazine Luiza 13401/21` vs `134802/21`, or centavo rounding on 1/N vs 2/N).
+        val refreshedMetaByKey =
+            openFinanceRepository.listAllEntityMetadata()
+                .associateBy { "${it.entityKind.name}:${it.entityId}" }
         val keptInstallments = mutableListOf<InstallmentPlan>()
         installmentRepository?.listActive().orEmpty()
             .sortedBy { it.monthlyAmountCents }
             .forEach { plan ->
-                val normName = normalizeTransactionText(plan.name)
+                val planMeta = refreshedMetaByKey["${OpenFinanceEntityKind.INSTALLMENT.name}:${plan.id}"]
+                val strippedPlanName =
+                    OpenFinanceTransactionMapper.stripEmbeddedInstallmentSuffix(
+                        raw = plan.name,
+                        installmentNumber = planMeta?.installmentNumber,
+                        totalInstallments = plan.totalInstallments,
+                    )
+                val normName = normalizeTransactionText(strippedPlanName)
                 val tol = maxOf(200L, (plan.monthlyAmountCents * 2L) / 100L)
                 val isDuplicate =
                     keptInstallments.any { kept ->
-                        val keptNorm = normalizeTransactionText(kept.name)
+                        if (kept.totalInstallments != plan.totalInstallments) return@any false
+                        if (abs(kept.monthlyAmountCents - plan.monthlyAmountCents) > tol) return@any false
+                        val keptMeta = refreshedMetaByKey["${OpenFinanceEntityKind.INSTALLMENT.name}:${kept.id}"]
+                        val groupKeyMatch =
+                            !planMeta?.installmentGroupKey.isNullOrBlank() &&
+                                planMeta.installmentGroupKey == keptMeta?.installmentGroupKey
+                        val sameCard =
+                            planMeta?.cardLastDigits.isNullOrBlank() ||
+                                keptMeta?.cardLastDigits.isNullOrBlank() ||
+                                planMeta.cardLastDigits == keptMeta.cardLastDigits
+                        val purchaseDateMatch =
+                            sameCard &&
+                                planMeta?.purchaseDate != null &&
+                                planMeta.purchaseDate == keptMeta?.purchaseDate &&
+                                !planMeta.feeType.equals("ANNUAL_FEE", ignoreCase = true)
+                        val startDelta =
+                            abs(
+                                (kept.startYearMonth.year * 12 + kept.startYearMonth.month) -
+                                    (plan.startYearMonth.year * 12 + plan.startYearMonth.month),
+                            )
+                        val annualFeeMatch =
+                            sameCard &&
+                                startDelta <= 1 &&
+                                planMeta?.feeType.equals("ANNUAL_FEE", ignoreCase = true) &&
+                                keptMeta?.feeType.equals("ANNUAL_FEE", ignoreCase = true)
+                        val keptStripped =
+                            OpenFinanceTransactionMapper.stripEmbeddedInstallmentSuffix(
+                                raw = kept.name,
+                                installmentNumber = keptMeta?.installmentNumber,
+                                totalInstallments = kept.totalInstallments,
+                            )
+                        val keptNorm = normalizeTransactionText(keptStripped)
                         val nameOverlap =
                             keptNorm == normName ||
                                 (
@@ -1324,15 +1384,7 @@ class DefaultOpenFinanceSyncService(
                                         normName.length >= 4 &&
                                         (keptNorm.contains(normName) || normName.contains(keptNorm))
                                 )
-                        val startDelta =
-                            abs(
-                                (kept.startYearMonth.year * 12 + kept.startYearMonth.month) -
-                                    (plan.startYearMonth.year * 12 + plan.startYearMonth.month),
-                            )
-                        nameOverlap &&
-                            kept.totalInstallments == plan.totalInstallments &&
-                            startDelta <= 1 &&
-                            abs(kept.monthlyAmountCents - plan.monthlyAmountCents) <= tol
+                        groupKeyMatch || purchaseDateMatch || annualFeeMatch || (nameOverlap && startDelta <= 1)
                     }
                 if (isDuplicate) {
                     runCatching {
@@ -1345,7 +1397,11 @@ class DefaultOpenFinanceSyncService(
                     }
                     changes++
                 } else {
-                    keptInstallments += plan
+                    if (strippedPlanName.isNotBlank() && strippedPlanName != plan.name) {
+                        runCatching { installmentRepository?.upsert(plan.copy(name = strippedPlanName)) }
+                        changes++
+                    }
+                    keptInstallments += plan.copy(name = strippedPlanName.ifBlank { plan.name })
                 }
             }
 
@@ -1360,10 +1416,11 @@ class DefaultOpenFinanceSyncService(
                 changes++
             }
 
-        // 4. Categorize active auto-tracked InstallmentPlans stuck in fallback Outros
+        // 4. Categorize active auto-tracked InstallmentPlans stuck in fallback Outros or rescued by MCC
         installmentRepository?.listActive().orEmpty().forEach { plan ->
-            if (plan.categoryId == fallbackCatId || plan.categoryId == firstCatId) {
-                val meta = metadataByKey["${OpenFinanceEntityKind.INSTALLMENT.name}:${plan.id}"]
+            val meta = refreshedMetaByKey["${OpenFinanceEntityKind.INSTALLMENT.name}:${plan.id}"]
+            val mccCat = BrazilianMerchantBrain.suggestCategoryByMcc(meta?.payeeMcc, categories)
+            if (plan.categoryId == fallbackCatId || plan.categoryId == firstCatId || (mccCat != null && mccCat != plan.categoryId)) {
                 val resolvedCat =
                     BrazilianMerchantBrain.resolveBestCategoryId(
                         description = "${meta?.descriptionRaw ?: plan.name} ${plan.name}",
@@ -1373,6 +1430,7 @@ class DefaultOpenFinanceSyncService(
                         cnae = meta?.merchantCnae,
                         providerCategory = meta?.providerCategory,
                         categories = categories,
+                        payeeMcc = meta?.payeeMcc,
                     )
                 if (resolvedCat != null && resolvedCat != plan.categoryId) {
                     runCatching {
@@ -1438,10 +1496,25 @@ class DefaultOpenFinanceSyncService(
                 .sortedByDescending { it.date }
         if (creditTxs.isEmpty()) return 0
         val billsByAccount = creditBills.groupBy { it.accountId }
+        val forecastOffsetByAccount =
+            OpenFinanceTransactionMapper.calibrateForecastOffsetsByAccount(rawTransactions, billsByAccount)
+        val planMetaById =
+            openFinanceRepository
+                .listAllEntityMetadata()
+                .filter { it.entityKind == OpenFinanceEntityKind.INSTALLMENT }
+                .associateBy { it.entityId }
         var realigned = 0
 
         instRepo.listActive().forEach { plan ->
-            val planCanonical = MerchantCleaner.canonicalMerchantKey(plan.name)
+            val planMeta = planMetaById[plan.id]
+            val cleanPlanName =
+                OpenFinanceTransactionMapper.stripEmbeddedInstallmentSuffix(
+                    raw = plan.name,
+                    installmentNumber = planMeta?.installmentNumber,
+                    totalInstallments = plan.totalInstallments,
+                ).ifBlank { plan.name }
+            val planCanonical = MerchantCleaner.canonicalMerchantKey(cleanPlanName)
+            val amountTol = maxOf(200L, (plan.monthlyAmountCents * 2L) / 100L)
             // Pick the highest installment number (breaking ties by latest date) so prepaid/anticipated
             // final installments (e.g. 12/12 posted earlier than 9/12) never resurrect a finished plan.
             val matching =
@@ -1457,8 +1530,44 @@ class DefaultOpenFinanceSyncService(
                             } ?: return@mapNotNull null
                         val (num, total) = parsed
                         if (total != plan.totalInstallments || num < 1 || num > total) return@mapNotNull null
-                        if (abs(tx.amountCents - plan.monthlyAmountCents) > 200L) return@mapNotNull null
-                        if (!FinancialAnalytics.matchesCanonicalOrNormalized(rawDesc, plan.name, planCanonical)) {
+                        if (abs(tx.amountCents - plan.monthlyAmountCents) > amountTol) return@mapNotNull null
+                        val account = accountsById[tx.accountId]
+                        val txBillDue =
+                            OpenFinanceTransactionMapper.resolveCreditCardBillDueDate(
+                                tx = tx,
+                                account = account,
+                                accountBills = billsByAccount[tx.accountId].orEmpty(),
+                                forecastToDueMonthOffset = forecastOffsetByAccount[tx.accountId] ?: 0,
+                            )
+                        val txStartMonth = FinancialCycle.cycleMonthForDate(txBillDue, cycleConfig).plusMonths(-(num - 1))
+                        val txGroupKey =
+                            OpenFinanceTransactionMapper.buildInstallmentGroupKey(
+                                cardScope = account?.mappedCreditCardId ?: tx.accountId,
+                                purchaseDate = tx.purchaseDate,
+                                totalInstallments = total,
+                                feeType = tx.feeType,
+                                startYearMonth = txStartMonth,
+                            )
+                        val structuredMatch =
+                            (!txGroupKey.isNullOrBlank() && txGroupKey == planMeta?.installmentGroupKey) ||
+                                (
+                                    tx.purchaseDate != null &&
+                                        tx.purchaseDate == planMeta?.purchaseDate &&
+                                        !tx.feeType.equals("ANNUAL_FEE", ignoreCase = true)
+                                ) ||
+                                (
+                                    tx.feeType.equals("ANNUAL_FEE", ignoreCase = true) &&
+                                        planMeta?.feeType.equals("ANNUAL_FEE", ignoreCase = true) &&
+                                        abs(
+                                            (plan.startYearMonth.year * 12 + plan.startYearMonth.month) -
+                                                (txStartMonth.year * 12 + txStartMonth.month),
+                                        ) <= 1
+                                )
+                        val cleanTxDesc =
+                            OpenFinanceTransactionMapper.stripEmbeddedInstallmentSuffix(rawDesc, num, total)
+                        if (!structuredMatch &&
+                            !FinancialAnalytics.matchesCanonicalOrNormalized(cleanTxDesc, cleanPlanName, planCanonical)
+                        ) {
                             return@mapNotNull null
                         }
                         Triple(tx, num, total)
@@ -1467,17 +1576,34 @@ class DefaultOpenFinanceSyncService(
                     ?: return@forEach
 
             val (tx, num, total) = matching
+            val account = accountsById[tx.accountId]
             val billDueDate =
                 OpenFinanceTransactionMapper.resolveCreditCardBillDueDate(
                     tx = tx,
-                    account = accountsById[tx.accountId],
+                    account = account,
                     accountBills = billsByAccount[tx.accountId].orEmpty(),
+                    forecastToDueMonthOffset = forecastOffsetByAccount[tx.accountId] ?: 0,
                 )
             val txCycle = FinancialCycle.cycleMonthForDate(billDueDate, cycleConfig)
             val expectedStart = txCycle.plusMonths(-(num - 1))
             val expectedEnd = expectedStart.plusMonths(total - 1)
             val alreadyFinished = expectedEnd < currentCycleMonth
-            if (!alreadyFinished && plan.startYearMonth == expectedStart && plan.endYearMonth == expectedEnd) {
+            runCatching {
+                openFinanceRepository.upsertEntityMetadata(
+                    tx.toEntityMetadata(
+                        kind = OpenFinanceEntityKind.INSTALLMENT,
+                        entityId = plan.id,
+                        account = account,
+                        syncedAtIso = syncedAtIso,
+                        startYearMonth = expectedStart,
+                    ),
+                )
+            }
+            if (!alreadyFinished &&
+                plan.startYearMonth == expectedStart &&
+                plan.endYearMonth == expectedEnd &&
+                plan.name == cleanPlanName
+            ) {
                 return@forEach
             }
 
@@ -1490,6 +1616,7 @@ class DefaultOpenFinanceSyncService(
                 )
                 val updatedPlan =
                     plan.copy(
+                        name = cleanPlanName,
                         startYearMonth = expectedStart,
                         endYearMonth = expectedEnd,
                         active = !alreadyFinished,
@@ -1526,11 +1653,14 @@ class DefaultOpenFinanceSyncService(
         categories: List<Category>,
         hasConnectedCreditCard: Boolean,
         today: LocalDate,
+        cycleConfig: FinancialCycleConfig,
         syncedAtIso: String,
     ): Int {
         if (importedTargets.isEmpty()) return 0
         val connectedAccounts = accountsById.values.toList()
         val billsByAccount = creditBills.groupBy { it.accountId }
+        val forecastOffsetByAccount =
+            OpenFinanceTransactionMapper.calibrateForecastOffsetsByAccount(rawTransactions, billsByAccount)
         val eligibleBatch =
             rawTransactions.filter { tx ->
                 OpenFinanceTransactionMapper.isEligibleForLedger(
@@ -1538,6 +1668,7 @@ class DefaultOpenFinanceSyncService(
                     account = accountsById[tx.accountId],
                     accountBills = billsByAccount[tx.accountId].orEmpty(),
                     today = today,
+                    forecastToDueMonthOffset = forecastOffsetByAccount[tx.accountId] ?: 0,
                 )
             }
         val pairedInternalIds = OpenFinanceTransactionMapper.detectInternalTransferExternalIds(eligibleBatch, connectedAccounts)
@@ -1551,10 +1682,11 @@ class DefaultOpenFinanceSyncService(
             val account = accountsById[tx.accountId]
             val accountBills = billsByAccount[tx.accountId].orEmpty()
             val isCreditAccount = tx.accountType == OpenFinanceAccountType.CREDIT
+            val forecastOffset = forecastOffsetByAccount[tx.accountId] ?: 0
 
             // Remove future-dated BANK scheduled debits or out-of-window future PENDING card installments.
             // Never delete eligible CREDIT expenses whose occurredAt is a future bill due date.
-            val eligibleNow = OpenFinanceTransactionMapper.isEligibleForLedger(tx, account, accountBills, today)
+            val eligibleNow = OpenFinanceTransactionMapper.isEligibleForLedger(tx, account, accountBills, today, forecastOffset)
             if (!eligibleNow && targetKind == "EXPENSE") {
                 runCatching { expenseRepository.delete(targetId) }
                 changes++
@@ -1602,12 +1734,21 @@ class DefaultOpenFinanceSyncService(
 
             val effectiveDate =
                 if (isCreditAccount) {
-                    OpenFinanceTransactionMapper.resolveCreditCardBillDueDate(tx, account, accountBills)
+                    OpenFinanceTransactionMapper.resolveCreditCardBillDueDate(tx, account, accountBills, forecastOffset)
                 } else {
                     tx.date
                 }
             val originalPurchaseDate = if (isCreditAccount) tx.purchaseDate ?: tx.date else tx.purchaseDate
             val enrichedTx = tx.copy(date = effectiveDate, purchaseDate = originalPurchaseDate)
+            val installmentStartMonth =
+                if (enrichedTx.installmentNumber != null &&
+                    enrichedTx.totalInstallments != null &&
+                    enrichedTx.totalInstallments >= 2
+                ) {
+                    FinancialCycle.cycleMonthForDate(effectiveDate, cycleConfig).plusMonths(-(enrichedTx.installmentNumber - 1))
+                } else {
+                    null
+                }
 
             val kind =
                 when (targetKind) {
@@ -1621,6 +1762,7 @@ class DefaultOpenFinanceSyncService(
                         entityId = targetId,
                         account = account,
                         syncedAtIso = syncedAtIso,
+                        startYearMonth = installmentStartMonth,
                     ),
                 )
             }
@@ -1645,6 +1787,7 @@ class DefaultOpenFinanceSyncService(
                         cnae = tx.merchantCnae,
                         providerCategory = tx.providerCategory,
                         categories = categories,
+                        payeeMcc = tx.payeeMcc,
                     )
                 val isFuelFix =
                     BrazilianMerchantBrain.isFuelMerchant(
@@ -1653,13 +1796,21 @@ class DefaultOpenFinanceSyncService(
                         counterpartyName = tx.counterpartyName,
                         cnae = tx.merchantCnae,
                     )
+                val mccResolvedCat = BrazilianMerchantBrain.suggestCategoryByMcc(tx.payeeMcc, categories)
+                val providerResolvedCat = OpenFinanceTransactionMapper.matchProviderCategory(tx.providerCategory, categories)
+                val isMccCorrectionOverProvider =
+                    mccResolvedCat != null &&
+                        providerResolvedCat != null &&
+                        mccResolvedCat != providerResolvedCat &&
+                        existing.categoryId == providerResolvedCat
                 val targetCatId =
                     when {
                         resolvedCat != null &&
                             (
                                 existing.categoryId == firstCatId ||
                                     existing.categoryId == fallbackCatId ||
-                                    isFuelFix
+                                    isFuelFix ||
+                                    isMccCorrectionOverProvider
                             ) -> resolvedCat
                         firstCatId != null &&
                             fallbackCatId != null &&
@@ -1782,6 +1933,7 @@ class DefaultOpenFinanceSyncService(
                     cnae = latestTx.merchantCnae,
                     providerCategory = latestTx.providerCategory,
                     categories = categories,
+                    payeeMcc = latestTx.payeeMcc,
                 ) ?: fallbackCatId
             val subId = idFactory("sub")
             val typicalDay =
@@ -1860,9 +2012,11 @@ class DefaultOpenFinanceSyncService(
                         }
                 }
                 val matchingTx =
-                    rawTransactions.firstOrNull { tx ->
+                    candidate.sourceExternalId?.let { extId ->
+                        rawTransactions.firstOrNull { it.externalId == extId }
+                    } ?: rawTransactions.firstOrNull { tx ->
                         tx.accountType == OpenFinanceAccountType.CREDIT &&
-                            abs(tx.amountCents - candidate.monthlyAmountCents) <= 200L &&
+                            abs(tx.amountCents - candidate.monthlyAmountCents) <= maxOf(200L, (candidate.monthlyAmountCents * 2L) / 100L) &&
                             (
                                 tx.totalInstallments == candidate.totalInstallments ||
                                     normalizeTransactionText(tx.description).contains(normalizeTransactionText(candidate.name))
@@ -1875,6 +2029,8 @@ class DefaultOpenFinanceSyncService(
                             entityId = planId,
                             account = accountsById[matchingTx.accountId],
                             syncedAtIso = syncedAtIso,
+                            startYearMonth = candidate.startYearMonth,
+                            installmentGroupKeyOverride = candidate.installmentGroupKey,
                         ),
                     )
                 }
@@ -1902,6 +2058,10 @@ class DefaultOpenFinanceSyncService(
         val activeSubsById = subscriptionRepository?.listActive().orEmpty().associateBy { it.id }
         val activeInstById = installmentRepository?.listActive().orEmpty().associateBy { it.id }
         if (activeSubsById.isEmpty() && activeInstById.isEmpty()) return 0
+        val allMetaByKey =
+            openFinanceRepository
+                .listAllEntityMetadata()
+                .associateBy { "${it.entityKind.name}:${it.entityId}" }
 
         var reconciled = 0
         listOf(currentCycleMonth, currentCycleMonth.plusMonths(1)).forEach { targetCycle ->
@@ -1941,12 +2101,15 @@ class DefaultOpenFinanceSyncService(
                     }
                     ScheduleKind.INSTALLMENT -> {
                         val plan = activeInstById[sched.refId] ?: return@forEach
+                        val planMeta = allMetaByKey["${OpenFinanceEntityKind.INSTALLMENT.name}:${plan.id}"]
                         val paid =
                             cycleExpenses.any { exp ->
                                 FinancialAnalytics.expenseMatchesInstallment(
                                     expense = exp,
                                     plan = plan,
                                     scheduledAmountCents = sched.amountCents,
+                                    expenseMeta = allMetaByKey["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"],
+                                    planMeta = planMeta,
                                 )
                             }
                         if (paid) {
@@ -1965,8 +2128,19 @@ class DefaultOpenFinanceSyncService(
         entityId: String,
         account: OpenFinanceAccount?,
         syncedAtIso: String,
-    ): OpenFinanceEntityMetadata =
-        OpenFinanceEntityMetadata(
+        startYearMonth: YearMonth? = null,
+        installmentGroupKeyOverride: String? = null,
+    ): OpenFinanceEntityMetadata {
+        val groupKey =
+            installmentGroupKeyOverride
+                ?: OpenFinanceTransactionMapper.buildInstallmentGroupKey(
+                    cardScope = account?.mappedCreditCardId ?: accountId,
+                    purchaseDate = purchaseDate,
+                    totalInstallments = totalInstallments,
+                    feeType = feeType,
+                    startYearMonth = startYearMonth,
+                )
+        return OpenFinanceEntityMetadata(
             entityKind = kind,
             entityId = entityId,
             externalId = externalId,
@@ -1989,8 +2163,15 @@ class DefaultOpenFinanceSyncService(
             totalPurchaseCents = totalPurchaseCents,
             purchaseDate = purchaseDate,
             billId = billId,
+            payeeMcc = payeeMcc,
+            billForecastMonth = billForecastMonth,
+            transactionDateTime = transactionDateTime,
+            paymentType = paymentType,
+            feeType = feeType,
+            installmentGroupKey = groupKey,
             syncedAtIso = syncedAtIso,
         )
+    }
 
     private suspend fun obtainApiKey(
         clientId: String,
@@ -2594,7 +2775,7 @@ class DefaultOpenFinanceSyncService(
         const val KEY_ITEM_OVERRIDES_JSON = "openfinance.item_overrides_json"
         const val KEY_IGNORED_RESERVES_JSON = "openfinance.ignored_reserves_json"
         const val KEY_CLEANUP_VERSION = "openfinance.cleanup_version"
-        const val CURRENT_CLEANUP_VERSION = "v351"
+        const val CURRENT_CLEANUP_VERSION = "v370"
         val TRUNCATED_TRAILING_PREPOSITION_REGEX = Regex("\\b(de|da|do|das|dos|para|em)$", RegexOption.IGNORE_CASE)
         const val LOOKBACK_OVERLAP_DAYS = 10
         const val CREDIT_INSTALLMENT_LOOKBACK_DAYS = 45

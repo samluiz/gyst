@@ -15,7 +15,11 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.audit.AuditConfig
 import com.samluiz.gyst.audit.FinancialAuditHarness
+import com.samluiz.gyst.domain.model.BudgetCycleMode
 import com.samluiz.gyst.domain.model.FinancialCycle
+import com.samluiz.gyst.domain.model.FinancialCycleConfig
+import com.samluiz.gyst.domain.service.AdvisorState
+import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionState
 import com.samluiz.gyst.presentation.MainState
 import com.samluiz.gyst.presentation.MainTab
 import com.samluiz.gyst.presentation.PlanningSection
@@ -167,6 +171,95 @@ class GystEndToEndVisualAuditTest {
                         state = result.currentMonthState,
                         onSaveIncome = { _, _ -> },
                         onMarkSchedulePaid = {},
+                    )
+                },
+                renderMobileScreen(
+                    outputFile = File(screenshotsDir, "11_perfil_ciclo_custom_dark.png"),
+                    state =
+                        result.currentMonthState.copy(
+                            cycleConfig = FinancialCycleConfig(mode = BudgetCycleMode.CUSTOM_DAY, customDay = 28),
+                        ),
+                    tab = MainTab.PROFILE,
+                    themeMode = "obsidian_brass",
+                    s = s,
+                    heightDp = 1100,
+                ) {
+                    ProfileTab(
+                        s = s,
+                        state =
+                            result.currentMonthState.copy(
+                                cycleConfig = FinancialCycleConfig(mode = BudgetCycleMode.CUSTOM_DAY, customDay = 28),
+                            ),
+                        automaticDetectionState = AutomaticTransactionDetectionState(),
+                        onSetLanguage = {},
+                        onSetTheme = {},
+                        onSetFinancialCycle = { _, _, _ -> },
+                        onCheckForUpdates = {},
+                        onStartUpdate = {},
+                        onSignInGoogle = {},
+                        onSignOutGoogle = {},
+                        onSyncGoogleDrive = {},
+                        onRestoreGoogleDrive = {},
+                        onSyncGoogleSheets = {},
+                        onSetGoogleSheetsAutoSync = {},
+                        onOpenOpenFinance = {},
+                        onSetLedgerMode = {},
+                        onSyncOpenFinance = {},
+                        onSetOpenFinanceAutoImport = {},
+                        onSetOpenFinanceLiveSync = {},
+                        onResetLocalData = {},
+                        onExportCsv = {},
+                        onOpenAdvisor = {},
+                        onOpenAutomaticDetectionSettings = {},
+                        onOpenPendingSuggestions = {},
+                    )
+                },
+                renderMobileScreen(
+                    outputFile = File(screenshotsDir, "12_consultor_desconectado_dark.png"),
+                    state = result.currentMonthState.copy(advisor = AdvisorState()),
+                    tab = MainTab.PLANNING,
+                    themeMode = "obsidian_brass",
+                    s = s,
+                    heightDp = 915,
+                ) {
+                    AdvisorPlanningContent(
+                        s = s,
+                        state = result.currentMonthState.copy(advisor = AdvisorState()),
+                        onConfigure = { _, _ -> },
+                        onAsk = { _, _ -> },
+                        onEnsureOverview = { _, _ -> },
+                        onCreateConversation = {},
+                        onSelectConversation = {},
+                        onRenameConversation = { _, _ -> },
+                        onDeleteConversation = {},
+                        onRetryMessage = { _, _ -> },
+                        onCancelResponse = {},
+                        onDisconnect = {},
+                        autoPromptConfig = false,
+                    )
+                },
+                renderMobileScreen(
+                    outputFile = File(screenshotsDir, "13_consultor_provedores_dark.png"),
+                    state = result.currentMonthState.copy(advisor = AdvisorState()),
+                    tab = MainTab.PLANNING,
+                    themeMode = "obsidian_brass",
+                    s = s,
+                    heightDp = 915,
+                ) {
+                    AdvisorPlanningContent(
+                        s = s,
+                        state = result.currentMonthState.copy(advisor = AdvisorState()),
+                        onConfigure = { _, _ -> },
+                        onAsk = { _, _ -> },
+                        onEnsureOverview = { _, _ -> },
+                        onCreateConversation = {},
+                        onSelectConversation = {},
+                        onRenameConversation = { _, _ -> },
+                        onDeleteConversation = {},
+                        onRetryMessage = { _, _ -> },
+                        onCancelResponse = {},
+                        onDisconnect = {},
+                        autoPromptConfig = true,
                     )
                 },
             )

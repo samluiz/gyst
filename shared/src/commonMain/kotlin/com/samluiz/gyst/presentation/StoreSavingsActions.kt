@@ -41,6 +41,7 @@ internal class StoreSavingsActions(
     suspend fun setCycleConfig(
         mode: BudgetCycleMode,
         customDay: Int = 1,
+        confirmationMessage: String? = null,
     ) {
         val safeDay = customDay.coerceIn(1, 31)
         settingsRepository.setString(KEY_CYCLE_MODE, mode.id)
@@ -48,8 +49,14 @@ internal class StoreSavingsActions(
         val config = FinancialCycleConfig(mode = mode, customDay = safeDay)
         val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
         val targetCycle = FinancialCycle.cycleMonthForDate(today, config)
-        updateState { it.copy(cycleConfig = config, currentMonth = targetCycle) }
-        refresh(true)
+        updateState {
+            it.copy(
+                cycleConfig = config,
+                currentMonth = targetCycle,
+                infoMessage = confirmationMessage ?: it.infoMessage,
+            )
+        }
+        refresh(false)
     }
 
     suspend fun upsertManualReserve(

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -309,6 +310,8 @@ internal fun CompactInput(
     modifier: Modifier = Modifier,
     isError: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
+    imeAction: ImeAction = ImeAction.Next,
+    onImeAction: (() -> Unit)? = null,
     isWarning: Boolean = false,
     supportingText: String? = null,
 ) {
@@ -316,17 +319,30 @@ internal fun CompactInput(
     var fieldValue by remember(value) {
         mutableStateOf(TextFieldValue(text = value, selection = TextRange(value.length)))
     }
+    val displayedValue =
+        if (fieldValue.text == value) {
+            fieldValue
+        } else {
+            TextFieldValue(text = value, selection = TextRange(value.length))
+        }
     var focusHandled by remember { mutableStateOf(false) }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (label.isNotBlank()) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         BasicTextField(
-            value = fieldValue,
+            value = displayedValue,
             onValueChange = {
                 fieldValue = it
                 onValueChange(it.text)
             },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Next),
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+            keyboardActions =
+                KeyboardActions(
+                    onDone = { onImeAction?.invoke() },
+                    onNext = { onImeAction?.invoke() },
+                ),
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
             modifier =
                 Modifier
@@ -336,11 +352,11 @@ internal fun CompactInput(
                         val shouldMoveCursorToEnd =
                             it.isFocused &&
                                 !focusHandled &&
-                                fieldValue.text.isNotEmpty() &&
-                                fieldValue.selection.start == 0 &&
-                                fieldValue.selection.end == 0
+                                displayedValue.text.isNotEmpty() &&
+                                displayedValue.selection.start == 0 &&
+                                displayedValue.selection.end == 0
                         if (shouldMoveCursorToEnd) {
-                            fieldValue = fieldValue.copy(selection = TextRange(fieldValue.text.length))
+                            fieldValue = displayedValue.copy(selection = TextRange(displayedValue.text.length))
                         }
                         focusHandled = it.isFocused
                     }

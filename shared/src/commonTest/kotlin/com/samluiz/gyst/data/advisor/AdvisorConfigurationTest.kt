@@ -31,14 +31,28 @@ class AdvisorConfigurationTest {
         val expected =
             setOf(
                 AdvisorProviderPresetId.OPENAI,
-                AdvisorProviderPresetId.OPENCODE_ZEN,
+                AdvisorProviderPresetId.ANTHROPIC,
                 AdvisorProviderPresetId.GEMINI,
+                AdvisorProviderPresetId.XAI,
+                AdvisorProviderPresetId.DEEPSEEK,
                 AdvisorProviderPresetId.OPENROUTER,
                 AdvisorProviderPresetId.GROQ,
+                AdvisorProviderPresetId.OPENCODE_ZEN,
             )
         val configured = AdvisorProviderPreset.entries.filter { it.config != null }
 
         assertEquals(expected, configured.map { it.id }.toSet())
+        // Big 5 frontier providers come first in the picker
+        assertEquals(
+            listOf(
+                AdvisorProviderPresetId.OPENAI,
+                AdvisorProviderPresetId.ANTHROPIC,
+                AdvisorProviderPresetId.GEMINI,
+                AdvisorProviderPresetId.XAI,
+                AdvisorProviderPresetId.DEEPSEEK,
+            ),
+            configured.take(5).map { it.id },
+        )
         configured.forEach { preset ->
             val config = requireNotNull(preset.config)
             check(config.baseUrl.isNotBlank())
@@ -46,6 +60,30 @@ class AdvisorConfigurationTest {
             check(requireNotNull(preset.apiKeyUrl).startsWith("https://"))
         }
         assertEquals(null, AdvisorProviderPreset.entries.single { it.id == AdvisorProviderPresetId.CUSTOM }.apiKeyUrl)
+    }
+
+    @Test
+    fun bigFiveNewPresetsUseVerifiedEndpointsModelsAndApiKeyUrls() {
+        val claude = AdvisorProviderPreset.entries.single { it.id == AdvisorProviderPresetId.ANTHROPIC }
+        val claudeCfg = requireNotNull(claude.config)
+        assertEquals("https://api.anthropic.com/v1", claudeCfg.baseUrl)
+        assertEquals("claude-haiku-5-5", claudeCfg.model)
+        assertEquals(AdvisorApiFormat.CHAT_COMPLETIONS, claudeCfg.apiFormat)
+        assertEquals("https://platform.claude.com/settings/keys", claude.apiKeyUrl)
+
+        val grok = AdvisorProviderPreset.entries.single { it.id == AdvisorProviderPresetId.XAI }
+        val grokCfg = requireNotNull(grok.config)
+        assertEquals("https://api.x.ai/v1", grokCfg.baseUrl)
+        assertEquals("grok-4.7", grokCfg.model)
+        assertEquals(AdvisorApiFormat.CHAT_COMPLETIONS, grokCfg.apiFormat)
+        assertEquals("https://console.x.ai", grok.apiKeyUrl)
+
+        val deepseek = AdvisorProviderPreset.entries.single { it.id == AdvisorProviderPresetId.DEEPSEEK }
+        val deepseekCfg = requireNotNull(deepseek.config)
+        assertEquals("https://api.deepseek.com/v1", deepseekCfg.baseUrl)
+        assertEquals("deepseek-flash", deepseekCfg.model)
+        assertEquals(AdvisorApiFormat.CHAT_COMPLETIONS, deepseekCfg.apiFormat)
+        assertEquals("https://platform.deepseek.com/api_keys", deepseek.apiKeyUrl)
     }
 
     @Test
@@ -130,7 +168,16 @@ class AdvisorConfigurationTest {
             AdvisorProviderPreset.entries
                 .mapNotNull { preset -> preset.config?.takeIf { AiCapability.VISION_INPUT in it.capabilities }?.let { preset.id } }
 
-        assertEquals(setOf(AdvisorProviderPresetId.OPENAI, AdvisorProviderPresetId.GEMINI), visionProviders.toSet())
+        assertEquals(
+            setOf(
+                AdvisorProviderPresetId.OPENAI,
+                AdvisorProviderPresetId.ANTHROPIC,
+                AdvisorProviderPresetId.GEMINI,
+                AdvisorProviderPresetId.XAI,
+                AdvisorProviderPresetId.DEEPSEEK,
+            ),
+            visionProviders.toSet(),
+        )
     }
 }
 

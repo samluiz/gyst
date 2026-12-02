@@ -398,6 +398,12 @@ CREATE TABLE open_finance_entity_metadata (
     total_purchase_cents INTEGER,
     purchase_date TEXT,
     bill_id TEXT,
+    payee_mcc INTEGER,
+    bill_forecast_month TEXT,
+    transaction_date_time TEXT,
+    payment_type TEXT,
+    fee_type TEXT,
+    installment_group_key TEXT,
     investment_code TEXT,
     investment_isin TEXT,
     investment_issuer TEXT,
@@ -411,6 +417,10 @@ CREATE TABLE open_finance_entity_metadata (
 );
 
 CREATE INDEX IF NOT EXISTS idx_of_metadata_external ON open_finance_entity_metadata(external_id);
+
+CREATE INDEX IF NOT EXISTS idx_of_metadata_installment_group
+ON open_finance_entity_metadata(installment_group_key)
+WHERE installment_group_key IS NOT NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_budget_month_year_month_unique
 ON budget_month(year_month);
@@ -1493,10 +1503,11 @@ INSERT OR REPLACE INTO open_finance_entity_metadata(
     operation_type, description_raw, provider_category, merchant_name, merchant_business_name,
     merchant_cnpj, merchant_cnae, counterparty_name, counterparty_document, counterparty_bank,
     card_last_digits, installment_number, total_installments, total_purchase_cents, purchase_date,
-    bill_id, investment_code, investment_isin, investment_issuer, investment_rate,
+    bill_id, payee_mcc, bill_forecast_month, transaction_date_time, payment_type, fee_type,
+    installment_group_key, investment_code, investment_isin, investment_issuer, investment_rate,
     investment_gross_cents, investment_profit_cents, investment_taxes_cents, investment_due_date, synced_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 selectAllOpenFinanceEntityMetadata:
 SELECT * FROM open_finance_entity_metadata;

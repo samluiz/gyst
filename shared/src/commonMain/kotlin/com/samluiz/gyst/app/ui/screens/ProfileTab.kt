@@ -1,5 +1,6 @@
 package com.samluiz.gyst.app
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,8 +41,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.domain.model.BudgetCycleMode
@@ -59,7 +64,7 @@ internal fun ProfileTab(
     automaticDetectionState: AutomaticTransactionDetectionState,
     onSetLanguage: (String) -> Unit,
     onSetTheme: (String) -> Unit,
-    onSetFinancialCycle: (BudgetCycleMode, Int) -> Unit = { _, _ -> },
+    onSetFinancialCycle: (BudgetCycleMode, Int, String?) -> Unit = { _, _, _ -> },
     onCheckForUpdates: () -> Unit,
     onStartUpdate: () -> Unit,
     onSignInGoogle: () -> Unit,
@@ -561,10 +566,27 @@ private fun FinancialCycleCard(
     s: AppStrings,
     currentMonth: com.samluiz.gyst.domain.model.YearMonth,
     cycleConfig: FinancialCycleConfig,
-    onSelectCycle: (BudgetCycleMode, Int) -> Unit,
+    onSelectCycle: (BudgetCycleMode, Int, String?) -> Unit,
 ) {
     val c = s.v31
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var customDayText by remember(cycleConfig.customDay) { mutableStateOf(cycleConfig.customDay.toString()) }
+    val parsedDay = customDayText.toIntOrNull()
+    val isValidDay = parsedDay != null && parsedDay in 1..31
+    val isDirtyDay = isValidDay && (cycleConfig.mode != BudgetCycleMode.CUSTOM_DAY || parsedDay != cycleConfig.customDay)
+    val saveCustomDay = {
+        val day = parsedDay?.coerceIn(1, 31)
+        if (day != null) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            onSelectCycle(
+                BudgetCycleMode.CUSTOM_DAY,
+                day,
+                c.cycleCustomDaySavedToast.replace("{day}", day.toString()),
+            )
+        }
+    }
     val (cycleStart, cycleEnd) = remember(currentMonth, cycleConfig) { FinancialCycle.bounds(currentMonth, cycleConfig) }
     val crossYear = cycleStart.year != cycleEnd.year
     val rangePreview =
@@ -607,35 +629,62 @@ private fun FinancialCycleCard(
                 AppToggleChip(
                     selected = cycleConfig.mode == mode,
                     onClick = {
-                        val day = customDayText.toIntOrNull()?.coerceIn(1, 31) ?: cycleConfig.customDay
-                        onSelectCycle(mode, day)
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        val day = parsedDay?.coerceIn(1, 31) ?: cycleConfig.customDay
+                        val confirmation =
+                            if (mode == BudgetCycleMode.CUSTOM_DAY) {
+                                c.cycleCustomDaySavedToast.replace("{day}", day.toString())
+                            } else {
+                                c.cycleSavedToast.replace("{cycle}", label)
+                            }
+                        onSelectCycle(mode, day, confirmation)
                     },
                     text = label,
                 )
             }
         }
-        if (cycleConfig.mode == BudgetCycleMode.CUSTOM_DAY) {
-            Row(
+        AnimatedVisibility(visible = cycleConfig.mode == BudgetCycleMode.CUSTOM_DAY) {
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                CompactInput(
-                    value = customDayText,
-                    onValueChange = { customDayText = it.filter(Char::isDigit).take(2) },
-                    label = c.cycleCustomDayLabel,
-                    modifier = Modifier.weight(1f),
+                Text(
+                    text = c.cycleCustomDayLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                CompactPrimaryButton(
-                    text = s.save,
-                    compact = true,
-                    squared = true,
-                    enabled = (customDayText.toIntOrNull() ?: 0) in 1..31,
-                    onClick = {
-                        val day = customDayText.toIntOrNull()?.coerceIn(1, 31) ?: 1
-                        onSelectCycle(BudgetCycleMode.CUSTOM_DAY, day)
-                    },
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CompactInput(
+                        value = customDayText,
+                        onValueChange = { customDayText = it.filter(Char::isDigit).take(2) },
+                        label = "",
+                        isError = customDayText.isNotBlank() && !isValidDay,
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                        onImeAction = saveCustomDay,
+                        modifier = Modifier.weight(1f),
+                    )
+                    CompactPrimaryButton(
+                        text = s.save,
+                        compact = true,
+                        squared = true,
+                        subtle = !isDirtyDay && isValidDay,
+                        enabled = isValidDay,
+                        onClick = saveCustomDay,
+                    )
+                }
+                if (customDayText.isNotBlank() && !isValidDay) {
+                    Text(
+                        text = c.cycleCustomDayRangeError,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
         }
         Text(

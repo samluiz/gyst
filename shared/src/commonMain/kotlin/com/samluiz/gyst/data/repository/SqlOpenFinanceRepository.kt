@@ -1,6 +1,7 @@
 package com.samluiz.gyst.data.repository
 
 import com.samluiz.gyst.db.Open_finance_entity_metadata
+import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityMetadata
 import com.samluiz.gyst.domain.openfinance.OpenFinanceImportedRecord
@@ -103,6 +104,12 @@ class SqlOpenFinanceRepository(
                 total_purchase_cents = metadata.totalPurchaseCents,
                 purchase_date = metadata.purchaseDate?.toString(),
                 bill_id = metadata.billId,
+                payee_mcc = metadata.payeeMcc?.toLong(),
+                bill_forecast_month = metadata.billForecastMonth?.toString(),
+                transaction_date_time = metadata.transactionDateTime,
+                payment_type = metadata.paymentType,
+                fee_type = metadata.feeType,
+                installment_group_key = metadata.installmentGroupKey,
                 investment_code = metadata.investmentCode,
                 investment_isin = metadata.investmentIsin,
                 investment_issuer = metadata.investmentIssuer,
@@ -180,6 +187,12 @@ class SqlOpenFinanceRepository(
             totalPurchaseCents = row.total_purchase_cents,
             purchaseDate = row.purchase_date?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
             billId = row.bill_id,
+            payeeMcc = row.payee_mcc?.toInt(),
+            billForecastMonth = row.bill_forecast_month?.let { runCatching { YearMonth.parse(it) }.getOrNull() },
+            transactionDateTime = row.transaction_date_time,
+            paymentType = row.payment_type,
+            feeType = row.fee_type,
+            installmentGroupKey = row.installment_group_key,
             investmentCode = row.investment_code,
             investmentIsin = row.investment_isin,
             investmentIssuer = row.investment_issuer,

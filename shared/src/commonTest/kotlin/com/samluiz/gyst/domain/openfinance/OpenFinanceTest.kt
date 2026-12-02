@@ -517,7 +517,12 @@ class OpenFinanceTest {
                                         "totalAmount": 199.60,
                                         "cardNumber": "4821",
                                         "purchaseDate": "2026-11-01T12:00:00.000Z",
-                                        "billId": "bill-dec"
+                                        "billId": "bill-dec",
+                                        "payeeMCC": 5912,
+                                        "billForecastDate": "2026-12",
+                                        "transactionDateTime": "2026-11-01T12:00:00.000Z",
+                                        "paymentType": "INSTALLMENT",
+                                        "feeType": "OTHER"
                                       }
                                     }
                                   ],
@@ -575,6 +580,11 @@ class OpenFinanceTest {
             assertEquals(19_960L, tx.totalPurchaseCents)
             assertEquals(LocalDate(2026, 11, 1), tx.purchaseDate)
             assertEquals("bill-dec", tx.billId)
+            assertEquals(5912, tx.payeeMcc)
+            assertEquals(YearMonth(2026, 12), tx.billForecastMonth)
+            assertEquals("2026-11-01T12:00:00.000Z", tx.transactionDateTime)
+            assertEquals("INSTALLMENT", tx.paymentType)
+            assertEquals("OTHER", tx.feeType)
 
             val investments = client.fetchInvestments("api-key", OpenFinanceItemInfo("item-1", "Inter", "UPDATED"))
             assertEquals(1, investments.size)
@@ -2499,6 +2509,187 @@ class OpenFinanceTest {
             clockSeconds += 100L
             assertTrue(service.triggerUpstreamRefresh(minIntervalSeconds = 90L))
             assertEquals(beforeTrigger + 4, refreshCalls)
+        }
+
+    @Test
+    fun structuredCreditMetadataUnifiesGluedItauInstallmentsAndCalibratesBillForecastMonths() =
+        runTest {
+            val itauCardAcc =
+                OpenFinanceAccount(
+                    id = "acc-itau-luiza",
+                    itemId = "item-itau",
+                    institutionName = "Itaú",
+                    name = "Luiza",
+                    number = "3159",
+                    type = OpenFinanceAccountType.CREDIT,
+                    mappedCreditCardId = "card-itau-luiza",
+                    creditClosingDay = 28,
+                    creditDueDay = 5,
+                )
+            val caixaCardAcc =
+                OpenFinanceAccount(
+                    id = "acc-caixa",
+                    itemId = "item-caixa",
+                    institutionName = "Caixa",
+                    name = "Caixa Elo",
+                    number = "8727",
+                    type = OpenFinanceAccountType.CREDIT,
+                    mappedCreditCardId = "card-caixa",
+                    creditClosingDay = 21,
+                    creditDueDay = 1,
+                )
+            val bills =
+                listOf(
+                    OpenFinanceCreditBill(
+                        id = "bill-itau-dec",
+                        accountId = itauCardAcc.id,
+                        dueDate = LocalDate(2026, 12, 5),
+                        closingDate = LocalDate(2026, 11, 28),
+                        totalAmountCents = 19_324L,
+                    ),
+                    OpenFinanceCreditBill(
+                        id = "bill-caixa-dec",
+                        accountId = caixaCardAcc.id,
+                        dueDate = LocalDate(2026, 12, 1),
+                        closingDate = LocalDate(2026, 11, 21),
+                        totalAmountCents = 6_900L,
+                    ),
+                )
+            val cycleConfig = FinancialCycleConfig(mode = BudgetCycleMode.CUSTOM_DAY, customDay = 28)
+            val txs =
+                listOf(
+                    // Itaú Luiza: 01/21 posted in Dec bill + 02/21 pending for Jan 2027 with glued digits & truncated text
+                    OpenFinanceTransaction(
+                        externalId = "itau-ml-1",
+                        accountId = itauCardAcc.id,
+                        itemId = itauCardAcc.itemId,
+                        institutionName = "Itaú",
+                        accountType = OpenFinanceAccountType.CREDIT,
+                        date = LocalDate(2026, 11, 28),
+                        description = "Magazine Luiza 13401/21",
+                        amountCents = 18_519L,
+                        direction = OpenFinanceDirection.DEBIT,
+                        status = "POSTED",
+                        installmentNumber = 1,
+                        totalInstallments = 21,
+                        purchaseDate = LocalDate(2026, 11, 20),
+                        billId = "bill-itau-dec",
+                        billForecastMonth = YearMonth(2026, 12),
+                        paymentType = "INSTALLMENT",
+                        payeeMcc = 5311,
+                    ),
+                    OpenFinanceTransaction(
+                        externalId = "itau-ml-2",
+                        accountId = itauCardAcc.id,
+                        itemId = itauCardAcc.itemId,
+                        institutionName = "Itaú",
+                        accountType = OpenFinanceAccountType.CREDIT,
+                        date = LocalDate(2026, 12, 28),
+                        description = "Magazine Luiza 134802/21",
+                        amountCents = 18_519L,
+                        direction = OpenFinanceDirection.DEBIT,
+                        status = "PENDING",
+                        installmentNumber = 2,
+                        totalInstallments = 21,
+                        purchaseDate = LocalDate(2026, 11, 20),
+                        billForecastMonth = YearMonth(2027, 1),
+                        paymentType = "INSTALLMENT",
+                        payeeMcc = 5311,
+                    ),
+                    // Itaú Luiza annual fee: 01/12 (R$ 8,05) posted in Dec + 02/12 (R$ 7,99) pending for Jan 2027
+                    OpenFinanceTransaction(
+                        externalId = "itau-fee-1",
+                        accountId = itauCardAcc.id,
+                        itemId = itauCardAcc.itemId,
+                        institutionName = "Itaú",
+                        accountType = OpenFinanceAccountType.CREDIT,
+                        date = LocalDate(2026, 11, 28),
+                        description = "Anuidade Diferenci01/12",
+                        amountCents = 805L,
+                        direction = OpenFinanceDirection.DEBIT,
+                        status = "POSTED",
+                        installmentNumber = 1,
+                        totalInstallments = 12,
+                        purchaseDate = LocalDate(2026, 11, 28),
+                        billId = "bill-itau-dec",
+                        billForecastMonth = YearMonth(2026, 12),
+                        paymentType = "INSTALLMENT",
+                        feeType = "ANNUAL_FEE",
+                    ),
+                    OpenFinanceTransaction(
+                        externalId = "itau-fee-2",
+                        accountId = itauCardAcc.id,
+                        itemId = itauCardAcc.itemId,
+                        institutionName = "Itaú",
+                        accountType = OpenFinanceAccountType.CREDIT,
+                        date = LocalDate(2026, 12, 28),
+                        description = "Anuidade Diferenci02/12",
+                        amountCents = 799L,
+                        direction = OpenFinanceDirection.DEBIT,
+                        status = "PENDING",
+                        installmentNumber = 2,
+                        totalInstallments = 12,
+                        purchaseDate = LocalDate(2026, 12, 28),
+                        billForecastMonth = YearMonth(2027, 1),
+                        paymentType = "INSTALLMENT",
+                        feeType = "ANNUAL_FEE",
+                    ),
+                    // Caixa Elo: billForecastDate reports closing month (2026-11 -> due 2026-12-01, +1 offset)
+                    OpenFinanceTransaction(
+                        externalId = "caixa-fee-3",
+                        accountId = caixaCardAcc.id,
+                        itemId = caixaCardAcc.itemId,
+                        institutionName = "Caixa",
+                        accountType = OpenFinanceAccountType.CREDIT,
+                        date = LocalDate(2026, 11, 23),
+                        description = "ANUIDADE NAC DIFERENCIADA",
+                        amountCents = 6_900L,
+                        direction = OpenFinanceDirection.DEBIT,
+                        status = "POSTED",
+                        installmentNumber = 3,
+                        totalInstallments = 12,
+                        purchaseDate = LocalDate(2026, 11, 20),
+                        billId = "bill-caixa-dec",
+                        billForecastMonth = YearMonth(2026, 11),
+                        paymentType = "INSTALLMENT",
+                        feeType = "ANNUAL_FEE",
+                    ),
+                )
+
+            val offsets =
+                OpenFinanceTransactionMapper.calibrateForecastOffsetsByAccount(
+                    transactions = txs,
+                    creditBillsByAccount = bills.groupBy { it.accountId },
+                )
+            assertEquals(0, offsets[itauCardAcc.id])
+            assertEquals(1, offsets[caixaCardAcc.id])
+
+            val categories = com.samluiz.gyst.domain.usecase.DefaultCategoryCatalog.missingRecommendedCategories(emptyList(), "pt")
+            val detected =
+                OpenFinanceTransactionMapper.detectStructuredInstallments(
+                    transactions = txs.filter { it.accountId == itauCardAcc.id },
+                    existingPlans = emptyList(),
+                    accountsById = mapOf(itauCardAcc.id to itauCardAcc),
+                    fallbackCategoryId = "cat_outros",
+                    currentMonth = YearMonth(2026, 12),
+                    categories = categories,
+                    creditBills = bills,
+                    cycleConfig = cycleConfig,
+                )
+
+            // Strictly 2 unique plans (193.18 / month = 185.19 + 7.99), never 4 duplicated plans!
+            assertEquals(2, detected.size)
+            val magalu = detected.single { it.totalInstallments == 21 }
+            val anuidade = detected.single { it.totalInstallments == 12 }
+            assertEquals(18_519L, magalu.monthlyAmountCents)
+            assertEquals(YearMonth(2026, 12), magalu.startYearMonth)
+            assertEquals("cat_compras", magalu.categoryId)
+            assertFalse(magalu.name.contains("/21"))
+            assertEquals(799L, anuidade.monthlyAmountCents)
+            assertEquals(YearMonth(2026, 12), anuidade.startYearMonth)
+            assertFalse(anuidade.name.contains("/12"))
+            assertTrue(!magalu.installmentGroupKey.isNullOrBlank())
+            assertTrue(!anuidade.installmentGroupKey.isNullOrBlank())
         }
 }
 

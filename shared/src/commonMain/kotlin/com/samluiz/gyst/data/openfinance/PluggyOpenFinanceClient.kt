@@ -1,5 +1,6 @@
 package com.samluiz.gyst.data.openfinance
 
+import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.openfinance.BrazilianBankBrand
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
@@ -495,6 +496,21 @@ class PluggyOpenFinanceClient(
                 ?.takeIf { it.length >= 10 }
                 ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
         val billId = creditMeta?.get("billId")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+        val payeeMcc =
+            creditMeta?.get("payeeMCC")?.asPrimitiveOrNull()?.let { prim ->
+                prim.intOrNull ?: prim.contentOrNull?.trim()?.toIntOrNull()
+            }?.takeIf { it > 0 }
+        val billForecastMonth =
+            creditMeta?.get("billForecastDate")?.asPrimitiveOrNull()?.contentOrNull
+                ?.trim()
+                ?.takeIf { it.length >= 7 }
+                ?.let { raw -> runCatching { YearMonth.parse(raw.substring(0, 7)) }.getOrNull() }
+        val transactionDateTime =
+            creditMeta?.get("transactionDateTime")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+        val paymentType =
+            creditMeta?.get("paymentType")?.asPrimitiveOrNull()?.contentOrNull?.trim()?.takeIf(String::isNotBlank)
+        val feeType =
+            creditMeta?.get("feeType")?.asPrimitiveOrNull()?.contentOrNull?.trim()?.takeIf(String::isNotBlank)
         val status = obj["status"]?.asPrimitiveOrNull()?.contentOrNull?.ifBlank { "POSTED" } ?: "POSTED"
 
         return OpenFinanceTransaction(
@@ -524,6 +540,11 @@ class PluggyOpenFinanceClient(
             totalPurchaseCents = totalPurchaseCents,
             purchaseDate = purchaseDate,
             billId = billId,
+            payeeMcc = payeeMcc,
+            billForecastMonth = billForecastMonth,
+            transactionDateTime = transactionDateTime,
+            paymentType = paymentType,
+            feeType = feeType,
         )
     }
 

@@ -292,6 +292,79 @@ object BrazilianMerchantBrain {
         val categoryKeywords: List<String>,
     )
 
+    private data class MccRule(
+        val codes: Set<Int>,
+        val categoryKeywords: List<String>,
+    )
+
+    private val MCC_RULES =
+        listOf(
+            // ISO 18245 Merchant Category Codes (authoritative card network classification)
+            MccRule(
+                codes = setOf(742, 5995),
+                categoryKeywords = listOf("pets", "pet", "veterinario", "animais"),
+            ),
+            MccRule(
+                codes = setOf(5912, 8011, 8021, 8031, 8041, 8042, 8043, 8049, 8050, 8062, 8071, 8099),
+                categoryKeywords = listOf("saude", "farmacia", "medico", "health", "healthcare", "pharmacy"),
+            ),
+            MccRule(
+                codes = setOf(5300, 5411, 5422, 5441, 5451),
+                categoryKeywords = listOf("mercado", "supermercado", "groceries", "grocery", "alimentacao"),
+            ),
+            MccRule(
+                codes = setOf(5462, 5499, 5811, 5812, 5813, 5814),
+                categoryKeywords = listOf("alimentacao", "comida", "delivery", "restaurante", "lanche", "food", "dining"),
+            ),
+            MccRule(
+                codes =
+                    setOf(
+                        4111, 4112, 4121, 4131, 4784, 5013, 5511, 5521, 5531, 5532, 5533,
+                        5541, 5542, 7512, 7523, 7531, 7534, 7535, 7538, 7542,
+                    ),
+                categoryKeywords = listOf("transporte", "carro", "combustivel", "uber", "transport", "auto"),
+            ),
+            MccRule(
+                codes =
+                    setOf(
+                        5611, 5621, 5631, 5641, 5651, 5655, 5661, 5681, 5691, 5697, 5698, 5699,
+                        5944, 5977, 7230, 7298,
+                    ),
+                categoryKeywords = listOf("vestuario", "roupa", "roupas", "beleza", "moda", "clothing", "fashion", "beauty", "compras"),
+            ),
+            MccRule(
+                codes = setOf(5942, 5943, 8211, 8220, 8241, 8244, 8249, 8299),
+                categoryKeywords = listOf("educacao", "curso", "cursos", "estudo", "education"),
+            ),
+            MccRule(
+                codes =
+                    setOf(
+                        4511, 4722, 7011, 7832, 7922, 7929, 7932, 7933, 7941, 7991, 7992, 7994, 7996, 7998, 7999,
+                    ),
+                categoryKeywords = listOf("lazer", "entretenimento", "viagem", "leisure", "entertainment", "travel"),
+            ),
+            MccRule(
+                codes = setOf(4812, 4814, 4816, 4899, 5734, 5815, 5816, 5817, 5818, 5968, 7997),
+                categoryKeywords = listOf("assinaturas", "assinatura", "streaming", "subscriptions", "subscription"),
+            ),
+            MccRule(
+                codes =
+                    setOf(
+                        1711, 1731, 1740, 1750, 1761, 1771, 1799, 4900, 5200, 5211, 5231, 5251, 5261,
+                        5712, 5713, 5714, 5718, 5719, 5722, 5983, 6513,
+                    ),
+                categoryKeywords = listOf("moradia", "casa", "aluguel", "housing", "home", "utilities"),
+            ),
+            MccRule(
+                codes =
+                    setOf(
+                        5045, 5310, 5311, 5331, 5399, 5732, 5733, 5941, 5945, 5946, 5947, 5948, 5949,
+                        5963, 5964, 5965, 5969, 5992, 5999,
+                    ),
+                categoryKeywords = listOf("compras", "shopping", "varejo"),
+            ),
+        )
+
     private val RULES =
         listOf(
             // Moradia, Aluguel & Contas Essenciais (high precision: match before generic rules)
@@ -1125,9 +1198,26 @@ object BrazilianMerchantBrain {
         return null
     }
 
+    fun suggestCategoryByMcc(
+        mcc: Int?,
+        categories: List<Category>,
+    ): String? {
+        val code = mcc?.takeIf { it > 0 } ?: return null
+        if (categories.isEmpty()) return null
+        for (rule in MCC_RULES) {
+            if (code in rule.codes) {
+                matchCategoryKeywords(rule.categoryKeywords, categories)?.let { return it }
+            }
+        }
+        return null
+    }
+
     /**
-     * Unified 3-layer automatic classifier (Brand rules -> IBGE CNAE -> Pluggy provider category).
-     * Used consistently across live Open Finance sync and historical reclassification.
+     * Unified 4-layer automatic classifier:
+     * 1. High-precision Brazilian brand rules
+     * 2. Official IBGE CNAE (Pix/bank merchants)
+     * 3. Official ISO 18245 card network MCC (`creditCardMetadata.payeeMCC`)
+     * 4. Open Finance provider category fallback
      */
     fun resolveBestCategoryId(
         description: String,
@@ -1137,6 +1227,7 @@ object BrazilianMerchantBrain {
         cnae: String?,
         providerCategory: String?,
         categories: List<Category>,
+        payeeMcc: Int? = null,
     ): String? =
         suggestCategoryId(
             description = description,
@@ -1146,6 +1237,7 @@ object BrazilianMerchantBrain {
             counterpartyName = counterpartyName,
         )
             ?: suggestCategoryByCnae(cnae = cnae, categories = categories)
+            ?: suggestCategoryByMcc(mcc = payeeMcc, categories = categories)
             ?: OpenFinanceTransactionMapper.matchProviderCategory(providerCategory = providerCategory, categories = categories)
 
     /**

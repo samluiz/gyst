@@ -73,6 +73,28 @@ class SqlDelightMigrationTest {
                 parameters = 0,
             ).value
         assertEquals(1L, scheduleRows)
+
+        val metadataColumns =
+            driver.executeQuery(
+                identifier = null,
+                sql = "PRAGMA table_info(open_finance_entity_metadata)",
+                mapper = { cursor ->
+                    QueryResult.Value(
+                        buildSet {
+                            while (cursor.next().value) {
+                                add(cursor.getString(1).orEmpty())
+                            }
+                        },
+                    )
+                },
+                parameters = 0,
+            ).value
+        assertTrue("payee_mcc" in metadataColumns)
+        assertTrue("bill_forecast_month" in metadataColumns)
+        assertTrue("transaction_date_time" in metadataColumns)
+        assertTrue("payment_type" in metadataColumns)
+        assertTrue("fee_type" in metadataColumns)
+        assertTrue("installment_group_key" in metadataColumns)
     }
 
     private fun createLegacyV1Schema(driver: JdbcSqliteDriver) {

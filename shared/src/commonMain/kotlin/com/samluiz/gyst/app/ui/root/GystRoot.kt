@@ -500,7 +500,9 @@ fun GystRoot() {
                                                         automaticDetectionState = automaticDetectionState,
                                                         onSetLanguage = store::setLanguage,
                                                         onSetTheme = store::setThemeMode,
-                                                        onSetFinancialCycle = store::setFinancialCycle,
+                                                        onSetFinancialCycle = { mode, day, confirmation ->
+                                                            store.setFinancialCycle(mode, day, confirmation)
+                                                        },
                                                         onCheckForUpdates = store::checkForUpdates,
                                                         onStartUpdate = store::startUpdate,
                                                         onSignInGoogle = store::signInGoogle,

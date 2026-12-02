@@ -1,0 +1,10 @@
+ALTER TABLE open_finance_entity_metadata ADD COLUMN payee_mcc INTEGER;
+ALTER TABLE open_finance_entity_metadata ADD COLUMN bill_forecast_month TEXT;
+ALTER TABLE open_finance_entity_metadata ADD COLUMN transaction_date_time TEXT;
+ALTER TABLE open_finance_entity_metadata ADD COLUMN payment_type TEXT;
+ALTER TABLE open_finance_entity_metadata ADD COLUMN fee_type TEXT;
+ALTER TABLE open_finance_entity_metadata ADD COLUMN installment_group_key TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_of_metadata_installment_group
+ON open_finance_entity_metadata(installment_group_key)
+WHERE installment_group_key IS NOT NULL;

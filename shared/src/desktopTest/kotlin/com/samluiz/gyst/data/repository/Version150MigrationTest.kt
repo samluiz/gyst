@@ -89,7 +89,7 @@ class Version150MigrationTest {
 
     private fun verifyMigratedDatabase(databaseUrl: String) {
         openDriver(databaseUrl).use { driver ->
-            assertEquals(13L, GystDatabase.Schema.version)
+            assertEquals(14L, GystDatabase.Schema.version)
             assertEquals(GystDatabase.Schema.version, scalar(driver, "PRAGMA user_version"))
 
             val database = GystDatabase(driver)
@@ -114,6 +114,10 @@ class Version150MigrationTest {
             assertTrue("idx_savings_reserve_goal" in indexes, "Missing v3.1.0 idx_savings_reserve_goal index")
             assertTrue("idx_savings_reserve_source" in indexes, "Missing v3.1.0 idx_savings_reserve_source index")
             assertTrue("idx_of_metadata_external" in indexes, "Missing v3.2.0 idx_of_metadata_external index")
+            assertTrue(
+                "idx_of_metadata_installment_group" in indexes,
+                "Missing v3.7.0 idx_of_metadata_installment_group index",
+            )
 
             assertNewForeignKeysCascadesAndUniqueness(driver)
             assertCreditCardAndIncomeSupport(driver)

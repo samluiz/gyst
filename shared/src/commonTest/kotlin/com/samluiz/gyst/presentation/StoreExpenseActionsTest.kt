@@ -5,6 +5,7 @@ import com.samluiz.gyst.domain.repository.ExpenseRepository
 import com.samluiz.gyst.domain.repository.InstallmentRepository
 import com.samluiz.gyst.domain.repository.RecurringExpenseRepository
 import com.samluiz.gyst.domain.repository.ScheduleRepository
+import com.samluiz.gyst.domain.repository.SettingsRepository
 import com.samluiz.gyst.domain.repository.SubscriptionRepository
 import com.samluiz.gyst.domain.usecase.AddOrUpdateExpenseUseCase
 import com.samluiz.gyst.domain.usecase.CreateInstallmentPlanUseCase
@@ -90,6 +91,54 @@ class StoreExpenseActionsTest {
             assertEquals(RecurrenceType.MONTHLY, created.recurrenceType)
             assertEquals(1, recurringRepo.activeForMonth(YearMonth(2026, 5)).size)
             assertEquals("internet", created.note)
+        }
+
+    @Test
+    fun setCycleConfigPersistsCustomDayWithConfirmationAndNoSkeletonFlash() =
+        runTest {
+            val settingsValues = mutableMapOf<String, String>()
+            val settingsRepo =
+                object : SettingsRepository {
+                    override suspend fun getString(key: String): String? = settingsValues[key]
+
+                    override suspend fun setString(
+                        key: String,
+                        value: String,
+                    ) {
+                        settingsValues[key] = value
+                    }
+                }
+            val subRepo = FakeSubscriptionRepo()
+            val instRepo = FakeInstallmentRepo()
+            val scheduleRepo = FakeScheduleRepo()
+            var state = MainState()
+            val refreshSkeletonFlags = mutableListOf<Boolean>()
+
+            val savingsActions =
+                StoreSavingsActions(
+                    savingsRepository = null,
+                    settingsRepository = settingsRepo,
+                    openFinanceSyncService = null,
+                    upsertSubscriptionUseCase = UpsertSubscriptionUseCase(subRepo, scheduleRepo),
+                    createInstallmentPlanUseCase = CreateInstallmentPlanUseCase(instRepo, scheduleRepo),
+                    getState = { state },
+                    updateState = { reducer -> state = reducer(state) },
+                    refresh = { showSkeleton -> refreshSkeletonFlags += showSkeleton },
+                )
+
+            savingsActions.setCycleConfig(
+                mode = BudgetCycleMode.CUSTOM_DAY,
+                customDay = 28,
+                confirmationMessage = "Ciclo financeiro atualizado: início no dia 28.",
+            )
+
+            assertEquals(BudgetCycleMode.CUSTOM_DAY, state.cycleConfig.mode)
+            assertEquals(28, state.cycleConfig.customDay)
+            assertEquals("Ciclo financeiro atualizado: início no dia 28.", state.infoMessage)
+            assertEquals(listOf(false), refreshSkeletonFlags)
+            assertEquals("custom_day", settingsValues[StoreSavingsActions.KEY_CYCLE_MODE])
+            assertEquals("28", settingsValues[StoreSavingsActions.KEY_CYCLE_CUSTOM_DAY])
+            assertEquals(FinancialCycleConfig(BudgetCycleMode.CUSTOM_DAY, 28), savingsActions.loadCycleConfig())
         }
 }
 

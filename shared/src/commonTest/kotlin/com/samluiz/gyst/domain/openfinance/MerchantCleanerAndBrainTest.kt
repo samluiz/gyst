@@ -232,4 +232,34 @@ class MerchantCleanerAndBrainTest {
         assertEquals("cat_moradia", resolve("Servicos Hidraulicos MEI", cnae = "4322000", providerCat = "Services"))
         assertEquals("cat_transporte", resolve("Auto Posto Central", providerCat = "Gas stations"))
     }
+
+    @Test
+    fun structuredIso18245MccCategorizesCardMerchantsAndOverridesWrongProviderCategory() {
+        val categories = com.samluiz.gyst.domain.usecase.DefaultCategoryCatalog.missingRecommendedCategories(emptyList(), "pt")
+
+        fun resolveWithMcc(
+            desc: String,
+            mcc: Int?,
+            providerCat: String? = null,
+        ): String? =
+            BrazilianMerchantBrain.resolveBestCategoryId(
+                description = desc,
+                merchantName = null,
+                businessName = null,
+                counterpartyName = null,
+                cnae = null,
+                providerCategory = providerCat,
+                categories = categories,
+                payeeMcc = mcc,
+            )
+
+        // ISO 18245 MCC 0742 (Veterinary Services) beats Pluggy's erroneous "Gyms and fitness centers" on "EVO"
+        assertEquals("cat_pets", resolveWithMcc("EVO", mcc = 742, providerCat = "Gyms and fitness centers"))
+        assertEquals("cat_saude", resolveWithMcc("FARMACIA LOCAL LTDA", mcc = 5912, providerCat = "Shopping"))
+        assertEquals("cat_moradia", resolveWithMcc("PARNAIBA GAS", mcc = 5983, providerCat = "Shopping"))
+        assertEquals("cat_vestuario", resolveWithMcc("PLENA MAQUIAGENS", mcc = 5977, providerCat = "Shopping"))
+        assertEquals("cat_lazer", resolveWithMcc("CINE PARNAIBA", mcc = 7832, providerCat = null))
+        assertEquals("cat_assinaturas", resolveWithMcc("CLOUD PROVIDER XYZ", mcc = 4816, providerCat = "Bookstore"))
+        assertEquals("cat_mercado", resolveWithMcc("ACOUGUE ALEXANDRE", mcc = 5422, providerCat = null))
+    }
 }

@@ -2,6 +2,7 @@ package com.samluiz.gyst.domain.openfinance
 
 import com.samluiz.gyst.domain.importer.StatementRowKind
 import com.samluiz.gyst.domain.model.PaymentMethod
+import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
 import kotlinx.datetime.LocalDate
 
@@ -124,6 +125,12 @@ data class OpenFinanceEntityMetadata(
     val totalPurchaseCents: Long? = null,
     val purchaseDate: LocalDate? = null,
     val billId: String? = null,
+    val payeeMcc: Int? = null,
+    val billForecastMonth: YearMonth? = null,
+    val transactionDateTime: String? = null,
+    val paymentType: String? = null,
+    val feeType: String? = null,
+    val installmentGroupKey: String? = null,
     val investmentCode: String? = null,
     val investmentIsin: String? = null,
     val investmentIssuer: String? = null,
@@ -198,6 +205,11 @@ data class OpenFinanceTransaction(
     val totalPurchaseCents: Long? = null,
     val purchaseDate: LocalDate? = null,
     val billId: String? = null,
+    val payeeMcc: Int? = null,
+    val billForecastMonth: YearMonth? = null,
+    val transactionDateTime: String? = null,
+    val paymentType: String? = null,
+    val feeType: String? = null,
 )
 
 data class OpenFinanceConfig(

@@ -46,6 +46,8 @@ object OpenFinanceTransactionMapper {
         val fallbackCategoryId = BrazilianMerchantBrain.pickSafeFallbackCategoryId(categories)
         val seenExternalIds = alreadyImportedExternalIds.toMutableSet()
         val creditBillsByAccount = creditBills.groupBy { it.accountId }
+        val forecastOffsetByAccount =
+            calibrateForecastOffsetsByAccount(transactions, creditBillsByAccount)
         val connectedAccounts = accountsById.values.toList()
         val manualExpensesForDedup =
             if (alreadyImportedTargetIds.isEmpty()) existingExpenses else existingExpenses.filterNot { it.id in alreadyImportedTargetIds }
@@ -65,6 +67,7 @@ object OpenFinanceTransactionMapper {
                         account = accountsById[tx.accountId],
                         accountBills = creditBillsByAccount[tx.accountId].orEmpty(),
                         today = today,
+                        forecastToDueMonthOffset = forecastOffsetByAccount[tx.accountId] ?: 0,
                     )
                 }
                 .sortedByDescending { it.date }
@@ -84,7 +87,12 @@ object OpenFinanceTransactionMapper {
                 val accountBills = creditBillsByAccount[tx.accountId].orEmpty()
                 val effectiveDate =
                     if (isCreditAccount) {
-                        resolveCreditCardBillDueDate(tx, account, accountBills)
+                        resolveCreditCardBillDueDate(
+                            tx = tx,
+                            account = account,
+                            accountBills = accountBills,
+                            forecastToDueMonthOffset = forecastOffsetByAccount[tx.accountId] ?: 0,
+                        )
                     } else {
                         tx.date
                     }
@@ -148,6 +156,7 @@ object OpenFinanceTransactionMapper {
                                 cnae = effectiveTx.merchantCnae,
                                 providerCategory = effectiveTx.providerCategory,
                                 categories = categories,
+                                payeeMcc = effectiveTx.payeeMcc,
                             )
                         matchedSchedule?.categoryId
                             ?: resolvedCategoryId?.takeUnless { it == fallbackCategoryId && learnedCategoryId != null }
@@ -237,11 +246,38 @@ object OpenFinanceTransactionMapper {
      *   installments (`date > currentOpenBillClosingDate`) are excluded from expenses and handled
      *   strictly by [detectStructuredInstallments].
      */
+    internal fun calibrateForecastOffsetsByAccount(
+        transactions: List<OpenFinanceTransaction>,
+        creditBillsByAccount: Map<String, List<OpenFinanceCreditBill>>,
+    ): Map<String, Int> =
+        transactions
+            .asSequence()
+            .filter { it.accountType == OpenFinanceAccountType.CREDIT && it.billForecastMonth != null && !it.billId.isNullOrBlank() }
+            .groupBy { it.accountId }
+            .mapValues { (accountId, txs) ->
+                val billsById = creditBillsByAccount[accountId].orEmpty().associateBy { it.id }
+                val offsets =
+                    txs.mapNotNull { tx ->
+                        val fc = tx.billForecastMonth ?: return@mapNotNull null
+                        val bill = tx.billId?.let { billsById[it] } ?: return@mapNotNull null
+                        val dueYm = YearMonth.fromDate(bill.dueDate)
+                        val delta = (dueYm.year * 12 + dueYm.month) - (fc.year * 12 + fc.month)
+                        delta.takeIf { it in 0..1 }
+                    }
+                if (offsets.isEmpty()) {
+                    0
+                } else {
+                    val counts = offsets.groupingBy { it }.eachCount()
+                    if ((counts[1] ?: 0) > (counts[0] ?: 0)) 1 else 0
+                }
+            }
+
     internal fun isEligibleForLedger(
         tx: OpenFinanceTransaction,
         account: OpenFinanceAccount?,
         accountBills: List<OpenFinanceCreditBill>,
         today: LocalDate?,
+        forecastToDueMonthOffset: Int = 0,
     ): Boolean {
         if (tx.amountCents <= 0L) return false
         val isPending = tx.status.equals("PENDING", ignoreCase = true)
@@ -250,6 +286,12 @@ object OpenFinanceTransactionMapper {
                 return today == null || tx.date <= today || tx.billId != null
             }
             if (today == null) return false
+            val latestBill = accountBills.maxByOrNull { it.dueDate }
+            if (tx.billForecastMonth != null && latestBill != null) {
+                val txDueMonth = tx.billForecastMonth.plusMonths(forecastToDueMonthOffset)
+                val maxOpenBillDueMonth = YearMonth.fromDate(latestBill.dueDate).plusMonths(1)
+                if (txDueMonth > maxOpenBillDueMonth) return false
+            }
             val openClose = currentOpenBillClosingDate(account, accountBills, today)
             return if (openClose != null) tx.date <= openClose else tx.date <= today
         }
@@ -281,12 +323,16 @@ object OpenFinanceTransactionMapper {
     /**
      * Resolves the statement due date (`billDueDate`) for a credit card transaction so expenses
      * and card refunds are accounted in the financial cycle when the bill is actually paid (rule 1A).
-     * Preserves `tx.date` untouched for non-credit accounts or cards without any statement schedule.
+     * Priority:
+     * 1. Exact Pluggy `/bills` match via `creditCardMetadata.billId`.
+     * 2. Authoritative `creditCardMetadata.billForecastDate` (`YYYY-MM`) + per-account calibrated offset.
+     * 3. Closing-day / due-day calculation fallback when neither structured field is present.
      */
     fun resolveCreditCardBillDueDate(
         tx: OpenFinanceTransaction,
         account: OpenFinanceAccount?,
         accountBills: List<OpenFinanceCreditBill>,
+        forecastToDueMonthOffset: Int = 0,
     ): LocalDate {
         if (tx.accountType != OpenFinanceAccountType.CREDIT) return tx.date
         if (!tx.billId.isNullOrBlank()) {
@@ -295,6 +341,10 @@ object OpenFinanceTransactionMapper {
         val latestBill = accountBills.maxByOrNull { it.dueDate }
         val closingDay = latestBill?.closingDate?.day ?: account?.creditClosingDay
         val dueDay = latestBill?.dueDate?.day ?: account?.creditDueDay
+        if (tx.billForecastMonth != null) {
+            val dueMonth = tx.billForecastMonth.plusMonths(forecastToDueMonthOffset)
+            return dateForMonthDay(dueMonth, dueDay ?: DEFAULT_UNSCHEDULED_BILL_DUE_DAY)
+        }
         if (closingDay == null || dueDay == null) return tx.date
 
         val txMonth = YearMonth.fromDate(tx.date)
@@ -314,6 +364,69 @@ object OpenFinanceTransactionMapper {
 
         val dueMonth = if (dueDay > closingDay) closingMonth else closingMonth.plusMonths(1)
         return dateForMonthDay(dueMonth, dueDay)
+    }
+
+    /**
+     * Builds a canonical structured installment identity key derived strictly from Pluggy metadata
+     * (`cardScope`, `purchaseDate`, `totalInstallments`, `feeType`) so all installments of the same
+     * purchase or annual fee unify cleanly regardless of bank description truncation or glued text.
+     */
+    fun buildInstallmentGroupKey(
+        cardScope: String?,
+        purchaseDate: LocalDate?,
+        totalInstallments: Int?,
+        feeType: String? = null,
+        startYearMonth: YearMonth? = null,
+    ): String? {
+        val total = totalInstallments?.takeIf { it in 2..48 } ?: return null
+        val scope = cardScope?.trim()?.takeIf(String::isNotBlank) ?: return null
+        if (feeType.equals("ANNUAL_FEE", ignoreCase = true)) {
+            val anchor = startYearMonth?.toString() ?: return null
+            return "fee:$scope|ANNUAL_FEE|$total|$anchor"
+        }
+        val pDate = purchaseDate ?: return null
+        return "inst:$scope|$pDate|$total"
+    }
+
+    /**
+     * Strips embedded installment suffixes from bank descriptions for clean display titles and
+     * legacy fallback matching, including glued fixed-width bank tails like `Diferenci01/12` or
+     * `Magazine Luiza 134802/21` whenever [installmentNumber] and [totalInstallments] confirm them.
+     */
+    fun stripEmbeddedInstallmentSuffix(
+        raw: String,
+        installmentNumber: Int? = null,
+        totalInstallments: Int? = null,
+    ): String {
+        var working =
+            raw
+                .replace(STRUCTURED_INSTALLMENT_REGEX, "")
+                .replace(INSTALLMENT_DE_REGEX, "")
+                .trim()
+        if (totalInstallments != null && totalInstallments in 2..48) {
+            val totalStr = totalInstallments.toString()
+            val totalPad = totalStr.padStart(2, '0')
+            if (installmentNumber != null && installmentNumber in 1..totalInstallments) {
+                val numStr = installmentNumber.toString()
+                val numPad = numStr.padStart(2, '0')
+                val exactGlued =
+                    Regex(
+                        "(?:$numPad/$totalPad|$numStr/$totalStr)\\s*$",
+                        RegexOption.IGNORE_CASE,
+                    )
+                working = working.replace(exactGlued, "")
+            } else {
+                val genericGlued =
+                    Regex(
+                        "(?:\\d{2}/$totalPad|\\d{1,2}/$totalStr)\\s*$",
+                        RegexOption.IGNORE_CASE,
+                    )
+                working = working.replace(genericGlued, "")
+            }
+        }
+        return working
+            .replace(Regex("\\s{2,}"), " ")
+            .trim(' ', '-', '/', '(', ')')
     }
 
     internal fun dateForMonthDay(
@@ -371,13 +484,25 @@ object OpenFinanceTransactionMapper {
         categories: List<Category> = emptyList(),
         creditBills: List<OpenFinanceCreditBill> = emptyList(),
         cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
+        existingPlanMetadata: Map<String, OpenFinanceEntityMetadata> = emptyMap(),
     ): List<DetectedOpenFinanceInstallment> {
         val fallbackCat = fallbackCategoryId ?: return emptyList()
         val creditBillsByAccount = creditBills.groupBy { it.accountId }
-        val existingNorm =
+        val forecastOffsetByAccount =
+            calibrateForecastOffsetsByAccount(transactions, creditBillsByAccount)
+        val existingTracked =
             existingPlans
                 .filter { it.active }
-                .map { normalizeTransactionText(it.name) to it.monthlyAmountCents }
+                .map { plan ->
+                    val pMeta = existingPlanMetadata["${OpenFinanceEntityKind.INSTALLMENT.name}:${plan.id}"]
+                    val cleanPlanName =
+                        stripEmbeddedInstallmentSuffix(
+                            raw = plan.name,
+                            installmentNumber = pMeta?.installmentNumber,
+                            totalInstallments = plan.totalInstallments,
+                        )
+                    Triple(plan, pMeta, normalizeTransactionText(cleanPlanName))
+                }
         val candidates = mutableListOf<DetectedOpenFinanceInstallment>()
 
         // Prefer later installments (num > 1) first so the representative monthlyAmountCents uses
@@ -407,40 +532,77 @@ object OpenFinanceTransactionMapper {
                 if (total < 2 || total > 48 || num < 1 || num >= total) return@forEach
 
                 val cleanName =
-                    rawDesc
-                        .replace(STRUCTURED_INSTALLMENT_REGEX, "")
-                        .replace(INSTALLMENT_DE_REGEX, "")
-                        .replace(Regex("\\s{2,}"), " ")
-                        .trim(' ', '-', '/', '(', ')')
-                        .ifBlank { tx.description }
+                    stripEmbeddedInstallmentSuffix(
+                        raw = rawDesc,
+                        installmentNumber = num,
+                        totalInstallments = total,
+                    ).ifBlank { tx.description }
                 val normName = normalizeTransactionText(cleanName)
+                val account = accountsById[tx.accountId]
                 val billDueDate =
                     resolveCreditCardBillDueDate(
                         tx = tx,
-                        account = accountsById[tx.accountId],
+                        account = account,
                         accountBills = creditBillsByAccount[tx.accountId].orEmpty(),
+                        forecastToDueMonthOffset = forecastOffsetByAccount[tx.accountId] ?: 0,
                     )
                 val txMonth = FinancialCycle.cycleMonthForDate(billDueDate, cycleConfig)
                 val startMonth = txMonth.plusMonths(-(num - 1))
                 val endMonth = startMonth.plusMonths(total - 1)
                 if (endMonth < currentMonth) return@forEach
 
+                val cardId = account?.mappedCreditCardId
+                val groupKey =
+                    buildInstallmentGroupKey(
+                        cardScope = cardId ?: tx.accountId,
+                        purchaseDate = tx.purchaseDate,
+                        totalInstallments = total,
+                        feeType = tx.feeType,
+                        startYearMonth = startMonth,
+                    )
                 val amountTol = maxOf(SCHEDULE_AMOUNT_TOLERANCE_CENTS, (tx.amountCents * 2L) / 100L)
                 val alreadyTracked =
-                    existingNorm.any { (existingName, existingAmount) ->
-                        (existingName == normName || existingName.contains(normName) || normName.contains(existingName)) &&
-                            abs(existingAmount - tx.amountCents) <= amountTol
+                    existingTracked.any { (existingPlan, existingMeta, existingName) ->
+                        if (abs(existingPlan.monthlyAmountCents - tx.amountCents) > amountTol) return@any false
+                        val structuredMatch =
+                            !groupKey.isNullOrBlank() && groupKey == existingMeta?.installmentGroupKey
+                        val purchaseDateMatch =
+                            tx.purchaseDate != null &&
+                                tx.purchaseDate == existingMeta?.purchaseDate &&
+                                existingPlan.totalInstallments == total &&
+                                !tx.feeType.equals("ANNUAL_FEE", ignoreCase = true)
+                        val annualFeeMatch =
+                            tx.feeType.equals("ANNUAL_FEE", ignoreCase = true) &&
+                                existingMeta?.feeType.equals("ANNUAL_FEE", ignoreCase = true) &&
+                                existingPlan.totalInstallments == total &&
+                                abs(
+                                    (existingPlan.startYearMonth.year * 12 + existingPlan.startYearMonth.month) -
+                                        (startMonth.year * 12 + startMonth.month),
+                                ) <= 1
+                        val nameMatch =
+                            existingName == normName ||
+                                (
+                                    existingName.length >= 4 &&
+                                        normName.length >= 4 &&
+                                        (existingName.contains(normName) || normName.contains(existingName))
+                                )
+                        structuredMatch || purchaseDateMatch || annualFeeMatch || nameMatch
                     }
                 if (alreadyTracked) return@forEach
 
-                val cardId = accountsById[tx.accountId]?.mappedCreditCardId
                 val duplicateInBatch =
                     candidates.any { existing ->
+                        if (existing.totalInstallments != total) return@any false
+                        if (abs(existing.monthlyAmountCents - tx.amountCents) > amountTol) return@any false
+                        if (!groupKey.isNullOrBlank() && groupKey == existing.installmentGroupKey) return@any true
                         val existingNormName = normalizeTransactionText(existing.name)
                         val nameOverlap =
                             existingNormName == normName ||
-                                existingNormName.contains(normName) ||
-                                normName.contains(existingNormName)
+                                (
+                                    existingNormName.length >= 4 &&
+                                        normName.length >= 4 &&
+                                        (existingNormName.contains(normName) || normName.contains(existingNormName))
+                                )
                         val sameCard =
                             existing.creditCardId == null ||
                                 cardId == null ||
@@ -450,11 +612,7 @@ object OpenFinanceTransactionMapper {
                                 (existing.startYearMonth.year * 12 + existing.startYearMonth.month) -
                                     (startMonth.year * 12 + startMonth.month),
                             )
-                        nameOverlap &&
-                            existing.totalInstallments == total &&
-                            sameCard &&
-                            startDelta <= 1 &&
-                            abs(existing.monthlyAmountCents - tx.amountCents) <= amountTol
+                        nameOverlap && sameCard && startDelta <= 1
                     }
                 if (duplicateInBatch) return@forEach
 
@@ -470,8 +628,9 @@ object OpenFinanceTransactionMapper {
                         cnae = tx.merchantCnae,
                         providerCategory = tx.providerCategory,
                         categories = categories,
+                        payeeMcc = tx.payeeMcc,
                     ) ?: fallbackCat
-                val key = "$normName|$total|${tx.amountCents}"
+                val key = groupKey?.let { "$it|${tx.amountCents / 1000L}" } ?: "$normName|$total|${tx.amountCents}"
                 candidates +=
                     DetectedOpenFinanceInstallment(
                         key = key,
@@ -484,6 +643,8 @@ object OpenFinanceTransactionMapper {
                         endYearMonth = endMonth,
                         categoryId = resolvedCategoryId,
                         creditCardId = cardId,
+                        installmentGroupKey = groupKey,
+                        sourceExternalId = tx.externalId,
                     )
             }
         return candidates
@@ -666,16 +827,22 @@ object OpenFinanceTransactionMapper {
 
     internal fun formatDisplayDescription(tx: OpenFinanceTransaction): String {
         val raw = tx.description.trim().ifBlank { tx.institutionName }
+        val num = tx.installmentNumber
+        val total = tx.totalInstallments
+        val rawForClean =
+            if (num != null && total != null && total > 1) {
+                stripEmbeddedInstallmentSuffix(raw, num, total).ifBlank { raw }
+            } else {
+                raw
+            }
         val base =
             MerchantCleaner.cleanDisplayTitle(
-                rawDescription = raw,
+                rawDescription = rawForClean,
                 merchantName = tx.merchantName,
                 counterpartyName = tx.counterpartyName,
                 isPixIncome = tx.direction == OpenFinanceDirection.CREDIT && tx.operationType.equals("PIX", ignoreCase = true),
                 merchantBusinessName = tx.merchantBusinessName,
-            ).ifBlank { raw }
-        val num = tx.installmentNumber
-        val total = tx.totalInstallments
+            ).ifBlank { rawForClean }
         if (num == null || total == null || total <= 1) return base
         val suffix = "$num/$total"
         return if (base.contains(suffix)) base else "$base ($suffix)"
@@ -930,6 +1097,7 @@ object OpenFinanceTransactionMapper {
     private const val INTERNAL_TRANSFER_WINDOW_DAYS = 2
     private const val CARD_POSTING_DEDUP_WINDOW_DAYS = 3
     private const val SCHEDULE_AMOUNT_TOLERANCE_CENTS = 200L
+    private const val DEFAULT_UNSCHEDULED_BILL_DUE_DAY = 10
 
     private val NON_TRANSFER_BANK_OPERATION_TYPES =
         setOf(

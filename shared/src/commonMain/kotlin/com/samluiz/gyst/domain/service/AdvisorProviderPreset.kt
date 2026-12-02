@@ -1,6 +1,16 @@
 package com.samluiz.gyst.domain.service
 
-enum class AdvisorProviderPresetId { OPENAI, OPENCODE_ZEN, GEMINI, OPENROUTER, GROQ, CUSTOM }
+enum class AdvisorProviderPresetId {
+    OPENAI,
+    ANTHROPIC,
+    GEMINI,
+    XAI,
+    DEEPSEEK,
+    OPENROUTER,
+    GROQ,
+    OPENCODE_ZEN,
+    CUSTOM,
+}
 
 data class AdvisorProviderPreset(
     val id: AdvisorProviderPresetId,
@@ -32,18 +42,23 @@ data class AdvisorProviderPreset(
                     apiKeyUrl = "https://platform.openai.com/api-keys",
                 ),
                 AdvisorProviderPreset(
-                    id = AdvisorProviderPresetId.OPENCODE_ZEN,
-                    displayName = "OpenCode Zen",
+                    id = AdvisorProviderPresetId.ANTHROPIC,
+                    displayName = "Claude",
                     config =
                         AdvisorConfig(
-                            baseUrl = "https://opencode.ai/zen/v1",
-                            model = "deepseek-v4-flash-free",
+                            baseUrl = "https://api.anthropic.com/v1",
+                            model = "claude-haiku-5-5",
                             apiFormat = AdvisorApiFormat.CHAT_COMPLETIONS,
-                            providerId = "opencode-zen",
-                            profileId = "preset-opencode-zen",
-                            capabilities = setOf(AiCapability.TEXT_GENERATION, AiCapability.STREAMING),
+                            providerId = "anthropic",
+                            profileId = "preset-anthropic",
+                            capabilities =
+                                setOf(
+                                    AiCapability.TEXT_GENERATION,
+                                    AiCapability.VISION_INPUT,
+                                    AiCapability.STREAMING,
+                                ),
                         ),
-                    apiKeyUrl = "https://opencode.ai/zen",
+                    apiKeyUrl = "https://platform.claude.com/settings/keys",
                 ),
                 AdvisorProviderPreset(
                     id = AdvisorProviderPresetId.GEMINI,
@@ -63,7 +78,46 @@ data class AdvisorProviderPreset(
                                     AiCapability.STREAMING,
                                 ),
                         ),
-                    apiKeyUrl = "https://aistudio.google.com/app/apikey",
+                    apiKeyUrl = "https://aistudio.google.com/apikey",
+                ),
+                AdvisorProviderPreset(
+                    id = AdvisorProviderPresetId.XAI,
+                    displayName = "Grok",
+                    config =
+                        AdvisorConfig(
+                            baseUrl = "https://api.x.ai/v1",
+                            model = "grok-4.7",
+                            apiFormat = AdvisorApiFormat.CHAT_COMPLETIONS,
+                            providerId = "xai",
+                            profileId = "preset-xai",
+                            capabilities =
+                                setOf(
+                                    AiCapability.TEXT_GENERATION,
+                                    AiCapability.VISION_INPUT,
+                                    AiCapability.STRUCTURED_OUTPUT,
+                                    AiCapability.STREAMING,
+                                ),
+                        ),
+                    apiKeyUrl = "https://console.x.ai",
+                ),
+                AdvisorProviderPreset(
+                    id = AdvisorProviderPresetId.DEEPSEEK,
+                    displayName = "DeepSeek",
+                    config =
+                        AdvisorConfig(
+                            baseUrl = "https://api.deepseek.com/v1",
+                            model = "deepseek-flash",
+                            apiFormat = AdvisorApiFormat.CHAT_COMPLETIONS,
+                            providerId = "deepseek",
+                            profileId = "preset-deepseek",
+                            capabilities =
+                                setOf(
+                                    AiCapability.TEXT_GENERATION,
+                                    AiCapability.VISION_INPUT,
+                                    AiCapability.STREAMING,
+                                ),
+                        ),
+                    apiKeyUrl = "https://platform.deepseek.com/api_keys",
                 ),
                 AdvisorProviderPreset(
                     id = AdvisorProviderPresetId.OPENROUTER,
@@ -97,6 +151,20 @@ data class AdvisorProviderPreset(
                                 ),
                         ),
                     apiKeyUrl = "https://console.groq.com/keys",
+                ),
+                AdvisorProviderPreset(
+                    id = AdvisorProviderPresetId.OPENCODE_ZEN,
+                    displayName = "OpenCode Zen",
+                    config =
+                        AdvisorConfig(
+                            baseUrl = "https://opencode.ai/zen/v1",
+                            model = "deepseek-v4-flash-free",
+                            apiFormat = AdvisorApiFormat.CHAT_COMPLETIONS,
+                            providerId = "opencode-zen",
+                            profileId = "preset-opencode-zen",
+                            capabilities = setOf(AiCapability.TEXT_GENERATION, AiCapability.STREAMING),
+                        ),
+                    apiKeyUrl = "https://opencode.ai/console",
                 ),
                 AdvisorProviderPreset(
                     id = AdvisorProviderPresetId.CUSTOM,

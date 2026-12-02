@@ -391,9 +391,14 @@ class MainStore(
     fun setFinancialCycle(
         mode: BudgetCycleMode,
         customDay: Int = 1,
+        confirmationMessage: String? = null,
     ) {
         scope.launchSafely {
-            savingsActions.setCycleConfig(mode = mode, customDay = customDay)
+            savingsActions.setCycleConfig(
+                mode = mode,
+                customDay = customDay,
+                confirmationMessage = confirmationMessage,
+            )
         }
     }
 
@@ -657,6 +662,7 @@ class MainStore(
                             cnae = meta?.merchantCnae,
                             providerCategory = meta?.providerCategory,
                             categories = categories,
+                            payeeMcc = meta?.payeeMcc,
                         )
                     val suggestedCat =
                         resolvedCat?.takeUnless { it == fallbackCatId && learnedCat != null }
@@ -728,6 +734,7 @@ class MainStore(
                             cnae = meta?.merchantCnae,
                             providerCategory = meta?.providerCategory,
                             categories = categories,
+                            payeeMcc = meta?.payeeMcc,
                         )
                     val targetCat =
                         resolvedCat?.takeUnless { it == fallbackCatId }
@@ -1908,11 +1915,23 @@ class MainStore(
                                 }
                             }
                         val sourceExp =
-                            recentExpensesForCards.firstOrNull { exp ->
+                            candidate.sourceExternalId?.let { extId ->
+                                recentExpensesForCards.firstOrNull { exp ->
+                                    entityMetadataMap["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"]?.externalId == extId
+                                }
+                            } ?: recentExpensesForCards.firstOrNull { exp ->
+                                val expMeta = entityMetadataMap["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"]
                                 exp.paymentMethod == PaymentMethod.CREDIT &&
-                                    exp.amountCents == candidate.monthlyAmountCents &&
-                                    normalizeTransactionText(exp.displayDescription().orEmpty())
-                                        .contains(normalizeTransactionText(candidate.name))
+                                    kotlin.math.abs(exp.amountCents - candidate.monthlyAmountCents) <=
+                                    maxOf(200L, (candidate.monthlyAmountCents * 2L) / 100L) &&
+                                    (
+                                        (
+                                            !candidate.installmentGroupKey.isNullOrBlank() &&
+                                                candidate.installmentGroupKey == expMeta?.installmentGroupKey
+                                        ) ||
+                                            normalizeTransactionText(exp.displayDescription().orEmpty())
+                                                .contains(normalizeTransactionText(candidate.name))
+                                    )
                             }
                         val sourceMeta = sourceExp?.let { entityMetadataMap["${OpenFinanceEntityKind.EXPENSE.name}:${it.id}"] }
                         if (sourceMeta != null) {
@@ -1920,6 +1939,7 @@ class MainStore(
                                 sourceMeta.copy(
                                     entityKind = OpenFinanceEntityKind.INSTALLMENT,
                                     entityId = planId,
+                                    installmentGroupKey = candidate.installmentGroupKey ?: sourceMeta.installmentGroupKey,
                                 ),
                             )
                         }

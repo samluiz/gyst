@@ -66,6 +66,9 @@ data class UiV31Strings(
     val cycleDay5: String,
     val cycleCustomDay: String,
     val cycleCustomDayLabel: String,
+    val cycleCustomDaySavedToast: String,
+    val cycleSavedToast: String,
+    val cycleCustomDayRangeError: String,
     val paceComparedHint: String,
     // Forecast realistic / recurring
     val forecastRealistic: String,
@@ -877,6 +880,20 @@ data class AppStrings(
     val advisorAdvancedSettings: String,
     val advisorPresetHint: String,
     val advisorGetApiKey: String,
+    val advisorDefaultModelLabel: String,
+    val advisorDisconnectedTitle: String,
+    val advisorDisconnectedBody: String,
+    val advisorConnectCta: String,
+    val advisorAskDisabledPlaceholder: String,
+    val advisorProviderGuideOpenAi: String,
+    val advisorProviderGuideAnthropic: String,
+    val advisorProviderGuideGemini: String,
+    val advisorProviderGuideXai: String,
+    val advisorProviderGuideDeepSeek: String,
+    val advisorProviderGuideOpenRouter: String,
+    val advisorProviderGuideGroq: String,
+    val advisorProviderGuideOpenCodeZen: String,
+    val advisorProviderGuideCustom: String,
     val advisorInvalidBaseUrl: String,
     val advisorModelRequired: String,
     val advisorKeyRequired: String,
@@ -1086,6 +1103,35 @@ private val ptBr =
         advisorAdvancedSettings = "Ajustes avançados",
         advisorPresetHint = "Escolha um provedor e informe somente sua chave.",
         advisorGetApiKey = "Obter chave de API em {provider}",
+        advisorDefaultModelLabel = "Modelo padrão: {model}",
+        advisorDisconnectedTitle = "Consultor de IA desconectado",
+        advisorDisconnectedBody =
+            "Para usar o chat financeiro, configure uma chave de API de um provedor de IA " +
+                "(OpenAI, Claude, Gemini, Grok, DeepSeek ou compatível). A chave fica salva apenas neste dispositivo.",
+        advisorConnectCta = "Configurar chave de API",
+        advisorAskDisabledPlaceholder = "Configure uma chave de API para ativar o chat",
+        advisorProviderGuideOpenAi =
+            "OpenAI Platform — Gere a chave em platform.openai.com/api-keys " +
+                "(requer créditos de API; a assinatura ChatGPT Plus não inclui API).",
+        advisorProviderGuideAnthropic =
+            "Anthropic (Claude) — Gere a chave em platform.claude.com/settings/keys " +
+                "(requer créditos no Console; usa endpoint compatível com OpenAI).",
+        advisorProviderGuideGemini =
+            "Google AI Studio — Crie uma chave gratuita ou paga em aistudio.google.com/apikey. " +
+                "Excelente equilíbrio entre velocidade, visão e custo.",
+        advisorProviderGuideXai =
+            "xAI (Grok) — Acesse console.x.ai, adicione créditos e gere uma chave para os modelos Grok.",
+        advisorProviderGuideDeepSeek =
+            "DeepSeek Platform — Crie sua chave em platform.deepseek.com/api_keys após adicionar saldo na conta.",
+        advisorProviderGuideOpenRouter =
+            "OpenRouter — Agregador com modelos gratuitos e pagos. Gere sua chave em openrouter.ai/settings/keys.",
+        advisorProviderGuideGroq =
+            "GroqCloud — Inferência ultrarrápida com cota gratuita. Crie sua chave em console.groq.com/keys.",
+        advisorProviderGuideOpenCodeZen =
+            "OpenCode Console (Zen) — Gateway com modelos gratuitos selecionados. Gere sua chave em opencode.ai/console.",
+        advisorProviderGuideCustom =
+            "Personalizado — Informe qualquer URL base compatível com OpenAI " +
+                "(HTTPS ou localhost, como Ollama/LM Studio), modelo e chave.",
         advisorInvalidBaseUrl = "Use HTTPS ou um provedor local em localhost.",
         advisorModelRequired = "Informe o modelo.",
         advisorKeyRequired = "Informe a chave do provedor selecionado.",
@@ -1557,6 +1603,9 @@ private val ptBr =
                 cycleDay5 = "Dia 5 (dia útil)",
                 cycleCustomDay = "Dia personalizado",
                 cycleCustomDayLabel = "Dia de início (1–31)",
+                cycleCustomDaySavedToast = "Ciclo financeiro atualizado: início no dia {day}.",
+                cycleSavedToast = "Ciclo financeiro atualizado: {cycle}.",
+                cycleCustomDayRangeError = "Informe um dia entre 1 e 31.",
                 paceComparedHint = "Ritmo até o dia {day} vs ciclo anterior",
                 forecastRealistic = "Projeção realista",
                 forecastFixedOnly = "Apenas fixos",
@@ -1880,6 +1929,35 @@ private val enUs =
         advisorAdvancedSettings = "Advanced settings",
         advisorPresetHint = "Choose a provider, then enter only your key.",
         advisorGetApiKey = "Get an API key from {provider}",
+        advisorDefaultModelLabel = "Default model: {model}",
+        advisorDisconnectedTitle = "AI advisor not connected",
+        advisorDisconnectedBody =
+            "To chat with the financial advisor, add an API key from an AI provider " +
+                "(OpenAI, Claude, Gemini, Grok, DeepSeek, or compatible). Your key stays stored only on this device.",
+        advisorConnectCta = "Set up API key",
+        advisorAskDisabledPlaceholder = "Add an API key to enable chat",
+        advisorProviderGuideOpenAi =
+            "OpenAI Platform — Create a key at platform.openai.com/api-keys " +
+                "(requires API billing credits; ChatGPT Plus does not include API access).",
+        advisorProviderGuideAnthropic =
+            "Anthropic (Claude) — Create a key at platform.claude.com/settings/keys " +
+                "(requires Console credits; uses Anthropic's OpenAI-compatible endpoint).",
+        advisorProviderGuideGemini =
+            "Google AI Studio — Create a free-tier or paid key at aistudio.google.com/apikey. " +
+                "Strong balance of speed, vision, and cost.",
+        advisorProviderGuideXai =
+            "xAI (Grok) — Open console.x.ai, add API credits, and generate a key for Grok models.",
+        advisorProviderGuideDeepSeek =
+            "DeepSeek Platform — Create your key at platform.deepseek.com/api_keys after topping up your balance.",
+        advisorProviderGuideOpenRouter =
+            "OpenRouter — Multi-model router with free and paid tiers. Generate a key at openrouter.ai/settings/keys.",
+        advisorProviderGuideGroq =
+            "GroqCloud — Ultra-fast inference with a free tier. Create a key at console.groq.com/keys.",
+        advisorProviderGuideOpenCodeZen =
+            "OpenCode Console (Zen) — Curated gateway with free models. Generate a key at opencode.ai/console.",
+        advisorProviderGuideCustom =
+            "Custom — Enter any OpenAI-compatible base URL " +
+                "(HTTPS or localhost such as Ollama/LM Studio), model ID, and key.",
         advisorInvalidBaseUrl = "Use HTTPS or a local provider on localhost.",
         advisorModelRequired = "Enter the model.",
         advisorKeyRequired = "Enter the key for the selected provider.",
@@ -2351,6 +2429,9 @@ private val enUs =
                 cycleDay5 = "5th (business day)",
                 cycleCustomDay = "Custom day",
                 cycleCustomDayLabel = "Start day (1–31)",
+                cycleCustomDaySavedToast = "Financial cycle updated: starts on day {day}.",
+                cycleSavedToast = "Financial cycle updated: {cycle}.",
+                cycleCustomDayRangeError = "Enter a day between 1 and 31.",
                 paceComparedHint = "Pace through day {day} vs prior cycle",
                 forecastRealistic = "Realistic forecast",
                 forecastFixedOnly = "Fixed only",

@@ -90,9 +90,12 @@ internal fun AdvisorPlanningContent(
     onRetryMessage: (String, String) -> Unit,
     onCancelResponse: () -> Unit,
     onDisconnect: () -> Unit,
+    autoPromptConfig: Boolean = true,
 ) {
     val advisor = state.advisor
-    var showConfig by remember(advisor.isConfigured) { mutableStateOf(!advisor.isConfigured) }
+    var showConfig by remember(advisor.isConfigured, autoPromptConfig) {
+        mutableStateOf(autoPromptConfig && !advisor.isConfigured)
+    }
     var showConversationList by remember { mutableStateOf(false) }
     var prompt by remember { mutableStateOf("") }
     var pendingConfig by remember { mutableStateOf<AdvisorConfig?>(null) }
@@ -229,6 +232,26 @@ private fun AdvisorConversationContent(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            if (!advisor.isConfigured) {
+                item(key = "advisor-disconnected") {
+                    PanelCard(
+                        title = s.advisorDisconnectedTitle,
+                        icon = Icons.Default.Key,
+                    ) {
+                        Text(
+                            text = s.advisorDisconnectedBody,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        CompactPrimaryButton(
+                            text = s.advisorConnectCta,
+                            squared = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = onShowConfig,
+                        )
+                    }
+                }
+            }
             if (advisor.isOverviewLoading || advisor.overview != null) {
                 item(key = "advisor-welcome") {
                     AdvisorOpeningMessage(
@@ -238,7 +261,7 @@ private fun AdvisorConversationContent(
                     )
                 }
             }
-            if (advisor.messages.isEmpty() && !advisor.isLoading) {
+            if (advisor.isConfigured && advisor.messages.isEmpty() && !advisor.isLoading) {
                 item(key = "advisor-suggestions") {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -278,12 +301,21 @@ private fun AdvisorConversationContent(
             OutlinedTextField(
                 value = prompt,
                 onValueChange = onPromptChange,
-                placeholder = { Text(s.advisorAsk) },
+                placeholder = { Text(if (advisor.isConfigured) s.advisorAsk else s.advisorAskDisabledPlaceholder) },
                 modifier = Modifier.weight(1f),
                 enabled = advisor.isConfigured && !advisor.isLoading && !advisor.isOverviewLoading,
                 maxLines = 4,
             )
             when {
+                !advisor.isConfigured -> {
+                    IconButton(onClick = onShowConfig) {
+                        Icon(
+                            Icons.Default.Key,
+                            contentDescription = s.advisorConnectCta,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
                 advisor.isLoading -> {
                     IconButton(onClick = onCancelResponse) {
                         Icon(Icons.Default.StopCircle, contentDescription = s.advisorCancelResponse)
@@ -297,7 +329,7 @@ private fun AdvisorConversationContent(
                 }
                 else -> {
                     IconButton(
-                        enabled = advisor.isConfigured && prompt.isNotBlank(),
+                        enabled = prompt.isNotBlank(),
                         onClick = onAsk,
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = s.advisorAsk)
@@ -690,6 +722,22 @@ internal fun displayConversationTitle(
     fallback: String,
 ): String = title?.trim()?.takeIf(String::isNotBlank) ?: fallback
 
+internal fun advisorProviderGuideText(
+    presetId: AdvisorProviderPresetId,
+    s: AppStrings,
+): String =
+    when (presetId) {
+        AdvisorProviderPresetId.OPENAI -> s.advisorProviderGuideOpenAi
+        AdvisorProviderPresetId.ANTHROPIC -> s.advisorProviderGuideAnthropic
+        AdvisorProviderPresetId.GEMINI -> s.advisorProviderGuideGemini
+        AdvisorProviderPresetId.XAI -> s.advisorProviderGuideXai
+        AdvisorProviderPresetId.DEEPSEEK -> s.advisorProviderGuideDeepSeek
+        AdvisorProviderPresetId.OPENROUTER -> s.advisorProviderGuideOpenRouter
+        AdvisorProviderPresetId.GROQ -> s.advisorProviderGuideGroq
+        AdvisorProviderPresetId.OPENCODE_ZEN -> s.advisorProviderGuideOpenCodeZen
+        AdvisorProviderPresetId.CUSTOM -> s.advisorProviderGuideCustom
+    }
+
 @Composable
 private fun AdvisorConfigDialog(
     s: AppStrings,
@@ -762,7 +810,18 @@ private fun AdvisorConfigDialog(
                 )
             }
         }
-        Text(s.advisorPresetHint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            text = advisorProviderGuideText(selectedPresetId, s),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        selectedPreset.config?.let { presetCfg ->
+            Text(
+                text = s.advisorDefaultModelLabel.replace("{model}", presetCfg.model),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
         selectedPreset.apiKeyUrl?.let { apiKeyUrl ->
             Row(
                 modifier =
