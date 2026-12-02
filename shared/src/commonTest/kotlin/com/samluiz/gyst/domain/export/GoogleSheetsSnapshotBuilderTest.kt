@@ -17,6 +17,7 @@ import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
+import com.samluiz.gyst.domain.usecase.OpenCardBillSummary
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
@@ -358,8 +359,22 @@ class GoogleSheetsSnapshotBuilderTest {
                     name = "Cartão Ultravioleta",
                     number = "453200001234",
                     type = OpenFinanceAccountType.CREDIT,
-                    balanceCents = 128_500L,
+                    // Total used limit across future installments — MUST NOT be displayed
+                    balanceCents = 420_000L,
                     enabled = true,
+                    mappedCreditCardId = "card-uv",
+                ),
+                OpenFinanceAccount(
+                    id = "acc-card-zero",
+                    itemId = "item-4",
+                    institutionName = "Itaú",
+                    name = "Cartão Luiza",
+                    number = "8486",
+                    type = OpenFinanceAccountType.CREDIT,
+                    // 21x purchase limit used, 0 bill -> MUST display R$ 0,00
+                    balanceCents = 388_899L,
+                    enabled = true,
+                    mappedCreditCardId = "card-luiza",
                 ),
                 OpenFinanceAccount(
                     id = "acc-disabled",
@@ -369,6 +384,33 @@ class GoogleSheetsSnapshotBuilderTest {
                     type = OpenFinanceAccountType.BANK,
                     balanceCents = 50_000L,
                     enabled = false,
+                ),
+            )
+        val openCardBills =
+            listOf(
+                OpenCardBillSummary(
+                    cardId = "card-uv",
+                    cardName = "Cartão Ultravioleta",
+                    closingDay = 25,
+                    dueDay = 5,
+                    cycleSpendCents = 128_500L,
+                    liveBalanceCents = 420_000L,
+                    daysUntilClosing = 0,
+                    daysUntilDue = 0,
+                    openBillAmountCents = 128_500L,
+                    isPaid = true,
+                ),
+                OpenCardBillSummary(
+                    cardId = "card-luiza",
+                    cardName = "Cartão Luiza",
+                    closingDay = 25,
+                    dueDay = 5,
+                    cycleSpendCents = 0L,
+                    liveBalanceCents = 388_899L,
+                    daysUntilClosing = 0,
+                    daysUntilDue = 0,
+                    openBillAmountCents = null,
+                    isPaid = false,
                 ),
             )
 
@@ -386,20 +428,26 @@ class GoogleSheetsSnapshotBuilderTest {
                 generatedAtLabel = "2026-07-15 12:00",
                 languageCode = "pt",
                 openFinanceAccounts = accounts,
+                openCardBills = openCardBills,
             )
 
         val summaryTab = workbook.tabs.first()
         assertEquals(8, summaryTab.totalRowIndex)
         assertEquals(10, summaryTab.secondaryHeaderRowIndex)
-        // 9 base rows + 1 spacer + 1 secondary header + 2 enabled accounts = 13
-        assertEquals(13, summaryTab.rows.size)
+        // 9 base rows + 1 spacer + 1 secondary header + 3 enabled accounts = 14
+        assertEquals(14, summaryTab.rows.size)
         assertEquals(SheetCell.Text("Contas & Cartões"), summaryTab.rows[10][0])
+        assertEquals(SheetCell.Text("Saldo / Fatura do mês"), summaryTab.rows[10][3])
         assertEquals(SheetCell.Text("Conta Corrente"), summaryTab.rows[11][0])
         assertEquals(SheetCell.CurrencyCents(345_000L), summaryTab.rows[11][3])
         assertEquals(SheetCell.Text("•••• 8765"), summaryTab.rows[11][4])
-        assertEquals(SheetCell.Text("Cartão Ultravioleta"), summaryTab.rows[12][0])
-        assertEquals(SheetCell.CurrencyCents(128_500L), summaryTab.rows[12][3])
-        assertEquals(SheetCell.Text("•••• 1234"), summaryTab.rows[12][4])
+        assertEquals(SheetCell.Text("Cartão Luiza"), summaryTab.rows[12][0])
+        assertEquals(SheetCell.CurrencyCents(0L), summaryTab.rows[12][3])
+        assertEquals(SheetCell.Text("Sem fatura"), summaryTab.rows[12][5])
+        assertEquals(SheetCell.Text("Cartão Ultravioleta"), summaryTab.rows[13][0])
+        assertEquals(SheetCell.CurrencyCents(128_500L), summaryTab.rows[13][3])
+        assertEquals(SheetCell.Text("•••• 1234"), summaryTab.rows[13][4])
+        assertEquals(SheetCell.Text("Paga"), summaryTab.rows[13][5])
 
         val payloads =
             buildJsonArray {
@@ -412,6 +460,7 @@ class GoogleSheetsSnapshotBuilderTest {
             }
         assertTrue(payloads.toString().contains("3450.00"))
         assertTrue(payloads.toString().contains("1285.00"))
+        assertFalse(payloads.toString().contains("3888.99"))
     }
 
     @Test

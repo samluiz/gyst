@@ -16,6 +16,7 @@ import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
+import com.samluiz.gyst.domain.usecase.OpenCardBillSummary
 import kotlinx.datetime.LocalDate
 import kotlin.math.abs
 
@@ -117,12 +118,22 @@ object GoogleSheetsSnapshotBuilder {
         languageCode: String,
         openFinanceAccounts: List<OpenFinanceAccount> = emptyList(),
         cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
+        openCardBills: List<OpenCardBillSummary> = emptyList(),
     ): GoogleSheetsWorkbookSnapshot {
         val pt = languageCode.lowercase().startsWith("pt")
         val categoryById = categories.associateBy { it.id }
         val cardById = creditCards.associateBy { it.id }
 
-        val summaryTab = buildSummaryTab(monthlySummaries, currentMonth, generatedAtLabel, pt, openFinanceAccounts, cycleConfig)
+        val summaryTab =
+            buildSummaryTab(
+                summaries = monthlySummaries,
+                currentMonth = currentMonth,
+                generatedAtLabel = generatedAtLabel,
+                pt = pt,
+                openFinanceAccounts = openFinanceAccounts,
+                cycleConfig = cycleConfig,
+                openCardBills = openCardBills,
+            )
         val transactionsTab = buildTransactionsTab(expenses, incomes, categoryById, cardById, pt, cycleConfig)
         val categoriesTab = buildCategoriesTab(expenses, categories, currentMonth, pt, cycleConfig)
         val commitmentsTab = buildCommitmentsTab(subscriptions, installments, categoryById, currentMonth, pt)
@@ -143,6 +154,7 @@ object GoogleSheetsSnapshotBuilder {
         pt: Boolean,
         openFinanceAccounts: List<OpenFinanceAccount> = emptyList(),
         cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
+        openCardBills: List<OpenCardBillSummary> = emptyList(),
     ): ManagedSheetTab {
         val nonEmpty =
             summaries
@@ -278,8 +290,9 @@ object GoogleSheetsSnapshotBuilder {
         val totalRowIdx = if (dataRows.isNotEmpty()) mainRows.lastIndex else null
         val activeBalanceAccounts =
             openFinanceAccounts
-                .filter { it.enabled && it.balanceCents != null }
+                .filter { it.enabled && (it.balanceCents != null || it.type == OpenFinanceAccountType.CREDIT) }
                 .sortedWith(compareBy<OpenFinanceAccount> { it.type == OpenFinanceAccountType.CREDIT }.thenBy { it.name.lowercase() })
+        val cardBillByCardId = openCardBills.associateBy { it.cardId }
 
         val secondaryHeaderIdx: Int?
         val allRows: List<List<SheetCell>>
@@ -287,9 +300,9 @@ object GoogleSheetsSnapshotBuilder {
             secondaryHeaderIdx = mainRows.size + 1
             val accountsHeader =
                 if (pt) {
-                    listOf("Contas & Cartões", "Banco", "Tipo", "Saldo / Fatura", "Final", "Status", "")
+                    listOf("Contas & Cartões", "Banco", "Tipo", "Saldo / Fatura do mês", "Final", "Status", "")
                 } else {
-                    listOf("Accounts & Cards", "Bank", "Type", "Balance / Bill", "Ending", "Status", "")
+                    listOf("Accounts & Cards", "Bank", "Type", "Balance / Monthly Bill", "Ending", "Status", "")
                 }.map(SheetCell::Text)
             val accountRows =
                 activeBalanceAccounts.map { account ->
@@ -306,13 +319,37 @@ object GoogleSheetsSnapshotBuilder {
                             ?.takeLast(4)
                             ?.let { "•••• $it" }
                             ?: "—"
+                    val matchedBill =
+                        if (account.type == OpenFinanceAccountType.CREDIT) {
+                            account.mappedCreditCardId?.let { cardBillByCardId[it] }
+                        } else {
+                            null
+                        }
+                    val displayedAmountCents =
+                        if (account.type == OpenFinanceAccountType.CREDIT) {
+                            // Never fall back to account.balanceCents (total used credit limit across
+                            // future installments): strictly mirror the app's monthly bill source of truth.
+                            matchedBill?.displayAmountCents ?: 0L
+                        } else {
+                            account.balanceCents ?: 0L
+                        }
+                    val statusLabel =
+                        if (account.type == OpenFinanceAccountType.CREDIT) {
+                            when {
+                                displayedAmountCents <= 0L -> if (pt) "Sem fatura" else "No statement"
+                                matchedBill?.isPaid == true -> if (pt) "Paga" else "Paid"
+                                else -> if (pt) "Em aberto" else "Open"
+                            }
+                        } else {
+                            if (pt) "Conectado" else "Connected"
+                        }
                     listOf(
                         SheetCell.Text(account.name),
                         SheetCell.Text(account.institutionName.ifBlank { "Open Finance" }),
                         SheetCell.Text(typeLabel),
-                        SheetCell.CurrencyCents(account.balanceCents ?: 0L),
+                        SheetCell.CurrencyCents(displayedAmountCents),
                         SheetCell.Text(ending),
-                        SheetCell.Text(if (pt) "Conectado" else "Connected"),
+                        SheetCell.Text(statusLabel),
                         SheetCell.Text(""),
                     )
                 }

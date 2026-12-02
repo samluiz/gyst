@@ -1386,9 +1386,9 @@ class MainStore(
                         val (s, e) = trailingBounds[idx]
                         async {
                             if (cycleConfig.isCustomCycle) {
-                                incomeRepository.totalByDateRange(s, e)
+                                incomeRepository.recurringTotalByDateRange(s, e)
                             } else {
-                                incomeRepository.monthlyTotal(ym)
+                                incomeRepository.recurringMonthlyTotal(ym)
                             }
                         }
                     }

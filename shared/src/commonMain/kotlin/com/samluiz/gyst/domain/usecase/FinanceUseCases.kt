@@ -63,14 +63,29 @@ class ComputeMonthlySummaryUseCase(
             } else {
                 incomeRepository?.monthlyTotal(yearMonth) ?: 0L
             }
+        val loggedRecurringIncomeCents =
+            if (cycleConfig.isCustomCycle) {
+                incomeRepository?.recurringTotalByDateRange(cycleStart, cycleEnd) ?: 0L
+            } else {
+                incomeRepository?.recurringMonthlyTotal(yearMonth) ?: 0L
+            }
         val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
         val todayCycleMonth = FinancialCycle.cycleMonthForDate(today, cycleConfig)
         val baselinePlannedIncome = plannedIncomeCents.takeIf { it > 0L } ?: fallbackIncomeCents
         val effectiveIncomeCents =
             when {
-                yearMonth >= todayCycleMonth && baselinePlannedIncome > 0L ->
+                yearMonth > todayCycleMonth && baselinePlannedIncome > 0L ->
+                    maxOf(loggedRecurringIncomeCents, baselinePlannedIncome)
+                yearMonth == todayCycleMonth && baselinePlannedIncome > 0L ->
                     maxOf(loggedIncomeCents, baselinePlannedIncome)
                 loggedIncomeCents > 0L -> loggedIncomeCents
+                else -> baselinePlannedIncome
+            }
+        val recurringIncomeBaseCents =
+            when {
+                yearMonth >= todayCycleMonth && baselinePlannedIncome > 0L ->
+                    maxOf(loggedRecurringIncomeCents, baselinePlannedIncome)
+                loggedRecurringIncomeCents > 0L -> loggedRecurringIncomeCents
                 else -> baselinePlannedIncome
             }
         val allocations = budget?.let { budgetRepository.allocationsByBudgetMonth(it.id) }.orEmpty()
@@ -98,8 +113,8 @@ class ComputeMonthlySummaryUseCase(
             }
         val commitments = scheduleRepository.commitmentsForMonth(yearMonth)
         val goalAllocationCents =
-            if (yearMonth >= todayCycleMonth && goalAllocationPercentBps > 0 && effectiveIncomeCents > 0L) {
-                (effectiveIncomeCents * goalAllocationPercentBps.coerceIn(0, 10_000).toLong()) / 10_000L
+            if (yearMonth >= todayCycleMonth && goalAllocationPercentBps > 0 && recurringIncomeBaseCents > 0L) {
+                (recurringIncomeBaseCents * goalAllocationPercentBps.coerceIn(0, 10_000).toLong()) / 10_000L
             } else {
                 0L
             }
@@ -133,7 +148,7 @@ class ComputeMonthlySummaryUseCase(
             remainingTotalCents = effectiveIncomeCents - spentTotal - commitments - goalAllocationCents,
             commitmentsCents = commitments,
             perCategory = categories,
-            loggedIncomeCents = loggedIncomeCents,
+            loggedIncomeCents = if (yearMonth > todayCycleMonth) loggedRecurringIncomeCents else loggedIncomeCents,
             plannedIncomeCents = baselinePlannedIncome,
             goalAllocationCents = goalAllocationCents,
             cycleStartDate = cycleStart,
@@ -160,13 +175,21 @@ class ComputeCashFlowForecastUseCase(
         val start = FinancialCycle.cycleMonthForDate(fromDate, cycleConfig)
         val startBudget = budgetRepository.findByYearMonth(start)
         val (startFrom, startTo) = FinancialCycle.bounds(start, cycleConfig)
-        val startLoggedIncome =
+        val startLoggedTotalIncome =
             if (cycleConfig.isCustomCycle) {
                 incomeRepository?.totalByDateRange(startFrom, startTo) ?: 0L
             } else {
                 incomeRepository?.monthlyTotal(start) ?: 0L
             }
-        var carryIncome = maxOf(startLoggedIncome, startBudget?.totalIncomeCents ?: 0L, fallbackIncomeCents)
+        // Exclude one-off REFUND entries from carried-forward recurring income so refunds in the
+        // current cycle never inflate projected income for the next 11 future months.
+        val startLoggedRecurringIncome =
+            if (cycleConfig.isCustomCycle) {
+                incomeRepository?.recurringTotalByDateRange(startFrom, startTo) ?: 0L
+            } else {
+                incomeRepository?.recurringMonthlyTotal(start) ?: 0L
+            }
+        var carryIncome = maxOf(startLoggedRecurringIncome, startBudget?.totalIncomeCents ?: 0L, fallbackIncomeCents)
         var carryPlanned =
             startBudget
                 ?.let { budgetRepository.allocationsByBudgetMonth(it.id).sumOf { alloc -> alloc.plannedCents } }
@@ -187,24 +210,30 @@ class ComputeCashFlowForecastUseCase(
             // commitmentsForMonth(ym) avoids 0x/2x sawtooth jumps on end-of-month payday cycles.
             val commitments = scheduleRepository.commitmentsForMonth(ym)
             val recurring = recurringExpenseRepository.activeForMonth(ym).sumOf { it.amountCents }
-            val loggedIncome =
+            val loggedRecurringIncome =
                 when {
-                    offset == 0 -> startLoggedIncome
-                    cycleConfig.isCustomCycle -> incomeRepository?.totalByDateRange(ymFrom, ymTo) ?: 0L
-                    else -> incomeRepository?.monthlyTotal(ym) ?: 0L
+                    offset == 0 -> startLoggedRecurringIncome
+                    cycleConfig.isCustomCycle -> incomeRepository?.recurringTotalByDateRange(ymFrom, ymTo) ?: 0L
+                    else -> incomeRepository?.recurringMonthlyTotal(ym) ?: 0L
                 }
             val budgetIncome = budget?.totalIncomeCents ?: 0L
-            val income =
+            val recurringIncomeForMonth =
                 when {
-                    budgetIncome > 0L -> maxOf(loggedIncome, budgetIncome)
-                    carryIncome > 0L -> maxOf(loggedIncome, carryIncome)
-                    loggedIncome > 0L -> loggedIncome
+                    budgetIncome > 0L -> maxOf(loggedRecurringIncome, budgetIncome)
+                    carryIncome > 0L -> maxOf(loggedRecurringIncome, carryIncome)
+                    loggedRecurringIncome > 0L -> loggedRecurringIncome
                     else -> 0L
                 }
-            if (budgetIncome > 0L || loggedIncome > carryIncome) {
-                carryIncome = income
+            if (budgetIncome > 0L || loggedRecurringIncome > carryIncome) {
+                carryIncome = recurringIncomeForMonth
                 if (allocations.isNotEmpty()) carryPlanned = allocations.sumOf { it.plannedCents }
             }
+            val income =
+                if (offset == 0) {
+                    maxOf(startLoggedTotalIncome, recurringIncomeForMonth)
+                } else {
+                    recurringIncomeForMonth
+                }
             val actualSpent =
                 if (offset == 0) {
                     if (cycleConfig.isCustomCycle) {
@@ -215,7 +244,12 @@ class ComputeCashFlowForecastUseCase(
                 } else {
                     0L
                 }
-            val goalAllocation = if (safeGoalBps > 0L && income > 0L) (income * safeGoalBps) / 10_000L else 0L
+            val goalAllocation =
+                if (safeGoalBps > 0L && recurringIncomeForMonth > 0L) {
+                    (recurringIncomeForMonth * safeGoalBps) / 10_000L
+                } else {
+                    0L
+                }
             val fixedSpend =
                 if (offset == 0 && actualSpent > 0L) {
                     maxOf(actualSpent, recurring) + commitments + goalAllocation

@@ -530,6 +530,82 @@ class FinanceUseCasesTest {
                 )
             }
         }
+
+    @Test
+    fun forecastAndSummaryExcludeRefundsFromFutureRecurringIncomeAndGoalAllocation() =
+        runTest {
+            val budgetRepo = FakeBudgetRepository()
+            val expenseRepo = FakeExpenseRepository()
+            val scheduleRepo = FakeScheduleRepository()
+            val recurringRepo = FakeRecurringExpenseRepository()
+            val incomeRepo = FakeIncomeRepository()
+
+            // Current cycle (Dec 2026): R$ 10.000,00 salary + R$ 500,00 card refund
+            incomeRepo.upsert(
+                IncomeEntry(
+                    id = "inc-salary",
+                    receivedAt = LocalDate(2026, 12, 1),
+                    amountCents = 1_000_000L,
+                    description = "Salário",
+                    kind = IncomeKind.INCOME,
+                    createdAt = Instant.parse("2026-12-01T10:00:00Z"),
+                ),
+            )
+            incomeRepo.upsert(
+                IncomeEntry(
+                    id = "inc-refund",
+                    receivedAt = LocalDate(2026, 12, 3),
+                    amountCents = 50_000L,
+                    description = "Estorno de pagamento",
+                    kind = IncomeKind.REFUND,
+                    createdAt = Instant.parse("2026-12-03T10:00:00Z"),
+                ),
+            )
+            // Future month (Jan 2027): only a R$ 100,00 refund, zero real salary logged yet
+            incomeRepo.upsert(
+                IncomeEntry(
+                    id = "inc-future-refund",
+                    receivedAt = LocalDate(2027, 1, 3),
+                    amountCents = 10_000L,
+                    description = "Estorno loja",
+                    kind = IncomeKind.REFUND,
+                    createdAt = Instant.parse("2027-01-03T10:00:00Z"),
+                ),
+            )
+
+            val forecast =
+                ComputeCashFlowForecastUseCase(
+                    budgetRepository = budgetRepo,
+                    scheduleRepository = scheduleRepo,
+                    recurringExpenseRepository = recurringRepo,
+                    expenseRepository = expenseRepo,
+                    incomeRepository = incomeRepo,
+                )(
+                    fromDate = LocalDate(2026, 12, 1),
+                    monthsAhead = 3,
+                    // 10%
+                    goalAllocationPercentBps = 1_000,
+                )
+
+            // Current month (offset 0) preserves cash-accurate total inflows (10.500),
+            // but goal allocation (10% of 10.000 = 1.000) and all future months (10.000) NEVER count refunds!
+            assertEquals(1_050_000L, forecast[0].incomeCents)
+            assertEquals(100_000L, forecast[0].goalAllocationCents)
+            assertEquals(1_000_000L, forecast[1].incomeCents)
+            assertEquals(100_000L, forecast[1].goalAllocationCents)
+            assertEquals(1_000_000L, forecast[2].incomeCents)
+
+            // Future month summary never flags a refund as received salary (`loggedIncomeCents == 0L`)
+            val janSummary =
+                ComputeMonthlySummaryUseCase(budgetRepo, expenseRepo, scheduleRepo, incomeRepo)(
+                    yearMonth = YearMonth(2027, 1),
+                    goalAllocationPercentBps = 1_000,
+                    fallbackIncomeCents = 1_000_000L,
+                )
+            assertEquals(0L, janSummary.loggedIncomeCents)
+            assertEquals(1_000_000L, janSummary.totalIncomeCents)
+            assertEquals(100_000L, janSummary.goalAllocationCents)
+        }
 }
 
 private class FakeBudgetRepository : BudgetRepository {
@@ -797,5 +873,15 @@ private class FakeIncomeRepository : IncomeRepository {
     override suspend fun byMonth(yearMonth: YearMonth): List<IncomeEntry> =
         entries.filter { YearMonth.fromDate(it.receivedAt) == yearMonth }
 
+    override suspend fun byDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): List<IncomeEntry> = entries.filter { it.receivedAt >= from && it.receivedAt <= to }
+
     override suspend fun monthlyTotal(yearMonth: YearMonth): Long = byMonth(yearMonth).sumOf { it.amountCents }
+
+    override suspend fun totalByDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): Long = byDateRange(from, to).sumOf { it.amountCents }
 }

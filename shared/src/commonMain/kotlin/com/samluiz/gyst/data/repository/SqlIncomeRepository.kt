@@ -102,4 +102,20 @@ class SqlIncomeRepository(private val holder: DatabaseHolder) : IncomeRepository
                 toDate = to.toString(),
             ).executeAsOne()
         }
+
+    override suspend fun recurringMonthlyTotal(yearMonth: YearMonth): Long {
+        val (from, to) = monthBounds(yearMonth)
+        return recurringTotalByDateRange(from, to)
+    }
+
+    override suspend fun recurringTotalByDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): Long =
+        holder.withDatabase { db ->
+            db.financeQueries.sumRecurringIncomeEntriesByMonth(
+                fromDate = from.toString(),
+                toDate = to.toString(),
+            ).executeAsOne()
+        }
 }

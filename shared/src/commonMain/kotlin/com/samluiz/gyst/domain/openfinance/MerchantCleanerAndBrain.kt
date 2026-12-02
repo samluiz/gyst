@@ -48,10 +48,18 @@ object MerchantCleaner {
     private val LEGAL_ENTITY_SUFFIX_REGEX =
         Regex(
             "\\s+(?:ltda\\.?|ltd\\.?|s\\.?/?a\\.?|eireli|me|epp|s/s|s\\.s\\.|" +
-                "instituicao\\s+de\\s+pagamento|pagamentos?)\\s*$",
+                "instituicao\\s+de\\s+pagamento|meios\\s+de\\s+pagamento|" +
+                "servicos\\s+de\\s+pagamento|solucoes\\s+de\\s+pagamento)\\s*$",
             RegexOption.IGNORE_CASE,
         )
-    private val PIX_DISPLAY_PREFIX_REGEX = Regex("^pix\\s*[•\\-:]\\s*", RegexOption.IGNORE_CASE)
+    private val PIX_DISPLAY_PREFIX_REGEX =
+        Regex(
+            "^(?:pix\\s*[•\\-:]\\s*|pagamento\\s+de\\s+conta\\s+|pagto\\s+de\\s+conta\\s+|" +
+                "pagamento\\s+com\\s+qr\\s+pix\\s+|pagamento\\s+qr\\s+pix\\s+|" +
+                "pagamento\\s+de\\s+pix\\s+qr\\s+code\\s+|pagamento\\s+de\\s+boleto\\s+|" +
+                "pagamento\\s+com\\s+pix\\s+|pagamento\\s+efetuado\\s+)",
+            RegexOption.IGNORE_CASE,
+        )
     private val CANONICAL_STOP_WORDS =
         setOf(
             "ltda",
@@ -212,12 +220,15 @@ object MerchantCleaner {
      * a single key instead of spawning duplicate subscriptions.
      */
     fun canonicalMerchantKey(raw: String): String {
-        val withoutPrefix =
+        var stripped =
             raw
                 .trim()
                 .replace(INSTALLMENT_SUFFIX_REGEX, "")
                 .replace(PIX_DISPLAY_PREFIX_REGEX, "")
-                .let(::stripLegalSuffixes)
+        LEADING_NOISE_PREFIXES.forEach { rx ->
+            stripped = stripped.replace(rx, "").trim()
+        }
+        val withoutPrefix = stripLegalSuffixes(stripped)
         val norm = normalizeTransactionText(withoutPrefix)
         if (norm.isBlank()) return ""
         val tokens =

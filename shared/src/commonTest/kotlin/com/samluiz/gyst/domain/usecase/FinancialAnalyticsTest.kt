@@ -531,4 +531,6 @@ private class StubIncomeRepository(
     override suspend fun byMonth(yearMonth: YearMonth): List<IncomeEntry> = emptyList()
 
     override suspend fun monthlyTotal(yearMonth: YearMonth): Long = totals[yearMonth] ?: 0L
+
+    override suspend fun recurringMonthlyTotal(yearMonth: YearMonth): Long = totals[yearMonth] ?: 0L
 }

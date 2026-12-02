@@ -130,9 +130,9 @@ class DefaultGoogleSheetsSyncService(
                         listOf(currentMonth.plusMonths(-1), currentMonth.plusMonths(-2), currentMonth.plusMonths(-3)).map { ym ->
                             val (s, e) = FinancialCycle.bounds(ym, cycleConfig)
                             if (cycleConfig.isCustomCycle) {
-                                incomeRepository.totalByDateRange(s, e)
+                                incomeRepository.recurringTotalByDateRange(s, e)
                             } else {
-                                incomeRepository.monthlyTotal(ym)
+                                incomeRepository.recurringMonthlyTotal(ym)
                             }
                         },
                     )
@@ -146,7 +146,19 @@ class DefaultGoogleSheetsSyncService(
                             fallbackIncomeCents = if (month >= currentMonth) trailingIncomeFallback else 0L,
                         )
                     }
-                val (cycleStart, _) = FinancialCycle.bounds(currentMonth, cycleConfig)
+                val (cycleStart, cycleEnd) = FinancialCycle.bounds(currentMonth, cycleConfig)
+                val currentCycleExpenses = expenses.filter { it.occurredAt >= cycleStart && it.occurredAt <= cycleEnd }
+                val openFinanceSnapshot = openFinanceSyncService?.state?.value
+                val openCardBills =
+                    FinancialAnalytics.computeOpenCardBills(
+                        cards = cards,
+                        expenses = currentCycleExpenses,
+                        openFinanceAccounts = openFinanceSnapshot?.accounts.orEmpty(),
+                        today = today,
+                        creditBills = openFinanceSnapshot?.creditBills.orEmpty(),
+                        selectedMonth = currentMonth,
+                        cycleConfig = cycleConfig,
+                    )
                 val forecast =
                     computeCashFlowForecastUseCase(
                         fromDate = cycleStart,
@@ -168,8 +180,9 @@ class DefaultGoogleSheetsSyncService(
                         currentMonth = currentMonth,
                         generatedAtLabel = generatedAtLabel,
                         languageCode = languageCode,
-                        openFinanceAccounts = openFinanceSyncService?.state?.value?.accounts.orEmpty(),
+                        openFinanceAccounts = openFinanceSnapshot?.accounts.orEmpty(),
                         cycleConfig = cycleConfig,
+                        openCardBills = openCardBills,
                     )
 
                 val existingId =

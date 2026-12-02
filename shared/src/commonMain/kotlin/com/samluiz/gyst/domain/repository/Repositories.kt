@@ -221,6 +221,16 @@ interface IncomeRepository {
         from: LocalDate,
         to: LocalDate,
     ): Long = monthlyTotal(YearMonth.fromDate(from))
+
+    /** Sums non-refund inflows (`kind != REFUND`) for the month (used for recurring baselines & forecasts). */
+    suspend fun recurringMonthlyTotal(yearMonth: YearMonth): Long =
+        byMonth(yearMonth).filter { it.kind != IncomeKind.REFUND }.sumOf { it.amountCents }
+
+    /** Sums non-refund inflows (`kind != REFUND`) in `from..to` (used for recurring baselines, forecasts, and goal % allocation). */
+    suspend fun recurringTotalByDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): Long = byDateRange(from, to).filter { it.kind != IncomeKind.REFUND }.sumOf { it.amountCents }
 }
 
 interface CreditCardRepository {

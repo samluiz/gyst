@@ -914,6 +914,8 @@ object OpenFinanceTransactionMapper {
             "credito pagamento",
             "credit card payment",
             "payment received",
+            "ajuste cred parc",
+            "ajuste credito parc",
         )
 
     private val STRUCTURED_INSTALLMENT_REGEX =

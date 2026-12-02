@@ -1339,6 +1339,11 @@ SELECT COALESCE(SUM(amount_cents), 0)
 FROM income_entry
 WHERE received_at >= :fromDate AND received_at <= :toDate;
 
+sumRecurringIncomeEntriesByMonth:
+SELECT COALESCE(SUM(amount_cents), 0)
+FROM income_entry
+WHERE received_at >= :fromDate AND received_at <= :toDate AND kind != 'REFUND';
+
 upsertCreditCard {
 UPDATE credit_card
 SET name = ?,

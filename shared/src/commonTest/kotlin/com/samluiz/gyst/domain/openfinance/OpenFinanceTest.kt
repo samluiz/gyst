@@ -11,6 +11,7 @@ import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.IncomeKind
+import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.PaymentScheduleItem
 import com.samluiz.gyst.domain.model.ScheduleKind
@@ -21,10 +22,12 @@ import com.samluiz.gyst.domain.repository.CategoryRepository
 import com.samluiz.gyst.domain.repository.CreditCardRepository
 import com.samluiz.gyst.domain.repository.ExpenseRepository
 import com.samluiz.gyst.domain.repository.IncomeRepository
+import com.samluiz.gyst.domain.repository.InstallmentRepository
 import com.samluiz.gyst.domain.repository.ScheduleRepository
 import com.samluiz.gyst.domain.repository.SettingsRepository
 import com.samluiz.gyst.domain.repository.SubscriptionRepository
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
+import com.samluiz.gyst.domain.usecase.CreateInstallmentPlanUseCase
 import com.samluiz.gyst.domain.usecase.UpsertSubscriptionUseCase
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -1609,6 +1612,266 @@ class OpenFinanceTest {
             assertEquals(1, reloadedService.state.value.creditBills.size)
             assertEquals(LocalDate(2026, 11, 26), reloadedService.state.value.creditBills.single().closingDate)
         }
+
+    @Test
+    fun postRebuildCleanupRemovesSingleCyclePixDuplicatesRealignsInstallmentsAndPreservesRefundTitle() =
+        runTest {
+            // 1. Refund title is never truncated by legal suffix cleaner
+            assertEquals("Estorno de pagamento", MerchantCleaner.cleanDisplayTitle("Estorno de pagamento"))
+
+            // 2. Canonical merchant key unifies "Pagamento de conta ..." and "Pix • ..." variants
+            assertEquals(
+                MerchantCleaner.canonicalMerchantKey("Pix • Client Co Servicos de Rede Nordeste"),
+                MerchantCleaner.canonicalMerchantKey("Pagamento de conta CLIENT CO SERVICOS DE REDE NORDESTE"),
+            )
+
+            // 3. Micro installment rounding credits like AJUSTE CRED PARC S/ JUROS are filtered as noise
+            val microCredit =
+                OpenFinanceTransaction(
+                    externalId = "tx-micro",
+                    accountId = "acc-cx",
+                    itemId = "item-cx",
+                    institutionName = "Caixa",
+                    accountType = OpenFinanceAccountType.CREDIT,
+                    date = LocalDate(2026, 11, 10),
+                    description = "AJUSTE CRED PARC S/ JUROS",
+                    amountCents = 4L,
+                    direction = OpenFinanceDirection.CREDIT,
+                    status = "PENDING",
+                )
+            assertTrue(
+                OpenFinanceTransactionMapper.isInvoicePaymentNoise(microCredit, isCreditAccount = true, hasConnectedCreditCard = true),
+            )
+
+            // 4. Post-import cleanup after full rebuild deactivates single-cycle Pix + canonical dupes
+            //    and realigns legacy purchase-month InstallmentPlan dates to 1A bill-due cycles
+            val clockEpoch = Instant.parse("2026-12-02T12:00:00Z")
+            val secretStore = InMemorySecretStore()
+            val settings = InMemorySettingsRepository()
+            settings.setString("savings.cycle_mode", BudgetCycleMode.PENULTIMATE_BUSINESS_DAY.id)
+            val openFinanceRepo = InMemoryOpenFinanceRepository()
+            val categories =
+                InMemoryCategoryRepository(
+                    listOf(
+                        Category("cat-home", "Moradia", CategoryType.FIXED),
+                        Category("cat-health", "Saúde", CategoryType.VARIABLE),
+                        Category("cat-other", "Outros", CategoryType.VARIABLE),
+                    ),
+                )
+            val cards = InMemoryCreditCardRepository(emptyList())
+            val expenses = InMemoryExpenseRepository()
+            val incomes = InMemoryIncomeRepository()
+            val subs = InMemorySubscriptionRepository()
+            val installments = InMemoryInstallmentRepository()
+            val schedules = InMemoryScheduleRepository()
+
+            // Seed legacy subscriptions & misaligned installment plan (as if left over before rebuild)
+            subs.upsert(Subscription("sub-oneoff", "Pix • Pessoa Unica", 18_000L, 6, "cat-home", true, YearMonth(2026, 5)))
+            subs.upsert(
+                Subscription(
+                    "sub-client-pix",
+                    "Pix • Client Co Servicos de Rede Nordeste",
+                    7_500L,
+                    27,
+                    "cat-home",
+                    true,
+                    YearMonth(2026, 11),
+                ),
+            )
+            subs.upsert(
+                Subscription(
+                    "sub-client-dup",
+                    "Pagamento de conta CLIENT CO SERVICOS DE REDE NORDESTE",
+                    3_316L,
+                    28,
+                    "cat-home",
+                    true,
+                    YearMonth(2026, 12),
+                ),
+            )
+            val legacyPlan =
+                InstallmentPlan(
+                    id = "inst-globo",
+                    name = "Drogaria Globo Parnaib",
+                    totalInstallments = 3,
+                    totalAmountCents = 99_900L,
+                    monthlyAmountCents = 33_300L,
+                    // Legacy off-by-2 start
+                    startYearMonth = YearMonth(2026, 10),
+                    endYearMonth = YearMonth(2026, 12),
+                    categoryId = "cat-health",
+                    active = true,
+                )
+            val createInstallmentPlan = CreateInstallmentPlanUseCase(installments, schedules)
+            createInstallmentPlan(legacyPlan)
+
+            val provider =
+                object : OpenFinanceProvider {
+                    override val id = OpenFinanceProviderId.PLUGGY
+
+                    override suspend fun authenticate(
+                        clientId: String,
+                        clientSecret: String,
+                    ) = "api-key"
+
+                    override suspend fun fetchItem(
+                        apiKey: String,
+                        itemId: String,
+                    ) = OpenFinanceItemInfo(itemId, "Nubank", "UPDATED")
+
+                    override suspend fun fetchAccounts(
+                        apiKey: String,
+                        item: OpenFinanceItemInfo,
+                    ) = listOf(
+                        OpenFinanceAccount("acc-bank", item.itemId, "Nubank", "Conta", type = OpenFinanceAccountType.BANK),
+                        OpenFinanceAccount(
+                            "acc-gold",
+                            item.itemId,
+                            "Nubank",
+                            "gold",
+                            number = "3987",
+                            type = OpenFinanceAccountType.CREDIT,
+                        ),
+                    )
+
+                    override suspend fun fetchCreditBills(
+                        apiKey: String,
+                        account: OpenFinanceAccount,
+                    ) = if (account.id == "acc-gold") {
+                        listOf(
+                            OpenFinanceCreditBill(
+                                id = "bill-gold-dec",
+                                accountId = account.id,
+                                dueDate = LocalDate(2026, 12, 3),
+                                closingDate = LocalDate(2026, 11, 26),
+                                totalAmountCents = 33_300L,
+                            ),
+                        )
+                    } else {
+                        emptyList()
+                    }
+
+                    override suspend fun fetchTransactions(
+                        apiKey: String,
+                        account: OpenFinanceAccount,
+                        fromDate: LocalDate?,
+                        toDate: LocalDate,
+                    ) = when (account.id) {
+                        "acc-bank" ->
+                            listOf(
+                                OpenFinanceTransaction(
+                                    externalId = "tx-oneoff",
+                                    accountId = account.id,
+                                    itemId = account.itemId,
+                                    institutionName = "Nubank",
+                                    accountType = OpenFinanceAccountType.BANK,
+                                    date = LocalDate(2026, 5, 6),
+                                    description = "Transferência enviada pelo Pix|Pessoa Unica",
+                                    amountCents = 18_000L,
+                                    direction = OpenFinanceDirection.DEBIT,
+                                ),
+                                OpenFinanceTransaction(
+                                    externalId = "tx-cc-1",
+                                    accountId = account.id,
+                                    itemId = account.itemId,
+                                    institutionName = "Nubank",
+                                    accountType = OpenFinanceAccountType.BANK,
+                                    date = LocalDate(2026, 10, 29),
+                                    description = "Pix enviado Client Co Servicos de Rede Nordeste",
+                                    amountCents = 7_500L,
+                                    direction = OpenFinanceDirection.DEBIT,
+                                ),
+                                OpenFinanceTransaction(
+                                    externalId = "tx-cc-2",
+                                    accountId = account.id,
+                                    itemId = account.itemId,
+                                    institutionName = "Nubank",
+                                    accountType = OpenFinanceAccountType.BANK,
+                                    date = LocalDate(2026, 11, 27),
+                                    description = "Pix enviado Client Co Servicos de Rede Nordeste",
+                                    amountCents = 7_500L,
+                                    direction = OpenFinanceDirection.DEBIT,
+                                ),
+                            )
+                        "acc-gold" ->
+                            listOf(
+                                OpenFinanceTransaction(
+                                    externalId = "tx-globo-1",
+                                    accountId = account.id,
+                                    itemId = account.itemId,
+                                    institutionName = "Nubank",
+                                    accountType = OpenFinanceAccountType.CREDIT,
+                                    date = LocalDate(2026, 11, 11),
+                                    description = "Drogaria Globo Parnaib 1/3",
+                                    amountCents = 33_300L,
+                                    direction = OpenFinanceDirection.DEBIT,
+                                    installmentNumber = 1,
+                                    totalInstallments = 3,
+                                    billId = "bill-gold-dec",
+                                ),
+                                OpenFinanceTransaction(
+                                    externalId = "tx-globo-2",
+                                    accountId = account.id,
+                                    itemId = account.itemId,
+                                    institutionName = "Nubank",
+                                    accountType = OpenFinanceAccountType.CREDIT,
+                                    date = LocalDate(2026, 11, 26),
+                                    description = "Drogaria Globo Parnaib 2/3",
+                                    amountCents = 33_300L,
+                                    direction = OpenFinanceDirection.DEBIT,
+                                    status = "PENDING",
+                                    installmentNumber = 2,
+                                    totalInstallments = 3,
+                                ),
+                            )
+                        else -> emptyList()
+                    }
+                }
+
+            var nextId = 1
+            val service =
+                DefaultOpenFinanceSyncService(
+                    provider = provider,
+                    secretStore = secretStore,
+                    settingsRepository = settings,
+                    openFinanceRepository = openFinanceRepo,
+                    categoryRepository = categories,
+                    creditCardRepository = cards,
+                    expenseRepository = expenses,
+                    incomeRepository = incomes,
+                    scheduleRepository = schedules,
+                    subscriptionRepository = subs,
+                    installmentRepository = installments,
+                    createInstallmentPlanUseCase = createInstallmentPlan,
+                    upsertSubscriptionUseCase = UpsertSubscriptionUseCase(subs, schedules),
+                    now = { clockEpoch },
+                    idFactory = { prefix -> "${prefix}_${nextId++}" },
+                )
+            assertTrue(
+                service.saveConfigAndDiscoverAccounts(
+                    "cid",
+                    "csec",
+                    listOf("item-nu"),
+                    autoImportWithoutReview = true,
+                    liveAutoSyncEnabled = false,
+                ),
+            )
+            assertTrue(service.rebuildLedgerFromOpenFinance())
+
+            // One-off Pix and duplicate Client Co MUST be deactivated after rebuild!
+            assertFalse(subs.list().first { it.id == "sub-oneoff" }.active)
+            assertFalse(subs.list().first { it.id == "sub-client-dup" }.active)
+            assertTrue(subs.list().first { it.id == "sub-client-pix" }.active)
+
+            // Legacy Drogaria Globo 3x plan MUST be realigned to 2026-12 .. 2027-02
+            // with 2026-12 & 2027-01 reconciled PAID and 2027-02 (R$ 333,00) remaining DUE!
+            val updatedPlan = installments.list().first { it.id == "inst-globo" }
+            assertEquals(YearMonth(2026, 12), updatedPlan.startYearMonth)
+            assertEquals(YearMonth(2027, 2), updatedPlan.endYearMonth)
+            assertEquals(0L, schedules.commitmentsForMonth(YearMonth(2026, 12)))
+            assertEquals(0L, schedules.commitmentsForMonth(YearMonth(2027, 1)))
+            assertEquals(33_300L, schedules.commitmentsForMonth(YearMonth(2027, 2)))
+        }
 }
 
 private class FakeOpenFinanceProvider : OpenFinanceProvider {
@@ -1769,6 +2032,24 @@ private class InMemorySubscriptionRepository : SubscriptionRepository {
     override suspend fun listActive(): List<Subscription> = items.filter { it.active }
 }
 
+private class InMemoryInstallmentRepository : InstallmentRepository {
+    private val items = mutableListOf<InstallmentPlan>()
+
+    override suspend fun upsert(plan: InstallmentPlan) {
+        items.removeAll { it.id == plan.id }
+        items += plan
+    }
+
+    override suspend fun deactivate(id: String) {
+        val idx = items.indexOfFirst { it.id == id }
+        if (idx >= 0) items[idx] = items[idx].copy(active = false)
+    }
+
+    override suspend fun list(): List<InstallmentPlan> = items.toList()
+
+    override suspend fun listActive(): List<InstallmentPlan> = items.filter { it.active }
+}
+
 private class InMemoryCategoryRepository(
     private val items: List<Category>,
 ) : CategoryRepository {
@@ -1867,6 +2148,11 @@ private class InMemoryExpenseRepository : ExpenseRepository {
     override suspend fun listAll(): List<Expense> = stored.toList()
 
     override suspend fun byMonth(yearMonth: YearMonth): List<Expense> = stored.filter { YearMonth.fromDate(it.occurredAt) == yearMonth }
+
+    override suspend fun byDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): List<Expense> = stored.filter { it.occurredAt >= from && it.occurredAt <= to }
 
     override suspend fun byMonthPaged(
         yearMonth: YearMonth,
