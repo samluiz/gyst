@@ -392,12 +392,113 @@ object FinancialAnalytics {
     /**
      * Computes trailing median monthly logged income (in `Long` cents) across completed cycles as
      * a realistic income fallback when no explicit [BudgetMonth] is configured yet.
+     *
+     * When [referenceCycleIncomeCents] is positive, trailing cycles below 25% of that full-cycle
+     * scale (e.g., an incomplete partial-month window after a fresh 30-day Open Finance sync) are
+     * discarded unless at least two completed trailing cycles exist to confirm the lower baseline.
      */
-    fun computeTrailingMedianIncomeCents(trailingCyclesIncomes: List<Long>): Long {
+    fun computeTrailingMedianIncomeCents(
+        trailingCyclesIncomes: List<Long>,
+        referenceCycleIncomeCents: Long = 0L,
+    ): Long {
         val positive = trailingCyclesIncomes.filter { it > 0L }.sorted()
         if (positive.isEmpty()) return 0L
-        val mid = positive.size / 2
-        return if (positive.size % 2 == 1) positive[mid] else (positive[mid - 1] + positive[mid]) / 2L
+        val filtered =
+            if (referenceCycleIncomeCents > 0L) {
+                val minFullCycleCents = referenceCycleIncomeCents / 4L
+                val fullCycles = positive.filter { it >= minFullCycleCents }
+                when {
+                    fullCycles.isNotEmpty() -> fullCycles
+                    positive.size >= 2 -> positive
+                    else -> emptyList()
+                }
+            } else {
+                positive
+            }
+        if (filtered.isEmpty()) return 0L
+        val mid = filtered.size / 2
+        return if (filtered.size % 2 == 1) filtered[mid] else (filtered[mid - 1] + filtered[mid]) / 2L
+    }
+
+    /**
+     * Resolves the recurring monthly income fallback (in `Long` cents) for any future cycle
+     * (`yearMonth > activeCycleMonth`) that has no explicit [BudgetMonth], staying mathematically
+     * aligned with [ComputeCashFlowForecastUseCase]'s carry-forward income baseline.
+     */
+    fun computeFutureMonthIncomeFallbackCents(
+        trailingCyclesIncomes: List<Long>,
+        activeCycleRecurringIncomeCents: Long,
+        activeCyclePlannedIncomeCents: Long = 0L,
+    ): Long {
+        val safeCurrentRecurring = activeCycleRecurringIncomeCents.coerceAtLeast(0L)
+        val safeCurrentPlanned = activeCyclePlannedIncomeCents.coerceAtLeast(0L)
+        val trailingMedian =
+            computeTrailingMedianIncomeCents(
+                trailingCyclesIncomes = trailingCyclesIncomes,
+                referenceCycleIncomeCents = maxOf(safeCurrentRecurring, safeCurrentPlanned),
+            )
+        return maxOf(safeCurrentRecurring, safeCurrentPlanned, trailingMedian)
+    }
+
+    /**
+     * Returns true when [expense] satisfies [subscription]'s recurring charge for a billing cycle.
+     * Essential utility/telecom bills allow ±45% amount variance; fixed subscriptions allow ±R$ 2,00.
+     */
+    fun expenseMatchesSubscription(
+        expense: Expense,
+        subscription: Subscription,
+        scheduledAmountCents: Long = subscription.amountCents,
+    ): Boolean {
+        val expDesc = expense.displayDescription().orEmpty()
+        val matchTarget = subscription.matchKeyword?.takeIf(String::isNotBlank) ?: subscription.name
+        val canonicalTarget = MerchantCleaner.canonicalMerchantKey(matchTarget)
+        val canonicalName = MerchantCleaner.canonicalMerchantKey(subscription.name)
+        val nameOk =
+            matchesCanonicalOrNormalized(expDesc, matchTarget, canonicalTarget) ||
+                matchesCanonicalOrNormalized(expDesc, subscription.name, canonicalName)
+        if (!nameOk) return false
+        val isEssential =
+            BrazilianMerchantBrain.isEssentialRecurringBill(subscription.name) ||
+                BrazilianMerchantBrain.isEssentialRecurringBill(matchTarget)
+        return if (isEssential) {
+            abs(expense.amountCents - scheduledAmountCents) * 100L <= scheduledAmountCents.coerceAtLeast(1L) * 45L
+        } else {
+            abs(expense.amountCents - scheduledAmountCents) <= 200L
+        }
+    }
+
+    /**
+     * Returns true when a credit-card [expense] satisfies an [InstallmentPlan]'s monthly installment.
+     */
+    fun expenseMatchesInstallment(
+        expense: Expense,
+        plan: InstallmentPlan,
+        scheduledAmountCents: Long = plan.monthlyAmountCents,
+    ): Boolean {
+        if (expense.paymentMethod != PaymentMethod.CREDIT) return false
+        if (abs(expense.amountCents - scheduledAmountCents) > 200L) return false
+        val canonicalKey = MerchantCleaner.canonicalMerchantKey(plan.name)
+        return matchesCanonicalOrNormalized(expense.displayDescription().orEmpty(), plan.name, canonicalKey)
+    }
+
+    fun matchesCanonicalOrNormalized(
+        expenseDesc: String,
+        commitmentName: String,
+        canonicalKey: String,
+    ): Boolean {
+        val expNorm = normalizeTransactionText(expenseDesc)
+        val nameNorm = normalizeTransactionText(commitmentName)
+        if (expNorm.isBlank() || nameNorm.isBlank()) return false
+        if (expNorm == nameNorm || expNorm.contains(nameNorm) || nameNorm.contains(expNorm)) return true
+        if (canonicalKey.length >= 3) {
+            val expCanonical = MerchantCleaner.canonicalMerchantKey(expenseDesc)
+            if (expCanonical.isNotBlank() &&
+                (expCanonical == canonicalKey || expCanonical.contains(canonicalKey) || canonicalKey.contains(expCanonical))
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     /**

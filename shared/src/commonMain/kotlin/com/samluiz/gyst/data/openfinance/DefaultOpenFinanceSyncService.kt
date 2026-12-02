@@ -62,6 +62,7 @@ import com.samluiz.gyst.domain.repository.SubscriptionRepository
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
 import com.samluiz.gyst.domain.usecase.CreateInstallmentPlanUseCase
 import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
+import com.samluiz.gyst.domain.usecase.FinancialAnalytics
 import com.samluiz.gyst.domain.usecase.UpsertSubscriptionUseCase
 import com.samluiz.gyst.domain.usecase.id
 import com.samluiz.gyst.domain.usecase.monthBounds
@@ -1234,7 +1235,11 @@ class DefaultOpenFinanceSyncService(
                         .filter { exp ->
                             exp.id in importedExpenseIds &&
                                 exp.paymentMethod != PaymentMethod.CREDIT &&
-                                matchesCanonicalOrNorm(exp.displayDescription().orEmpty(), searchText, canonicalKey)
+                                FinancialAnalytics.matchesCanonicalOrNormalized(
+                                    exp.displayDescription().orEmpty(),
+                                    searchText,
+                                    canonicalKey,
+                                )
                         }
                         .map { FinancialCycle.cycleMonthForDate(it.occurredAt, cycleConfig) }
                         .distinct()
@@ -1453,7 +1458,9 @@ class DefaultOpenFinanceSyncService(
                         val (num, total) = parsed
                         if (total != plan.totalInstallments || num < 1 || num > total) return@mapNotNull null
                         if (abs(tx.amountCents - plan.monthlyAmountCents) > 200L) return@mapNotNull null
-                        if (!matchesCanonicalOrNorm(rawDesc, plan.name, planCanonical)) return@mapNotNull null
+                        if (!FinancialAnalytics.matchesCanonicalOrNormalized(rawDesc, plan.name, planCanonical)) {
+                            return@mapNotNull null
+                        }
                         Triple(tx, num, total)
                     }
                     .maxWithOrNull(compareBy<Triple<OpenFinanceTransaction, Int, Int>> { it.second }.thenBy { it.first.date })
@@ -1919,25 +1926,13 @@ class DefaultOpenFinanceSyncService(
                             reconciled++
                             return@forEach
                         }
-                        val matchTarget = sub.matchKeyword?.takeIf(String::isNotBlank) ?: sub.name
-                        val canonicalKey = MerchantCleaner.canonicalMerchantKey(matchTarget)
-                        val nameKey = MerchantCleaner.canonicalMerchantKey(sub.name)
-                        val isEssential =
-                            BrazilianMerchantBrain.isEssentialRecurringBill(sub.name) ||
-                                BrazilianMerchantBrain.isEssentialRecurringBill(matchTarget)
                         val paid =
                             cycleExpenses.any { exp ->
-                                val expDesc = exp.displayDescription().orEmpty()
-                                val nameOk =
-                                    matchesCanonicalOrNorm(expDesc, matchTarget, canonicalKey) ||
-                                        matchesCanonicalOrNorm(expDesc, sub.name, nameKey)
-                                val amountOk =
-                                    if (isEssential) {
-                                        abs(exp.amountCents - sched.amountCents) * 100L <= sched.amountCents.coerceAtLeast(1L) * 45L
-                                    } else {
-                                        abs(exp.amountCents - sched.amountCents) <= 200L
-                                    }
-                                nameOk && amountOk
+                                FinancialAnalytics.expenseMatchesSubscription(
+                                    expense = exp,
+                                    subscription = sub,
+                                    scheduledAmountCents = sched.amountCents,
+                                )
                             }
                         if (paid) {
                             runCatching { schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso) }
@@ -1946,12 +1941,13 @@ class DefaultOpenFinanceSyncService(
                     }
                     ScheduleKind.INSTALLMENT -> {
                         val plan = activeInstById[sched.refId] ?: return@forEach
-                        val canonicalKey = MerchantCleaner.canonicalMerchantKey(plan.name)
                         val paid =
                             cycleExpenses.any { exp ->
-                                exp.paymentMethod == PaymentMethod.CREDIT &&
-                                    abs(exp.amountCents - sched.amountCents) <= 200L &&
-                                    matchesCanonicalOrNorm(exp.displayDescription().orEmpty(), plan.name, canonicalKey)
+                                FinancialAnalytics.expenseMatchesInstallment(
+                                    expense = exp,
+                                    plan = plan,
+                                    scheduledAmountCents = sched.amountCents,
+                                )
                             }
                         if (paid) {
                             runCatching { schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso) }
@@ -1962,26 +1958,6 @@ class DefaultOpenFinanceSyncService(
             }
         }
         return reconciled
-    }
-
-    private fun matchesCanonicalOrNorm(
-        expenseDesc: String,
-        commitmentName: String,
-        canonicalKey: String,
-    ): Boolean {
-        val expNorm = normalizeTransactionText(expenseDesc)
-        val nameNorm = normalizeTransactionText(commitmentName)
-        if (expNorm.isBlank() || nameNorm.isBlank()) return false
-        if (expNorm == nameNorm || expNorm.contains(nameNorm) || nameNorm.contains(expNorm)) return true
-        if (canonicalKey.length >= 3) {
-            val expCanonical = MerchantCleaner.canonicalMerchantKey(expenseDesc)
-            if (expCanonical.isNotBlank() &&
-                (expCanonical == canonicalKey || expCanonical.contains(canonicalKey) || canonicalKey.contains(expCanonical))
-            ) {
-                return true
-            }
-        }
-        return false
     }
 
     private fun OpenFinanceTransaction.toEntityMetadata(

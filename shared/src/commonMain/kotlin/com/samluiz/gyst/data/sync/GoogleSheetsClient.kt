@@ -31,6 +31,14 @@ data class SyncedSpreadsheetInfo(
     val spreadsheetUrl: String,
 )
 
+interface GoogleSheetsWorkbookTransport {
+    suspend fun syncWorkbook(
+        accessToken: String,
+        existingSpreadsheetId: String?,
+        workbook: GoogleSheetsWorkbookSnapshot,
+    ): SyncedSpreadsheetInfo
+}
+
 class GoogleSheetsApiException(
     val code: GoogleSheetsErrorCode,
     override val message: String,
@@ -51,10 +59,10 @@ class GoogleSheetsClient(
                 socketTimeoutMillis = 45_000
             }
         },
-) {
+) : GoogleSheetsWorkbookTransport {
     private val json = Json { ignoreUnknownKeys = true }
 
-    suspend fun syncWorkbook(
+    override suspend fun syncWorkbook(
         accessToken: String,
         existingSpreadsheetId: String?,
         workbook: GoogleSheetsWorkbookSnapshot,

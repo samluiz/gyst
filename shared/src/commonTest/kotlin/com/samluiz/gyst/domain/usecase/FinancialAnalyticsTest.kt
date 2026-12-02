@@ -859,6 +859,100 @@ class FinancialAnalyticsTest {
         assertEquals(0L, balances[2].balanceCents)
         assertEquals("CONSENT_EXPIRED", balances[2].status)
     }
+
+    @Test
+    fun trailingMedianIncomeFiltersTruncatedPartialCycleWhenCurrentCycleIsFull() {
+        // Fresh 30-day Open Finance sync: Nov has only R$ 139,49 partial Pix while Dec has R$ 13.691,86
+        val currentFallback =
+            FinancialAnalytics.computeTrailingMedianIncomeCents(
+                trailingCyclesIncomes = listOf(13_949L, 0L, 0L),
+                referenceCycleIncomeCents = 1_369_186L,
+            )
+        assertEquals(0L, currentFallback)
+
+        val futureFallback =
+            FinancialAnalytics.computeFutureMonthIncomeFallbackCents(
+                trailingCyclesIncomes = listOf(13_949L, 0L, 0L),
+                activeCycleRecurringIncomeCents = 1_369_186L,
+            )
+        assertEquals(1_369_186L, futureFallback)
+    }
+
+    @Test
+    fun trailingMedianIncomePreservesMultiMonthLowerBaselineWhenCurrentCycleHasBonus() {
+        // 3 completed trailing months of R$ 10.000 must NOT be dropped just because Dec had a R$ 50.000 windfall
+        val currentFallback =
+            FinancialAnalytics.computeTrailingMedianIncomeCents(
+                trailingCyclesIncomes = listOf(1_000_000L, 1_000_000L, 1_000_000L),
+                referenceCycleIncomeCents = 5_000_000L,
+            )
+        assertEquals(1_000_000L, currentFallback)
+
+        // Pre-payday Dec (only R$ 200 logged so far) keeps full R$ 12.500 trailing baseline for current & future
+        val prePaydayCurrent =
+            FinancialAnalytics.computeTrailingMedianIncomeCents(
+                trailingCyclesIncomes = listOf(1_250_000L, 1_250_000L, 1_250_000L),
+                referenceCycleIncomeCents = 20_000L,
+            )
+        val prePaydayFuture =
+            FinancialAnalytics.computeFutureMonthIncomeFallbackCents(
+                trailingCyclesIncomes = listOf(1_250_000L, 1_250_000L, 1_250_000L),
+                activeCycleRecurringIncomeCents = 20_000L,
+            )
+        assertEquals(1_250_000L, prePaydayCurrent)
+        assertEquals(1_250_000L, prePaydayFuture)
+    }
+
+    @Test
+    fun expenseMatchesSubscriptionReconcilesFixedBrlAndEssentialTelecomCards() {
+        val youtubeSub =
+            Subscription(
+                id = "sub-yt",
+                name = "Google YouTube",
+                amountCents = 5_390L,
+                billingDay = 4,
+                categoryId = "cat-subs",
+                startYearMonth = YearMonth(2026, 12),
+                active = true,
+                matchKeyword = "Google YouTube",
+            )
+        val claroSub =
+            Subscription(
+                id = "sub-claro",
+                name = "Claro Pgto Fatu Mensal",
+                amountCents = 3_462L,
+                billingDay = 4,
+                categoryId = "cat-subs",
+                startYearMonth = YearMonth(2026, 12),
+                active = true,
+                matchKeyword = "Claro Pgto Fatu Mensal",
+            )
+        val ytJanCharge =
+            expense(
+                id = "e-yt-jan",
+                date = LocalDate(2027, 1, 4),
+                cents = 5_390L,
+                method = PaymentMethod.CREDIT,
+                cardId = "card-mp",
+                note = "Google YouTube",
+            )
+        val claroJanCharge =
+            expense(
+                id = "e-claro-jan",
+                date = LocalDate(2027, 1, 4),
+                cents = 4_200L,
+                method = PaymentMethod.CREDIT,
+                cardId = "card-mp",
+                note = "Claro Pgto Fatu Mensal",
+            )
+        val ytPriceSpike = ytJanCharge.copy(amountCents = 9_900L)
+
+        assertTrue(FinancialAnalytics.expenseMatchesSubscription(ytJanCharge, youtubeSub))
+        assertFalse(FinancialAnalytics.expenseMatchesSubscription(ytPriceSpike, youtubeSub))
+        // Telecom is an essential recurring bill (±45% tolerance)
+        assertTrue(FinancialAnalytics.expenseMatchesSubscription(claroJanCharge, claroSub))
+        assertFalse(FinancialAnalytics.expenseMatchesSubscription(ytJanCharge, claroSub))
+    }
 }
 
 private class StubBudgetRepository(

@@ -327,6 +327,7 @@ internal object FinancialAuditHarness {
             val prevMonth = currentMonth.plusMonths(-1)
             val nextMonth = currentMonth.plusMonths(1)
             val futureMonth = currentMonth.plusMonths(2)
+            val farFutureMonth = currentMonth.plusMonths(4)
 
             // First refresh runs auto-tracking of Open Finance installments; second refresh reflects
             // newly created installment schedules in summary/forecast.
@@ -335,6 +336,7 @@ internal object FinancialAuditHarness {
             val prevState = store.selectMonthAndAwait(prevMonth)
             val nextState = store.selectMonthAndAwait(nextMonth)
             val futureState = store.selectMonthAndAwait(futureMonth)
+            val farFutureState = store.selectMonthAndAwait(farFutureMonth)
             store.selectMonthAndAwait(currentMonth)
             val capState = store.setVariableBudgetTargetAndAwait(config.variableCapTestCents)
             store.setVariableBudgetTargetAndAwait(null)
@@ -358,12 +360,27 @@ internal object FinancialAuditHarness {
                     allExpenses.forEach { add(FinancialCycle.cycleMonthForDate(it.occurredAt, cycleConfig)) }
                     allIncomes.forEach { add(FinancialCycle.cycleMonthForDate(it.receivedAt, cycleConfig)) }
                 }.sortedByDescending { it.year * 100 + it.month }
+            val activeCycleRecurringIncome =
+                run {
+                    val (s, e) = FinancialCycle.bounds(currentMonth, cycleConfig)
+                    incomeRepo.recurringTotalByDateRange(s, e)
+                }
+            val activeCyclePlannedIncome = budgetRepo.findByYearMonth(currentMonth)?.totalIncomeCents ?: 0L
+            val trailingIncomes =
+                listOf(currentMonth.plusMonths(-1), currentMonth.plusMonths(-2), currentMonth.plusMonths(-3)).map { ym ->
+                    val (s, e) = FinancialCycle.bounds(ym, cycleConfig)
+                    incomeRepo.recurringTotalByDateRange(s, e)
+                }
             val trailingMedianIncome =
                 FinancialAnalytics.computeTrailingMedianIncomeCents(
-                    listOf(currentMonth.plusMonths(-1), currentMonth.plusMonths(-2), currentMonth.plusMonths(-3)).map { ym ->
-                        val (s, e) = FinancialCycle.bounds(ym, cycleConfig)
-                        incomeRepo.recurringTotalByDateRange(s, e)
-                    },
+                    trailingCyclesIncomes = trailingIncomes,
+                    referenceCycleIncomeCents = maxOf(activeCycleRecurringIncome, activeCyclePlannedIncome),
+                )
+            val futureMonthIncomeFallback =
+                FinancialAnalytics.computeFutureMonthIncomeFallbackCents(
+                    trailingCyclesIncomes = trailingIncomes,
+                    activeCycleRecurringIncomeCents = activeCycleRecurringIncome,
+                    activeCyclePlannedIncomeCents = activeCyclePlannedIncome,
                 )
             val summaries =
                 allMonths.map { ym ->
@@ -371,7 +388,12 @@ internal object FinancialAuditHarness {
                         yearMonth = ym,
                         cycleConfig = cycleConfig,
                         goalAllocationPercentBps = currentState.totalGoalAllocationPercentBps,
-                        fallbackIncomeCents = if (ym >= currentMonth) trailingMedianIncome else 0L,
+                        fallbackIncomeCents =
+                            when {
+                                ym > currentMonth -> futureMonthIncomeFallback
+                                ym == currentMonth -> trailingMedianIncome
+                                else -> 0L
+                            },
                     )
                 }
             val sheetsWorkbook =
@@ -403,6 +425,7 @@ internal object FinancialAuditHarness {
                     currentState = currentState,
                     nextState = nextState,
                     futureState = futureState,
+                    farFutureState = farFutureState,
                     capState = capState,
                     allExpenses = allExpenses,
                     allIncomes = allIncomes,
@@ -487,6 +510,7 @@ internal object FinancialAuditHarness {
         currentState: MainState,
         nextState: MainState,
         futureState: MainState,
+        farFutureState: MainState,
         capState: MainState,
         allExpenses: List<Expense>,
         allIncomes: List<IncomeEntry>,
@@ -873,6 +897,44 @@ internal object FinancialAuditHarness {
                 detail =
                     "ofError=${currentState.openFinance.lastErrorCode}, storeError=${currentState.errorMessage}, " +
                         "totalExpenses=${allExpenses.size}, forecastMonths=${currentState.forecast.size}",
+            )
+
+        // 13. Future-month income anchored across +1M/+2M/+4M and aligned with Sheets Resumo vs Projeção 12M
+        val forecastIncomeNext = currentState.forecast.getOrNull(1)?.incomeCents ?: 0L
+        val forecastIncomeFuture = currentState.forecast.getOrNull(2)?.incomeCents ?: 0L
+        val forecastIncomeFar = currentState.forecast.getOrNull(4)?.incomeCents ?: 0L
+        val nextIncome = nextState.summary?.totalIncomeCents ?: 0L
+        val futureIncome = futureState.summary?.totalIncomeCents ?: 0L
+        val farIncome = farFutureState.summary?.totalIncomeCents ?: 0L
+        val forecastTab = sheetsWorkbook.tabs.firstOrNull { it.role == SheetTabRole.FORECAST }
+        val sheetSummaryNextIncome =
+            summaryTab?.rows
+                ?.firstOrNull { (it.getOrNull(0) as? SheetCell.MonthDate)?.yearMonth == nextState.currentMonth }
+                ?.let { (it.getOrNull(1) as? SheetCell.CurrencyCents)?.cents }
+        val sheetForecastNextIncome =
+            forecastTab?.rows
+                ?.firstOrNull { (it.getOrNull(0) as? SheetCell.MonthDate)?.yearMonth == nextState.currentMonth }
+                ?.let { (it.getOrNull(1) as? SheetCell.CurrencyCents)?.cents }
+        val sheetIncomeParity =
+            sheetSummaryNextIncome == null ||
+                (sheetForecastNextIncome != null && sheetSummaryNextIncome == sheetForecastNextIncome)
+        val inv13Pass =
+            forecastIncomeNext > 0L &&
+                nextIncome == forecastIncomeNext &&
+                futureIncome == forecastIncomeFuture &&
+                farIncome == forecastIncomeFar &&
+                sheetIncomeParity
+        results +=
+            AuditInvariantResult(
+                id = "INV-13",
+                name = "Renda futura ancorada (+1M/+2M/+4M) e paridade Resumo × Projeção no Sheets",
+                passed = inv13Pass,
+                detail =
+                    "+1M=${fmtBrl(nextIncome)}/${fmtBrl(forecastIncomeNext)}, " +
+                        "+2M=${fmtBrl(futureIncome)}/${fmtBrl(forecastIncomeFuture)}, " +
+                        "+4M=${fmtBrl(farIncome)}/${fmtBrl(forecastIncomeFar)}, " +
+                        "sheets[+1M]=${sheetSummaryNextIncome?.let(::fmtBrl) ?: "n/a"}/" +
+                        "${sheetForecastNextIncome?.let(::fmtBrl) ?: "n/a"}",
             )
 
         return results

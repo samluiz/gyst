@@ -711,39 +711,89 @@ class MainStore(
                 _state.update { it.copy(infoMessage = removedMessage) }
             } else {
                 val subId = id("sub")
-                val txCycleMonth = FinancialCycle.cycleMonthForDate(expense.occurredAt, _state.value.cycleConfig)
+                val cycleConfig = _state.value.cycleConfig
+                val txCycleMonth = FinancialCycle.cycleMonthForDate(expense.occurredAt, cycleConfig)
                 val matchKeyword =
                     meta?.counterpartyName?.takeIf(String::isNotBlank)
                         ?: meta?.merchantName?.takeIf(String::isNotBlank)
                         ?: cleanName
+                val newSubscription =
+                    Subscription(
+                        id = subId,
+                        name = cleanName,
+                        amountCents = expense.amountCents,
+                        billingDay = expense.occurredAt.day.coerceIn(1, 28),
+                        categoryId = expense.categoryId,
+                        startYearMonth = txCycleMonth,
+                        active = true,
+                        matchKeyword = matchKeyword.take(80),
+                    )
                 upsertSubscriptionUseCase(
-                    subscription =
-                        Subscription(
-                            id = subId,
-                            name = cleanName,
-                            amountCents = expense.amountCents,
-                            billingDay = expense.occurredAt.day.coerceIn(1, 28),
-                            categoryId = expense.categoryId,
-                            startYearMonth = txCycleMonth,
-                            active = true,
-                            matchKeyword = matchKeyword.take(80),
-                        ),
+                    subscription = newSubscription,
                     monthsAhead = 12,
-                    scheduleStartYearMonth = _state.value.currentMonth,
+                    scheduleStartYearMonth = minOf(_state.value.currentMonth, txCycleMonth),
                     persistSubscription = true,
                 )
-                // Mark this cycle's occurrence PAID so the posted expense does not double-count
-                val (mStart, mEnd) = monthBounds(txCycleMonth)
-                scheduleRepository
-                    .byDateRange(mStart, mEnd)
-                    .firstOrNull { it.refId == subId }
-                    ?.let { sched ->
-                        scheduleRepository.markStatus(sched.id, ScheduleStatus.PAID, nowProvider().toString())
-                    }
+                reconcileNewSubscriptionAcrossOpenCycles(
+                    subscription = newSubscription,
+                    txCycleMonth = txCycleMonth,
+                    cycleConfig = cycleConfig,
+                )
                 _state.update { it.copy(infoMessage = addedMessage) }
             }
             refreshInternal(showSkeleton = false)
         }
+    }
+
+    private suspend fun reconcileNewSubscriptionAcrossOpenCycles(
+        subscription: Subscription,
+        txCycleMonth: YearMonth,
+        cycleConfig: FinancialCycleConfig,
+    ) {
+        val paidAtIso = nowProvider().toString()
+        val (txStart, txEnd) = monthBounds(txCycleMonth)
+        scheduleRepository
+            .byDateRange(txStart, txEnd)
+            .firstOrNull { it.refId == subscription.id && it.kind == ScheduleKind.SUBSCRIPTION }
+            ?.let { sched ->
+                scheduleRepository.markStatus(sched.id, ScheduleStatus.PAID, paidAtIso)
+            }
+        val today = nowProvider().toLocalDateTime(TimeZone.currentSystemDefault()).date
+        val activeCycleMonth = FinancialCycle.cycleMonthForDate(today, cycleConfig)
+        listOf(activeCycleMonth, activeCycleMonth.plusMonths(1))
+            .distinct()
+            .filter { it != txCycleMonth }
+            .forEach { targetCycle ->
+                val (cStart, cEnd) = FinancialCycle.bounds(targetCycle, cycleConfig)
+                val cycleExpenses =
+                    if (cycleConfig.isCustomCycle) {
+                        expenseRepository.byDateRange(cStart, cEnd)
+                    } else {
+                        expenseRepository.byMonth(targetCycle)
+                    }
+                if (cycleExpenses.isEmpty()) return@forEach
+                val (mStart, mEnd) = monthBounds(targetCycle)
+                scheduleRepository
+                    .byDateRange(mStart, mEnd)
+                    .filter {
+                        it.refId == subscription.id &&
+                            it.kind == ScheduleKind.SUBSCRIPTION &&
+                            it.status == ScheduleStatus.DUE
+                    }
+                    .forEach { sched ->
+                        val alreadyPosted =
+                            cycleExpenses.any { exp ->
+                                FinancialAnalytics.expenseMatchesSubscription(
+                                    expense = exp,
+                                    subscription = subscription,
+                                    scheduledAmountCents = sched.amountCents,
+                                )
+                            }
+                        if (alreadyPosted) {
+                            scheduleRepository.markStatus(sched.id, ScheduleStatus.PAID, paidAtIso)
+                        }
+                    }
+            }
     }
 
     fun setVariableBudgetTarget(amountCents: Long?) {
@@ -1439,6 +1489,19 @@ class MainStore(
         val trailingBounds = trailingMonths.map { ym -> FinancialCycle.bounds(ym, cycleConfig) }
         val activeCycleMonth = FinancialCycle.cycleMonthForDate(now, cycleConfig)
         val isFutureSelectedMonth = currentMonth > activeCycleMonth
+        val baselineAnchorMonth = if (isFutureSelectedMonth) activeCycleMonth else currentMonth
+        val baselineTrailingMonths =
+            if (isFutureSelectedMonth) {
+                listOf(
+                    baselineAnchorMonth.plusMonths(-1),
+                    baselineAnchorMonth.plusMonths(-2),
+                    baselineAnchorMonth.plusMonths(-3),
+                )
+            } else {
+                trailingMonths
+            }
+        val baselineTrailingBounds = baselineTrailingMonths.map { ym -> FinancialCycle.bounds(ym, cycleConfig) }
+        val (activeCycleStart, activeCycleEnd) = FinancialCycle.bounds(activeCycleMonth, cycleConfig)
         val (selectedMonthStart, selectedMonthEnd) = monthBounds(currentMonth)
         val trailingBaseData =
             coroutineScope {
@@ -1461,9 +1524,24 @@ class MainStore(
                             }
                         }
                     }
-                val trailingIncDeferred =
-                    trailingMonths.mapIndexed { idx, ym ->
-                        val (s, e) = trailingBounds[idx]
+                val baselineExpDeferred =
+                    if (isFutureSelectedMonth) {
+                        baselineTrailingMonths.mapIndexed { idx, ym ->
+                            val (s, e) = baselineTrailingBounds[idx]
+                            async {
+                                if (cycleConfig.isCustomCycle) {
+                                    expenseRepository.byDateRange(s, e)
+                                } else {
+                                    expenseRepository.byMonth(ym)
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    }
+                val baselineIncDeferred =
+                    baselineTrailingMonths.mapIndexed { idx, ym ->
+                        val (s, e) = baselineTrailingBounds[idx]
                         async {
                             if (cycleConfig.isCustomCycle) {
                                 incomeRepository.recurringTotalByDateRange(s, e)
@@ -1472,6 +1550,15 @@ class MainStore(
                             }
                         }
                     }
+                val activeCycleIncDeferred =
+                    async {
+                        if (cycleConfig.isCustomCycle) {
+                            incomeRepository.recurringTotalByDateRange(activeCycleStart, activeCycleEnd)
+                        } else {
+                            incomeRepository.recurringMonthlyTotal(activeCycleMonth)
+                        }
+                    }
+                val activeCycleBudgetDeferred = async { budgetRepository.findByYearMonth(activeCycleMonth)?.totalIncomeCents ?: 0L }
                 val categoriesDeferred = async { profiled("list_categories") { categoryRepository.list() } }
                 val subsDeferred = async { profiled("list_subscriptions") { subscriptionRepository.list() } }
                 val installmentsDeferred = async { profiled("list_installments") { installmentRepository.list() } }
@@ -1499,10 +1586,14 @@ class MainStore(
                             emptyList()
                         }
                     }
+                val resolvedTrailingExpenses = trailingExpDeferred.map { it.await() }
                 PreRefreshBundle(
                     currentMonthAllExpenses = currentAllDeferred.await(),
-                    trailingExpenses = trailingExpDeferred.map { it.await() },
-                    trailingIncomes = trailingIncDeferred.map { it.await() },
+                    trailingExpenses = resolvedTrailingExpenses,
+                    baselineTrailingExpenses = baselineExpDeferred?.map { it.await() } ?: resolvedTrailingExpenses,
+                    baselineTrailingIncomes = baselineIncDeferred.map { it.await() },
+                    activeCycleRecurringIncomeCents = activeCycleIncDeferred.await(),
+                    activeCyclePlannedIncomeCents = activeCycleBudgetDeferred.await(),
                     categories = categoriesDeferred.await(),
                     subscriptions = subsDeferred.await(),
                     installments = installmentsDeferred.await(),
@@ -1513,7 +1604,10 @@ class MainStore(
             }
         val currentMonthAllExpenses = trailingBaseData.currentMonthAllExpenses
         val trailingExpensesList = trailingBaseData.trailingExpenses
-        val trailingIncomesList = trailingBaseData.trailingIncomes
+        val baselineTrailingExpenses = trailingBaseData.baselineTrailingExpenses
+        val baselineTrailingIncomes = trailingBaseData.baselineTrailingIncomes
+        val activeCycleRecurringIncomeCents = trailingBaseData.activeCycleRecurringIncomeCents
+        val activeCyclePlannedIncomeCents = trailingBaseData.activeCyclePlannedIncomeCents
         val categories = trailingBaseData.categories
         val subs = trailingBaseData.subscriptions
         val installments = trailingBaseData.installments
@@ -1521,7 +1615,7 @@ class MainStore(
         val selectedMonthSchedules = trailingBaseData.selectedMonthSchedules
         val variableSpendBaselineCents =
             FinancialAnalytics.computeVariableSpendBaselineCents(
-                trailingCyclesExpenses = trailingExpensesList,
+                trailingCyclesExpenses = baselineTrailingExpenses,
                 subscriptions = subs,
                 installments = installments,
                 categories = categories,
@@ -1534,7 +1628,23 @@ class MainStore(
                 ?.toLongOrNull()
                 ?.takeIf { it > 0L }
         val forecastVariableCents = variableBudgetTargetCents ?: variableSpendBaselineCents
-        val fallbackIncomeCents = FinancialAnalytics.computeTrailingMedianIncomeCents(trailingIncomesList)
+        val currentCycleFallbackIncomeCents =
+            FinancialAnalytics.computeTrailingMedianIncomeCents(
+                trailingCyclesIncomes = baselineTrailingIncomes,
+                referenceCycleIncomeCents = maxOf(activeCycleRecurringIncomeCents, activeCyclePlannedIncomeCents),
+            )
+        val futureCycleFallbackIncomeCents =
+            FinancialAnalytics.computeFutureMonthIncomeFallbackCents(
+                trailingCyclesIncomes = baselineTrailingIncomes,
+                activeCycleRecurringIncomeCents = activeCycleRecurringIncomeCents,
+                activeCyclePlannedIncomeCents = activeCyclePlannedIncomeCents,
+            )
+        val fallbackIncomeCents =
+            when {
+                isFutureSelectedMonth -> futureCycleFallbackIncomeCents
+                currentMonth == activeCycleMonth -> currentCycleFallbackIncomeCents
+                else -> FinancialAnalytics.computeTrailingMedianIncomeCents(baselineTrailingIncomes)
+            }
 
         val data =
             coroutineScope {
@@ -1615,6 +1725,7 @@ class MainStore(
                             yearMonth = ym,
                             cycleConfig = cycleConfig,
                             goalAllocationPercentBps = totalGoalAllocationBps,
+                            fallbackIncomeCents = if (ym > activeCycleMonth) futureCycleFallbackIncomeCents else 0L,
                         )
                     }
                 }.map { it.await() }
@@ -1904,7 +2015,10 @@ class MainStore(
 private data class PreRefreshBundle(
     val currentMonthAllExpenses: List<Expense>,
     val trailingExpenses: List<List<Expense>>,
-    val trailingIncomes: List<Long>,
+    val baselineTrailingExpenses: List<List<Expense>>,
+    val baselineTrailingIncomes: List<Long>,
+    val activeCycleRecurringIncomeCents: Long,
+    val activeCyclePlannedIncomeCents: Long,
     val categories: List<Category>,
     val subscriptions: List<Subscription>,
     val installments: List<InstallmentPlan>,

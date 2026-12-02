@@ -4,6 +4,7 @@ import com.samluiz.gyst.domain.export.GoogleSheetsSnapshotBuilder
 import com.samluiz.gyst.domain.model.BudgetCycleMode
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
+import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.repository.BudgetRepository
 import com.samluiz.gyst.domain.repository.CategoryRepository
@@ -32,6 +33,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 class DefaultGoogleSheetsSyncService(
     private val googleAuthSyncService: GoogleAuthSyncService,
@@ -47,7 +49,8 @@ class DefaultGoogleSheetsSyncService(
     private val computeCashFlowForecastUseCase: ComputeCashFlowForecastUseCase,
     private val openFinanceSyncService: OpenFinanceSyncService? = null,
     private val savingsRepository: SavingsRepository? = null,
-    private val sheetsClient: GoogleSheetsClient = GoogleSheetsClient(),
+    private val sheetsClient: GoogleSheetsWorkbookTransport = GoogleSheetsClient(),
+    private val now: () -> Instant = { Clock.System.now() },
 ) : GoogleSheetsSyncService {
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow(GoogleSheetsSyncState())
@@ -102,7 +105,7 @@ class DefaultGoogleSheetsSyncService(
                 val cards = creditCardRepository.list()
                 val subscriptions = subscriptionRepository.list()
                 val installments = installmentRepository.list()
-                val nowLocal = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+                val nowLocal = now().toLocalDateTime(TimeZone.currentSystemDefault())
                 val today = nowLocal.date
                 val cycleMode = BudgetCycleMode.fromId(settingsRepository.getString(StoreSavingsActions.KEY_CYCLE_MODE))
                 val cycleDay = settingsRepository.getString(StoreSavingsActions.KEY_CYCLE_CUSTOM_DAY)?.toIntOrNull() ?: 1
@@ -125,16 +128,23 @@ class DefaultGoogleSheetsSyncService(
                         incomes.forEach { add(FinancialCycle.cycleMonthForDate(it.receivedAt, cycleConfig)) }
                     }.sortedByDescending { it.year * 100 + it.month }
 
-                val trailingIncomeFallback =
+                val activeCycleRecurringIncome =
+                    recurringIncomeForCycle(currentMonth, cycleConfig)
+                val activeCyclePlannedIncome =
+                    budgetRepository.findByYearMonth(currentMonth)?.totalIncomeCents ?: 0L
+                val trailingCyclesIncomes =
+                    listOf(currentMonth.plusMonths(-1), currentMonth.plusMonths(-2), currentMonth.plusMonths(-3))
+                        .map { ym -> recurringIncomeForCycle(ym, cycleConfig) }
+                val currentCycleIncomeFallback =
                     FinancialAnalytics.computeTrailingMedianIncomeCents(
-                        listOf(currentMonth.plusMonths(-1), currentMonth.plusMonths(-2), currentMonth.plusMonths(-3)).map { ym ->
-                            val (s, e) = FinancialCycle.bounds(ym, cycleConfig)
-                            if (cycleConfig.isCustomCycle) {
-                                incomeRepository.recurringTotalByDateRange(s, e)
-                            } else {
-                                incomeRepository.recurringMonthlyTotal(ym)
-                            }
-                        },
+                        trailingCyclesIncomes = trailingCyclesIncomes,
+                        referenceCycleIncomeCents = maxOf(activeCycleRecurringIncome, activeCyclePlannedIncome),
+                    )
+                val futureCycleIncomeFallback =
+                    FinancialAnalytics.computeFutureMonthIncomeFallbackCents(
+                        trailingCyclesIncomes = trailingCyclesIncomes,
+                        activeCycleRecurringIncomeCents = activeCycleRecurringIncome,
+                        activeCyclePlannedIncomeCents = activeCyclePlannedIncome,
                     )
 
                 val summaries =
@@ -143,7 +153,12 @@ class DefaultGoogleSheetsSyncService(
                             yearMonth = month,
                             cycleConfig = cycleConfig,
                             goalAllocationPercentBps = goalAllocationBps,
-                            fallbackIncomeCents = if (month >= currentMonth) trailingIncomeFallback else 0L,
+                            fallbackIncomeCents =
+                                when {
+                                    month > currentMonth -> futureCycleIncomeFallback
+                                    month == currentMonth -> currentCycleIncomeFallback
+                                    else -> 0L
+                                },
                         )
                     }
                 val (cycleStart, cycleEnd) = FinancialCycle.bounds(currentMonth, cycleConfig)
@@ -165,7 +180,7 @@ class DefaultGoogleSheetsSyncService(
                         monthsAhead = 12,
                         cycleConfig = cycleConfig,
                         goalAllocationPercentBps = goalAllocationBps,
-                        fallbackIncomeCents = trailingIncomeFallback,
+                        fallbackIncomeCents = currentCycleIncomeFallback,
                     )
                 val workbook =
                     GoogleSheetsSnapshotBuilder.build(
@@ -194,7 +209,7 @@ class DefaultGoogleSheetsSyncService(
                         existingSpreadsheetId = existingId,
                         workbook = workbook,
                     )
-                val syncedAt = Clock.System.now().toString()
+                val syncedAt = now().toString()
                 settingsRepository.setString(KEY_SPREADSHEET_ID, synced.spreadsheetId)
                 settingsRepository.setString(KEY_SPREADSHEET_URL, synced.spreadsheetUrl)
                 settingsRepository.setString(KEY_LAST_SYNCED_AT, syncedAt)
@@ -228,6 +243,18 @@ class DefaultGoogleSheetsSyncService(
                 false
             }
         }
+
+    private suspend fun recurringIncomeForCycle(
+        yearMonth: YearMonth,
+        cycleConfig: FinancialCycleConfig,
+    ): Long {
+        val (start, end) = FinancialCycle.bounds(yearMonth, cycleConfig)
+        return if (cycleConfig.isCustomCycle) {
+            incomeRepository.recurringTotalByDateRange(start, end)
+        } else {
+            incomeRepository.recurringMonthlyTotal(yearMonth)
+        }
+    }
 
     private companion object {
         const val TAG = "GoogleSheetsSync"
