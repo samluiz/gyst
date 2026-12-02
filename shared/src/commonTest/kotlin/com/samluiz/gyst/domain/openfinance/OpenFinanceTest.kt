@@ -3,10 +3,12 @@ package com.samluiz.gyst.domain.openfinance
 import com.samluiz.gyst.data.openfinance.DefaultOpenFinanceSyncService
 import com.samluiz.gyst.data.openfinance.PluggyOpenFinanceClient
 import com.samluiz.gyst.domain.importer.StatementRowKind
+import com.samluiz.gyst.domain.model.BudgetCycleMode
 import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.CategoryType
 import com.samluiz.gyst.domain.model.CreditCard
 import com.samluiz.gyst.domain.model.Expense
+import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.IncomeKind
 import com.samluiz.gyst.domain.model.PaymentMethod
@@ -19,9 +21,11 @@ import com.samluiz.gyst.domain.repository.CategoryRepository
 import com.samluiz.gyst.domain.repository.CreditCardRepository
 import com.samluiz.gyst.domain.repository.ExpenseRepository
 import com.samluiz.gyst.domain.repository.IncomeRepository
+import com.samluiz.gyst.domain.repository.ScheduleRepository
 import com.samluiz.gyst.domain.repository.SettingsRepository
 import com.samluiz.gyst.domain.repository.SubscriptionRepository
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
+import com.samluiz.gyst.domain.usecase.UpsertSubscriptionUseCase
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -1012,6 +1016,599 @@ class OpenFinanceTest {
             assertFalse(subs.list().first { it.id == "sub-gas" }.active)
             assertTrue(subs.list().first { it.id == "sub-real" }.active)
         }
+
+    @Test
+    fun pluggyClientParsesBillClosingDatePaymentsAndClampsNegativeTotals() =
+        runTest {
+            val mockEngine =
+                MockEngine { request ->
+                    val jsonHeaders = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    when (request.url.encodedPath) {
+                        "/bills" ->
+                            respond(
+                                """
+                                {
+                                  "results": [
+                                    {
+                                      "id": "bill-paid",
+                                      "dueDate": "2026-12-03T00:00:00.000Z",
+                                      "billClosingDate": "2026-11-26T00:00:00.000Z",
+                                      "totalAmount": 3009.1294,
+                                      "minimumPaymentAmount": 315.16,
+                                      "payments": [
+                                        {
+                                          "paymentDate": "2026-11-27T00:00:00.000Z",
+                                          "amount": 3009.13,
+                                          "valueType": "FULL_PAYMENT"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "id": "bill-early-zeroed",
+                                      "dueDate": "2026-12-08T00:00:00.000Z",
+                                      "billClosingDate": "2026-12-01T00:00:00.000Z",
+                                      "totalAmount": -0.0039,
+                                      "minimumPaymentAmount": 0,
+                                      "payments": []
+                                    }
+                                  ]
+                                }
+                                """.trimIndent(),
+                                HttpStatusCode.OK,
+                                jsonHeaders,
+                            )
+                        else -> respond("""{"message":"not found"}""", HttpStatusCode.NotFound, jsonHeaders)
+                    }
+                }
+            val client = PluggyOpenFinanceClient(httpClient = HttpClient(mockEngine))
+            val account = OpenFinanceAccount("acc-1", "item-1", "Nubank", "gold", type = OpenFinanceAccountType.CREDIT)
+            val bills = client.fetchCreditBills("api-key", account)
+
+            assertEquals(2, bills.size)
+            val paid = bills.first { it.id == "bill-paid" }
+            assertEquals(LocalDate(2026, 11, 26), paid.closingDate)
+            assertEquals(LocalDate(2026, 12, 3), paid.dueDate)
+            assertEquals(300_913L, paid.totalAmountCents)
+            assertEquals(300_913L, paid.paidAmountCents)
+            assertTrue(paid.isPaid)
+
+            val earlyZeroed = bills.first { it.id == "bill-early-zeroed" }
+            assertEquals(LocalDate(2026, 12, 1), earlyZeroed.closingDate)
+            assertEquals(0L, earlyZeroed.totalAmountCents)
+        }
+
+    @Test
+    fun billDueAccountingAnchorsClosedAndOpenPendingCardTxsAndExcludesFutureInstallments() {
+        val today = LocalDate(2026, 12, 1)
+        val cycleConfig = FinancialCycleConfig(mode = BudgetCycleMode.PENULTIMATE_BUSINESS_DAY)
+        val categories =
+            listOf(
+                Category("cat-health", "Saúde", CategoryType.VARIABLE),
+                Category("cat-other", "Outros", CategoryType.VARIABLE),
+            )
+        val accounts =
+            mapOf(
+                "acc-gold" to
+                    OpenFinanceAccount(
+                        id = "acc-gold",
+                        itemId = "item-nu",
+                        institutionName = "Nubank",
+                        name = "gold",
+                        type = OpenFinanceAccountType.CREDIT,
+                        mappedCreditCardId = "card-gold",
+                    ),
+                "acc-mp" to
+                    OpenFinanceAccount(
+                        id = "acc-mp",
+                        itemId = "item-mp",
+                        institutionName = "Mercado Pago",
+                        name = "Mercado Pago",
+                        type = OpenFinanceAccountType.CREDIT,
+                        mappedCreditCardId = "card-mp",
+                    ),
+            )
+        val bills =
+            listOf(
+                OpenFinanceCreditBill(
+                    id = "bill-gold-dec",
+                    accountId = "acc-gold",
+                    dueDate = LocalDate(2026, 12, 3),
+                    closingDate = LocalDate(2026, 11, 26),
+                    totalAmountCents = 300_913L,
+                ),
+                OpenFinanceCreditBill(
+                    id = "bill-mp-nov",
+                    accountId = "acc-mp",
+                    dueDate = LocalDate(2026, 11, 4),
+                    closingDate = LocalDate(2026, 10, 29),
+                    totalAmountCents = 0L,
+                ),
+            )
+        val txs =
+            listOf(
+                // 1) Closed bill posted tx purchased Nov 11 -> anchored to dueDate Dec 3, purchaseDate preserved
+                OpenFinanceTransaction(
+                    externalId = "tx-gold-closed",
+                    accountId = "acc-gold",
+                    itemId = "item-nu",
+                    institutionName = "Nubank",
+                    accountType = OpenFinanceAccountType.CREDIT,
+                    date = LocalDate(2026, 11, 11),
+                    description = "Drogaria Globo 1/3",
+                    amountCents = 33_300L,
+                    direction = OpenFinanceDirection.DEBIT,
+                    status = "POSTED",
+                    installmentNumber = 1,
+                    totalInstallments = 3,
+                    purchaseDate = LocalDate(2026, 11, 11),
+                    billId = "bill-gold-dec",
+                ),
+                // 2) Open-bill PENDING tx with date <= latest closed date (Nov 25, billId=null) -> rolls to Jan 3 bill!
+                OpenFinanceTransaction(
+                    externalId = "tx-gold-open-late",
+                    accountId = "acc-gold",
+                    itemId = "item-nu",
+                    institutionName = "Nubank",
+                    accountType = OpenFinanceAccountType.CREDIT,
+                    date = LocalDate(2026, 11, 25),
+                    description = "Cafe No Ponto",
+                    amountCents = 1_150L,
+                    direction = OpenFinanceDirection.DEBIT,
+                    status = "PENDING",
+                ),
+                // 3) Open-bill PENDING installment 2/3 posted on closing day Nov 26 -> rolls to Jan 3 bill!
+                OpenFinanceTransaction(
+                    externalId = "tx-gold-open-inst2",
+                    accountId = "acc-gold",
+                    itemId = "item-nu",
+                    institutionName = "Nubank",
+                    accountType = OpenFinanceAccountType.CREDIT,
+                    date = LocalDate(2026, 11, 26),
+                    description = "Drogaria Globo 2/3",
+                    amountCents = 33_300L,
+                    direction = OpenFinanceDirection.DEBIT,
+                    status = "PENDING",
+                    installmentNumber = 2,
+                    totalInstallments = 3,
+                    purchaseDate = LocalDate(2026, 11, 11),
+                ),
+                // 4) Future-bill PENDING installment 3/3 on Jan 11 (> openClose Dec 26) -> EXCLUDED from expenses!
+                OpenFinanceTransaction(
+                    externalId = "tx-gold-future-inst3",
+                    accountId = "acc-gold",
+                    itemId = "item-nu",
+                    institutionName = "Nubank",
+                    accountType = OpenFinanceAccountType.CREDIT,
+                    date = LocalDate(2027, 1, 11),
+                    description = "Drogaria Globo 3/3",
+                    amountCents = 33_300L,
+                    direction = OpenFinanceDirection.DEBIT,
+                    status = "PENDING",
+                    installmentNumber = 3,
+                    totalInstallments = 3,
+                    purchaseDate = LocalDate(2026, 11, 11),
+                ),
+                // 5) Mercado Pago unbilled Nov purchase (PENDING, Nov 15) -> due Dec 4
+                OpenFinanceTransaction(
+                    externalId = "tx-mp-dec-bill",
+                    accountId = "acc-mp",
+                    itemId = "item-mp",
+                    institutionName = "Mercado Pago",
+                    accountType = OpenFinanceAccountType.CREDIT,
+                    date = LocalDate(2026, 11, 15),
+                    description = "Selfit Academia",
+                    amountCents = 10_990L,
+                    direction = OpenFinanceDirection.DEBIT,
+                    status = "PENDING",
+                ),
+                // 6) Mercado Pago Dec open-bill purchase (PENDING, Dec 25 <= Dec 29) -> due Jan 4
+                OpenFinanceTransaction(
+                    externalId = "tx-mp-jan-bill",
+                    accountId = "acc-mp",
+                    itemId = "item-mp",
+                    institutionName = "Mercado Pago",
+                    accountType = OpenFinanceAccountType.CREDIT,
+                    date = LocalDate(2026, 12, 25),
+                    description = "Mercado Livre 2/2",
+                    amountCents = 25_499L,
+                    direction = OpenFinanceDirection.DEBIT,
+                    status = "PENDING",
+                    installmentNumber = 2,
+                    totalInstallments = 2,
+                    purchaseDate = LocalDate(2026, 11, 13),
+                ),
+            )
+
+        val review =
+            OpenFinanceTransactionMapper.buildReviewItems(
+                transactions = txs,
+                accountsById = accounts,
+                alreadyImportedExternalIds = emptySet(),
+                existingExpenses = emptyList(),
+                existingIncomes = emptyList(),
+                categories = categories,
+                hasConnectedCreditCard = true,
+                today = today,
+                cycleConfig = cycleConfig,
+                creditBills = bills,
+            )
+
+        val byId = review.associateBy { it.transaction.externalId }
+        assertNull(byId["tx-gold-future-inst3"]) // future installment excluded from expenses
+        assertEquals(LocalDate(2026, 12, 3), byId["tx-gold-closed"]!!.transaction.date)
+        assertEquals(LocalDate(2026, 11, 11), byId["tx-gold-closed"]!!.transaction.purchaseDate)
+        assertEquals(LocalDate(2027, 1, 3), byId["tx-gold-open-late"]!!.transaction.date)
+        assertEquals(LocalDate(2026, 11, 25), byId["tx-gold-open-late"]!!.transaction.purchaseDate)
+        assertEquals(LocalDate(2027, 1, 3), byId["tx-gold-open-inst2"]!!.transaction.date)
+        assertEquals(LocalDate(2026, 12, 4), byId["tx-mp-dec-bill"]!!.transaction.date)
+        assertEquals(LocalDate(2027, 1, 4), byId["tx-mp-jan-bill"]!!.transaction.date)
+
+        // Meanwhile structured installment detection aligns Drogaria Globo 1/3..3/3 to cycles 2026-12..2027-02
+        val detected =
+            OpenFinanceTransactionMapper.detectStructuredInstallments(
+                transactions = txs,
+                existingPlans = emptyList(),
+                accountsById = accounts,
+                fallbackCategoryId = "cat-other",
+                currentMonth = YearMonth(2026, 12),
+                categories = categories,
+                creditBills = bills,
+                cycleConfig = cycleConfig,
+            )
+        val globo = detected.first { it.name.contains("Drogaria Globo", ignoreCase = true) }
+        assertEquals(YearMonth(2026, 12), globo.startYearMonth)
+        assertEquals(YearMonth(2027, 2), globo.endYearMonth)
+    }
+
+    @Test
+    fun internalTransferPairingPreservesNonTransferPaymentsAndThirdPartyPix() {
+        val categories =
+            listOf(
+                Category("cat-car", "Carro", CategoryType.VARIABLE),
+                Category("cat-other", "Outros", CategoryType.VARIABLE),
+            )
+        val accounts =
+            mapOf(
+                "acc-mp" to
+                    OpenFinanceAccount(
+                        id = "acc-mp",
+                        itemId = "item-mp",
+                        institutionName = "Mercado Pago",
+                        name = "Conta MP",
+                        type = OpenFinanceAccountType.BANK,
+                        ownerName = "Joao Silva",
+                        ownerTaxNumber = "11122233344",
+                    ),
+                "acc-nu" to
+                    OpenFinanceAccount(
+                        id = "acc-nu",
+                        itemId = "item-nu",
+                        institutionName = "Nubank",
+                        name = "Conta Nu",
+                        type = OpenFinanceAccountType.BANK,
+                        ownerName = "Maria Souza",
+                        ownerTaxNumber = "55566677788",
+                    ),
+            )
+        val txs =
+            listOf(
+                // Gas station payment (op=OUTROS) + unrelated RDB redemption of exact same R$ 150 -> gas MUST stay!
+                OpenFinanceTransaction(
+                    externalId = "tx-gas",
+                    accountId = "acc-mp",
+                    itemId = "item-mp",
+                    institutionName = "Mercado Pago",
+                    accountType = OpenFinanceAccountType.BANK,
+                    date = LocalDate(2026, 11, 20),
+                    description = "Pagamento Posto Central",
+                    operationType = "OUTROS",
+                    amountCents = 15_000L,
+                    direction = OpenFinanceDirection.DEBIT,
+                ),
+                OpenFinanceTransaction(
+                    externalId = "tx-rdb",
+                    accountId = "acc-nu",
+                    itemId = "item-nu",
+                    institutionName = "Nubank",
+                    accountType = OpenFinanceAccountType.BANK,
+                    date = LocalDate(2026, 11, 20),
+                    description = "Resgate RDB",
+                    operationType = "RESGATE_APLIC_FINANCEIRA",
+                    amountCents = 15_000L,
+                    direction = OpenFinanceDirection.CREDIT,
+                ),
+                // Two unrelated third-party Pix of same amount R$ 490 -> BOTH must stay!
+                OpenFinanceTransaction(
+                    externalId = "tx-pix-third-out",
+                    accountId = "acc-mp",
+                    itemId = "item-mp",
+                    institutionName = "Mercado Pago",
+                    accountType = OpenFinanceAccountType.BANK,
+                    date = LocalDate(2026, 11, 15),
+                    description = "Pix enviado Carlos Pereira",
+                    counterpartyName = "Carlos Pereira",
+                    operationType = "PIX",
+                    amountCents = 49_000L,
+                    direction = OpenFinanceDirection.DEBIT,
+                ),
+                OpenFinanceTransaction(
+                    externalId = "tx-pix-third-in",
+                    accountId = "acc-nu",
+                    itemId = "item-nu",
+                    institutionName = "Nubank",
+                    accountType = OpenFinanceAccountType.BANK,
+                    date = LocalDate(2026, 11, 15),
+                    description = "Pix recebido Roberto Lima",
+                    counterpartyName = "Roberto Lima",
+                    operationType = "PIX",
+                    amountCents = 49_000L,
+                    direction = OpenFinanceDirection.CREDIT,
+                ),
+                // Genuine household internal transfer Joao -> Maria (R$ 500) -> BOTH filtered as internal!
+                OpenFinanceTransaction(
+                    externalId = "tx-own-out",
+                    accountId = "acc-mp",
+                    itemId = "item-mp",
+                    institutionName = "Mercado Pago",
+                    accountType = OpenFinanceAccountType.BANK,
+                    date = LocalDate(2026, 11, 27),
+                    description = "Pix enviado Maria Souza",
+                    counterpartyName = "Maria Souza",
+                    operationType = "PIX",
+                    amountCents = 50_000L,
+                    direction = OpenFinanceDirection.DEBIT,
+                ),
+                OpenFinanceTransaction(
+                    externalId = "tx-own-in",
+                    accountId = "acc-nu",
+                    itemId = "item-nu",
+                    institutionName = "Nubank",
+                    accountType = OpenFinanceAccountType.BANK,
+                    date = LocalDate(2026, 11, 27),
+                    description = "Pix recebido Joao Silva",
+                    counterpartyName = "Joao Silva",
+                    operationType = "PIX",
+                    amountCents = 50_000L,
+                    direction = OpenFinanceDirection.CREDIT,
+                ),
+            )
+
+        val review =
+            OpenFinanceTransactionMapper.buildReviewItems(
+                transactions = txs,
+                accountsById = accounts,
+                alreadyImportedExternalIds = emptySet(),
+                existingExpenses = emptyList(),
+                existingIncomes = emptyList(),
+                categories = categories,
+                hasConnectedCreditCard = false,
+                today = LocalDate(2026, 12, 1),
+            ).associateBy { it.transaction.externalId }
+
+        assertTrue(review["tx-gas"]!!.selected)
+        assertFalse(review["tx-gas"]!!.isInternalTransfer)
+        assertTrue(review["tx-rdb"]!!.isInternalTransfer)
+        assertTrue(review["tx-pix-third-out"]!!.selected)
+        assertTrue(review["tx-pix-third-in"]!!.selected)
+        assertTrue(review["tx-own-out"]!!.isInternalTransfer)
+        assertTrue(review["tx-own-in"]!!.isInternalTransfer)
+    }
+
+    @Test
+    fun syncServiceMapsMultipleSameBankCreditCardsUniquelyAndRequiresTwoCyclesForRecurringBills() =
+        runTest {
+            val clockEpoch = Instant.parse("2026-12-01T12:00:00Z")
+            val secretStore = InMemorySecretStore()
+            val settings = InMemorySettingsRepository()
+            val openFinanceRepo = InMemoryOpenFinanceRepository()
+            val categories =
+                InMemoryCategoryRepository(
+                    listOf(
+                        Category("cat-home", "Moradia", CategoryType.FIXED),
+                        Category("cat-other", "Outros", CategoryType.VARIABLE),
+                    ),
+                )
+            val cards = InMemoryCreditCardRepository(emptyList())
+            val expenses = InMemoryExpenseRepository()
+            val incomes = InMemoryIncomeRepository()
+            val subs = InMemorySubscriptionRepository()
+            val schedules = InMemoryScheduleRepository()
+            var nextId = 1
+
+            val provider =
+                object : OpenFinanceProvider {
+                    override val id = OpenFinanceProviderId.PLUGGY
+
+                    override suspend fun authenticate(
+                        clientId: String,
+                        clientSecret: String,
+                    ) = "api-key"
+
+                    override suspend fun fetchItem(
+                        apiKey: String,
+                        itemId: String,
+                    ) = when (itemId) {
+                        "item-itau" -> OpenFinanceItemInfo(itemId, "Itaú", "UPDATED")
+                        "item-nu-1" -> OpenFinanceItemInfo(itemId, "Nubank", "UPDATED")
+                        else -> OpenFinanceItemInfo(itemId, "Nubank", "UPDATED")
+                    }
+
+                    override suspend fun fetchAccounts(
+                        apiKey: String,
+                        item: OpenFinanceItemInfo,
+                    ) = when (item.itemId) {
+                        "item-itau" ->
+                            listOf(
+                                OpenFinanceAccount("acc-itau-bank", item.itemId, "Itaú", "Conta", type = OpenFinanceAccountType.BANK),
+                                OpenFinanceAccount(
+                                    "acc-itau-click",
+                                    item.itemId,
+                                    "Itaú",
+                                    "Itaú Click Múltiplo MC Plat",
+                                    number = "6153",
+                                    type = OpenFinanceAccountType.CREDIT,
+                                ),
+                                OpenFinanceAccount(
+                                    "acc-itau-luiza",
+                                    item.itemId,
+                                    "Itaú",
+                                    "CARTAO LUIZA PREF MC GOLD",
+                                    number = "8486",
+                                    type = OpenFinanceAccountType.CREDIT,
+                                    balanceCents = 388_899L,
+                                ),
+                            )
+                        "item-nu-1" ->
+                            listOf(
+                                OpenFinanceAccount(
+                                    "acc-nu-plat",
+                                    item.itemId,
+                                    "Nubank",
+                                    "platinum",
+                                    number = "9737",
+                                    type = OpenFinanceAccountType.CREDIT,
+                                ),
+                            )
+                        else ->
+                            listOf(
+                                OpenFinanceAccount(
+                                    "acc-nu-gold",
+                                    item.itemId,
+                                    "Nubank",
+                                    "gold",
+                                    number = "3987",
+                                    type = OpenFinanceAccountType.CREDIT,
+                                ),
+                            )
+                    }
+
+                    override suspend fun fetchCreditBills(
+                        apiKey: String,
+                        account: OpenFinanceAccount,
+                    ) = when (account.id) {
+                        "acc-nu-gold" ->
+                            listOf(
+                                OpenFinanceCreditBill(
+                                    id = "bill-gold-dec",
+                                    accountId = account.id,
+                                    dueDate = LocalDate(2026, 12, 3),
+                                    closingDate = LocalDate(2026, 11, 26),
+                                    totalAmountCents = 300_913L,
+                                ),
+                            )
+                        else -> emptyList()
+                    }
+
+                    override suspend fun fetchTransactions(
+                        apiKey: String,
+                        account: OpenFinanceAccount,
+                        fromDate: LocalDate?,
+                        toDate: LocalDate,
+                    ) = if (account.id == "acc-itau-bank") {
+                        listOf(
+                            // Single-occurrence "Housing" store -> MUST NOT become a subscription!
+                            OpenFinanceTransaction(
+                                externalId = "tx-oneoff-housing",
+                                accountId = account.id,
+                                itemId = account.itemId,
+                                institutionName = "Itaú",
+                                accountType = OpenFinanceAccountType.BANK,
+                                date = LocalDate(2026, 11, 10),
+                                description = "Santos Construcao",
+                                providerCategory = "Housing",
+                                amountCents = 42_000L,
+                                direction = OpenFinanceDirection.DEBIT,
+                            ),
+                            // Two cycles of same electricity utility under variant descriptions -> 1 canonical sub!
+                            OpenFinanceTransaction(
+                                externalId = "tx-eq-oct",
+                                accountId = account.id,
+                                itemId = account.itemId,
+                                institutionName = "Itaú",
+                                accountType = OpenFinanceAccountType.BANK,
+                                date = LocalDate(2026, 10, 12),
+                                description = "Equatorial Piaui Distribuidora de Energia S.A.",
+                                providerCategory = "Electricity",
+                                amountCents = 32_500L,
+                                direction = OpenFinanceDirection.DEBIT,
+                            ),
+                            OpenFinanceTransaction(
+                                externalId = "tx-eq-nov",
+                                accountId = account.id,
+                                itemId = account.itemId,
+                                institutionName = "Itaú",
+                                accountType = OpenFinanceAccountType.BANK,
+                                date = LocalDate(2026, 11, 12),
+                                description = "Equatorial Piaui",
+                                providerCategory = "Electricity",
+                                amountCents = 34_100L,
+                                direction = OpenFinanceDirection.DEBIT,
+                            ),
+                        )
+                    } else {
+                        emptyList()
+                    }
+                }
+
+            val service =
+                DefaultOpenFinanceSyncService(
+                    provider = provider,
+                    secretStore = secretStore,
+                    settingsRepository = settings,
+                    openFinanceRepository = openFinanceRepo,
+                    categoryRepository = categories,
+                    creditCardRepository = cards,
+                    expenseRepository = expenses,
+                    incomeRepository = incomes,
+                    scheduleRepository = schedules,
+                    subscriptionRepository = subs,
+                    upsertSubscriptionUseCase = UpsertSubscriptionUseCase(subs, schedules),
+                    now = { clockEpoch },
+                    idFactory = { prefix -> "${prefix}_${nextId++}" },
+                )
+            assertTrue(
+                service.saveConfigAndDiscoverAccounts(
+                    "cid",
+                    "csec",
+                    listOf("item-itau", "item-nu-1", "item-nu-2"),
+                    autoImportWithoutReview = true,
+                    liveAutoSyncEnabled = false,
+                ),
+            )
+            assertTrue(service.syncNow())
+
+            // All 4 credit accounts MUST have 4 unique CreditCard IDs (zero same-bank collisions!)
+            val creditAccounts = service.state.value.accounts.filter { it.type == OpenFinanceAccountType.CREDIT }
+            assertEquals(4, creditAccounts.size)
+            assertEquals(4, creditAccounts.mapNotNull { it.mappedCreditCardId }.toSet().size)
+
+            // Nubank gold CreditCard closing/due days synced from real Pluggy bill (26 / 3)
+            val goldCardId = creditAccounts.first { it.id == "acc-nu-gold" }.mappedCreditCardId!!
+            val goldCard = cards.list().first { it.id == goldCardId }
+            assertEquals(26, goldCard.closingDay)
+            assertEquals(3, goldCard.dueDay)
+
+            // Only 1 canonical subscription (Equatorial), zero single-occurrence "Housing" noise!
+            val activeSubs = subs.listActive()
+            assertEquals(1, activeSubs.size)
+            assertTrue(activeSubs.single().name.contains("Equatorial", ignoreCase = true))
+
+            // Credit bills persisted and restored across app restart
+            val reloadedService =
+                DefaultOpenFinanceSyncService(
+                    provider = provider,
+                    secretStore = secretStore,
+                    settingsRepository = settings,
+                    openFinanceRepository = openFinanceRepo,
+                    categoryRepository = categories,
+                    creditCardRepository = cards,
+                    expenseRepository = expenses,
+                    incomeRepository = incomes,
+                )
+            reloadedService.initialize()
+            assertEquals(1, reloadedService.state.value.creditBills.size)
+            assertEquals(LocalDate(2026, 11, 26), reloadedService.state.value.creditBills.single().closingDate)
+        }
 }
 
 private class FakeOpenFinanceProvider : OpenFinanceProvider {
@@ -1185,15 +1782,72 @@ private class InMemoryCategoryRepository(
 }
 
 private class InMemoryCreditCardRepository(
-    private val cards: List<CreditCard>,
+    initial: List<CreditCard>,
 ) : CreditCardRepository {
-    override suspend fun list(): List<CreditCard> = cards
+    private val cards = initial.toMutableList()
+
+    override suspend fun list(): List<CreditCard> = cards.toList()
 
     override suspend fun listActive(): List<CreditCard> = cards.filter { it.active }
 
-    override suspend fun upsert(card: CreditCard) = Unit
+    override suspend fun upsert(card: CreditCard) {
+        cards.removeAll { it.id == card.id }
+        cards += card
+    }
 
-    override suspend fun deactivate(id: String) = Unit
+    override suspend fun deactivate(id: String) {
+        val idx = cards.indexOfFirst { it.id == id }
+        if (idx >= 0) cards[idx] = cards[idx].copy(active = false)
+    }
+}
+
+private class InMemoryScheduleRepository : ScheduleRepository {
+    private val items = mutableListOf<PaymentScheduleItem>()
+
+    override suspend fun upsert(item: PaymentScheduleItem) {
+        items.removeAll { it.id == item.id }
+        items += item
+    }
+
+    override suspend fun findById(id: String): PaymentScheduleItem? = items.firstOrNull { it.id == id }
+
+    override suspend fun findByRefAndDate(
+        refId: String,
+        dueDate: LocalDate,
+    ): PaymentScheduleItem? = items.firstOrNull { it.refId == refId && it.dueDate == dueDate }
+
+    override suspend fun byDateRange(
+        from: LocalDate,
+        to: LocalDate,
+    ): List<PaymentScheduleItem> = items.filter { it.dueDate >= from && it.dueDate <= to }
+
+    override suspend fun commitmentsForMonth(yearMonth: YearMonth): Long =
+        items
+            .filter { YearMonth.fromDate(it.dueDate) == yearMonth && it.status == ScheduleStatus.DUE }
+            .sumOf { it.amountCents }
+
+    override suspend fun markStatus(
+        id: String,
+        status: ScheduleStatus,
+        paidAtIso: String?,
+    ) {
+        val idx = items.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            items[idx] =
+                items[idx].copy(
+                    status = status,
+                    paidAt = paidAtIso?.let { runCatching { Instant.parse(it) }.getOrNull() },
+                )
+        }
+    }
+
+    override suspend fun deleteByRefAndKindFromDate(
+        refId: String,
+        kind: ScheduleKind,
+        fromDateInclusive: LocalDate,
+    ) {
+        items.removeAll { it.refId == refId && it.kind == kind && it.dueDate >= fromDateInclusive }
+    }
 }
 
 private class InMemoryExpenseRepository : ExpenseRepository {

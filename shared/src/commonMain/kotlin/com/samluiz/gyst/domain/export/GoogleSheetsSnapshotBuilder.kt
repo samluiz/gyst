@@ -164,7 +164,8 @@ object GoogleSheetsSnapshotBuilder {
             if (cycleConfig.isCustomCycle) {
                 val (s, e) = FinancialCycle.bounds(currentMonth, cycleConfig)
                 val fmt: (LocalDate) -> String = { d ->
-                    "${d.day.toString().padStart(2, '0')}/${d.month.toString().padStart(2, '0')}"
+                    val ym = YearMonth.fromDate(d)
+                    "${d.day.toString().padStart(2, '0')}/${ym.month.toString().padStart(2, '0')}"
                 }
                 if (pt) " • Ciclo ${fmt(s)}–${fmt(e)}" else " • Cycle ${fmt(s)}–${fmt(e)}"
             } else {

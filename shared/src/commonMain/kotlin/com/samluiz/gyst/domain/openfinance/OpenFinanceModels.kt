@@ -131,6 +131,12 @@ data class OpenFinanceEntityMetadata(
     val syncedAtIso: String = "",
 )
 
+data class OpenFinanceCreditBillPayment(
+    val paymentDate: LocalDate,
+    val amountCents: Long,
+    val valueType: String? = null,
+)
+
 data class OpenFinanceCreditBill(
     val id: String,
     val accountId: String,
@@ -138,7 +144,19 @@ data class OpenFinanceCreditBill(
     val closingDate: LocalDate? = null,
     val totalAmountCents: Long,
     val minimumPaymentCents: Long? = null,
-)
+    val payments: List<OpenFinanceCreditBillPayment> = emptyList(),
+) {
+    val paidAmountCents: Long
+        get() = payments.sumOf { it.amountCents }
+
+    val hasFullPaymentFlag: Boolean
+        get() = payments.any { it.valueType.equals("FULL_PAYMENT", ignoreCase = true) }
+
+    val isPaid: Boolean
+        get() =
+            hasFullPaymentFlag ||
+                (totalAmountCents > 0L && paidAmountCents >= (totalAmountCents * 95L) / 100L)
+}
 
 data class OpenFinanceUpcomingDebit(
     val externalId: String,

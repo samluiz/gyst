@@ -51,6 +51,59 @@ object MerchantCleaner {
                 "instituicao\\s+de\\s+pagamento|pagamentos?)\\s*$",
             RegexOption.IGNORE_CASE,
         )
+    private val PIX_DISPLAY_PREFIX_REGEX = Regex("^pix\\s*[•\\-:]\\s*", RegexOption.IGNORE_CASE)
+    private val CANONICAL_STOP_WORDS =
+        setOf(
+            "ltda",
+            "ltd",
+            "sa",
+            "eireli",
+            "me",
+            "epp",
+            "ss",
+            "distribuidora",
+            "energia",
+            "eletrica",
+            "servicos",
+            "servico",
+            "rede",
+            "redes",
+            "nordeste",
+            "norte",
+            "sul",
+            "brasil",
+            "pagamento",
+            "pagamentos",
+            "pix",
+            "de",
+            "da",
+            "do",
+            "das",
+            "dos",
+            "e",
+        )
+    private val CANONICAL_UTILITY_ROOTS =
+        setOf(
+            "equatorial",
+            "enel",
+            "cemig",
+            "copel",
+            "cpfl",
+            "celesc",
+            "neoenergia",
+            "energisa",
+            "sabesp",
+            "sanepar",
+            "copasa",
+            "cedae",
+            "agespisa",
+            "embasa",
+            "cagece",
+            "compesa",
+            "cosanpa",
+            "comgas",
+            "brisanet",
+        )
     private val GENERIC_PLACEHOLDERS =
         setOf(
             "pagamento",
@@ -150,6 +203,34 @@ object MerchantCleaner {
                 else -> formatted
             }
         return "$prefixed$installmentSuffix".trim()
+    }
+
+    /**
+     * Produces a stable canonical merchant key so regional or legal-suffix variants of the same
+     * recurring biller (e.g. `"Equatorial Piaui Distribuidora de Energia"` vs `"Equatorial Piaui"`,
+     * or `"Client Co Servicos de Rede Nordeste S.A."` vs `"Client Co Servicos de Rede"`) unify into
+     * a single key instead of spawning duplicate subscriptions.
+     */
+    fun canonicalMerchantKey(raw: String): String {
+        val withoutPrefix =
+            raw
+                .trim()
+                .replace(INSTALLMENT_SUFFIX_REGEX, "")
+                .replace(PIX_DISPLAY_PREFIX_REGEX, "")
+                .let(::stripLegalSuffixes)
+        val norm = normalizeTransactionText(withoutPrefix)
+        if (norm.isBlank()) return ""
+        val tokens =
+            norm
+                .split(' ', '-', '/', '*', '.', '|')
+                .map(String::trim)
+                .filter { it.length >= 2 && it !in CANONICAL_STOP_WORDS && !it.all(Char::isDigit) }
+        tokens.firstOrNull { it in CANONICAL_UTILITY_ROOTS }?.let { return it }
+        return when {
+            tokens.isEmpty() -> norm
+            tokens.size == 1 -> tokens.first()
+            else -> tokens.take(2).joinToString(" ")
+        }
     }
 
     private fun stripLegalSuffixes(input: String): String {
@@ -567,7 +648,7 @@ object BrazilianMerchantBrain {
 
     private val ESSENTIAL_RECURRING_CNAE_PREFIXES = listOf("35", "36", "37", "68", "8112")
     private val ESSENTIAL_RECURRING_PROVIDER_CATEGORIES =
-        setOf("electricity", "water", "utilities", "housing", "rent", "internet")
+        setOf("electricity", "water", "utilities", "rent", "internet")
     private val FUEL_MERCHANT_KEYWORDS =
         listOf(
             " posto ",

@@ -2,6 +2,7 @@ package com.samluiz.gyst.domain.openfinance
 
 import com.samluiz.gyst.domain.model.PaymentMethod
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.datetime.LocalDate
 import kotlin.time.Instant
 
 data class OpenFinanceImportedRecord(
@@ -27,8 +28,14 @@ interface OpenFinanceRepository {
      * Clears historical expenses, inflows, recurring expense series, and imported tx markers while
      * preserving categories, credit cards, subscriptions, installments, and budgets so Open Finance
      * can rebuild the ledger as the single source of truth.
+     *
+     * When [resetScheduleFromDate] is provided, schedule items before that date are marked `PAID`
+     * (never reopened as unpaid historical dues) and only items on/after that date are reset to `DUE`.
      */
-    suspend fun clearLedgerForOpenFinanceRebuild() = Unit
+    suspend fun clearLedgerForOpenFinanceRebuild(
+        resetScheduleFromDate: LocalDate? = null,
+        paidAtIso: String = "",
+    ) = Unit
 
     suspend fun listImportedTargetsByProvider(provider: OpenFinanceProviderId): Map<String, Pair<String, String>> = emptyMap()
 

@@ -482,6 +482,10 @@ class GoogleSheetsSnapshotBuilderTest {
                 cycleConfig = cycleConfig,
             )
 
+        val subtitleText = (workbook.tabs[0].rows[1][0] as SheetCell.Text).value
+        assertTrue(subtitleText.contains("Ciclo 27/11–29/12"), "Expected numeric month window, got: $subtitleText")
+        assertFalse(subtitleText.contains("NOVEMBER"), "Month enum name must not leak into subtitle: $subtitleText")
+
         val summaryRow = workbook.tabs[0].rows[7]
         assertEquals(SheetCell.CurrencyCents(200_000L), summaryRow[4]) // Metas
         assertEquals(SheetCell.CurrencyCents(634_805L), summaryRow[5]) // Saldo Livre

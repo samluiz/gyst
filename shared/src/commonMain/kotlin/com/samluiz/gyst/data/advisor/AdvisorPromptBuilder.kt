@@ -87,9 +87,11 @@ internal object AdvisorPromptBuilder {
         val cardBills =
             context.openCardBills.joinToString("\n") { bill ->
                 val share = ratioPercent(bill.billAmountCents, cardBillsTotalCents, locale)
+                val status = if (bill.isPaid) "paid" else "open"
                 "    <card name=\"${xmlEscape(bill.cardName)}\" " +
                     "bill=\"${formatMoney(bill.billAmountCents, locale)}\" " +
                     "share_of_bills=\"$share\" " +
+                    "status=\"$status\" " +
                     "closes=\"${bill.closingDate ?: locale.none}\" " +
                     "due=\"${bill.dueDate ?: locale.none}\" />"
             }.ifBlank { "    <none />" }

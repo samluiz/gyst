@@ -24,10 +24,12 @@ import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.model.normalizeTransactionText
 import com.samluiz.gyst.domain.openfinance.BrazilianBankBrand
 import com.samluiz.gyst.domain.openfinance.BrazilianMerchantBrain
+import com.samluiz.gyst.domain.openfinance.MerchantCleaner
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import com.samluiz.gyst.domain.openfinance.OpenFinanceConfig
 import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBill
+import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBillPayment
 import com.samluiz.gyst.domain.openfinance.OpenFinanceDirection
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityMetadata
@@ -120,6 +122,7 @@ class DefaultOpenFinanceSyncService(
             val lastSyncedAt = settingsRepository.getString(KEY_LAST_SYNCED_AT)?.takeIf(String::isNotBlank)
             val accounts = decodeAccounts(settingsRepository.getString(KEY_ACCOUNTS_JSON))
             val items = decodeItems(settingsRepository.getString(KEY_ITEMS_JSON))
+            val creditBills = decodeCreditBills(settingsRepository.getString(KEY_CREDIT_BILLS_JSON))
             mutableState.value =
                 OpenFinanceSyncState(
                     config =
@@ -133,6 +136,7 @@ class DefaultOpenFinanceSyncService(
                         ),
                     items = items,
                     accounts = accounts,
+                    creditBills = creditBills,
                     lastSyncedAtIso = lastSyncedAt,
                 )
         }
@@ -181,6 +185,8 @@ class DefaultOpenFinanceSyncService(
                 val existingById = mutableState.value.accounts.associateBy { it.id }
                 val existingItemOverrides = loadItemOverrides()
                 val activeCards = creditCardRepository.listActive().toMutableList()
+                val activeCardIds = activeCards.mapTo(mutableSetOf()) { it.id }
+                val claimedCardIds = mutableSetOf<String>()
                 val discoveredItems = mutableListOf<OpenFinanceItemInfo>()
                 val discovered = mutableListOf<OpenFinanceAccount>()
                 for (itemId in cleanedItems) {
@@ -194,12 +200,20 @@ class DefaultOpenFinanceSyncService(
                             val account = rawAccount.copy(institutionName = item.displayLabel)
                             val previous = existingById[account.id]
                             val autoCardId =
-                                previous?.mappedCreditCardId
-                                    ?: if (account.type == OpenFinanceAccountType.CREDIT) {
-                                        ensureCreditCardForAccount(account, activeCards)
-                                    } else {
-                                        null
+                                if (account.type == OpenFinanceAccountType.CREDIT) {
+                                    val reusable =
+                                        previous?.mappedCreditCardId
+                                            ?.takeIf { it in activeCardIds && it !in claimedCardIds }
+                                    val resolved =
+                                        reusable ?: ensureCreditCardForAccount(account, activeCards, claimedCardIds)
+                                    if (resolved != null) {
+                                        claimedCardIds += resolved
+                                        activeCardIds += resolved
                                     }
+                                    resolved
+                                } else {
+                                    null
+                                }
                             discovered +=
                                 account.copy(
                                     enabled = previous?.enabled ?: true,
@@ -363,6 +377,7 @@ class DefaultOpenFinanceSyncService(
             settingsRepository.setString(KEY_ITEM_IDS, "")
             settingsRepository.setString(KEY_ITEMS_JSON, "")
             settingsRepository.setString(KEY_ACCOUNTS_JSON, "")
+            settingsRepository.setString(KEY_CREDIT_BILLS_JSON, "")
             settingsRepository.setString(KEY_AUTO_IMPORT_DIRECT, "false")
             settingsRepository.setString(KEY_LIVE_AUTO_SYNC, "false")
             mutableState.value = OpenFinanceSyncState()
@@ -386,8 +401,16 @@ class DefaultOpenFinanceSyncService(
             return false
         }
         mutex.withLock {
-            openFinanceRepository.clearLedgerForOpenFinanceRebuild()
+            val today = now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+            val cycleConfig = loadFinancialCycleConfig()
+            val currentCycle = FinancialCycle.cycleMonthForDate(today, cycleConfig)
+            val currentCycleMonthStart = LocalDate(currentCycle.year, currentCycle.month, 1)
+            openFinanceRepository.clearLedgerForOpenFinanceRebuild(
+                resetScheduleFromDate = currentCycleMonthStart,
+                paidAtIso = now().toString(),
+            )
             settingsRepository.setString(KEY_LAST_SYNCED_AT, "")
+            settingsRepository.setString(KEY_CLEANUP_VERSION, "")
             settingsRepository.setString(KEY_AUTO_IMPORT_DIRECT, "true")
             settingsRepository.setString(KEY_LIVE_AUTO_SYNC, "true")
             mutableState.update {
@@ -442,6 +465,8 @@ class DefaultOpenFinanceSyncService(
                 val existingById = accounts.associateBy { it.id }
                 val existingItemOverrides = loadItemOverrides()
                 val activeCards = creditCardRepository.listActive().toMutableList()
+                val activeCardIds = activeCards.mapTo(mutableSetOf()) { it.id }
+                val claimedCardIds = mutableSetOf<String>()
                 config.itemIds.forEach { itemId ->
                     runCatching {
                         val rawItem = provider.fetchItem(apiKey, itemId)
@@ -454,12 +479,20 @@ class DefaultOpenFinanceSyncService(
                                 val account = rawAccount.copy(institutionName = item.displayLabel)
                                 val previous = existingById[account.id]
                                 val mappedCardId =
-                                    previous?.mappedCreditCardId
-                                        ?: if (account.type == OpenFinanceAccountType.CREDIT) {
-                                            ensureCreditCardForAccount(account, activeCards)
-                                        } else {
-                                            null
+                                    if (account.type == OpenFinanceAccountType.CREDIT) {
+                                        val reusable =
+                                            previous?.mappedCreditCardId
+                                                ?.takeIf { it in activeCardIds && it !in claimedCardIds }
+                                        val resolved =
+                                            reusable ?: ensureCreditCardForAccount(account, activeCards, claimedCardIds)
+                                        if (resolved != null) {
+                                            claimedCardIds += resolved
+                                            activeCardIds += resolved
                                         }
+                                        resolved
+                                    } else {
+                                        null
+                                    }
                                 val enrichedAccount =
                                     account.copy(
                                         enabled = previous?.enabled ?: true,
@@ -469,6 +502,7 @@ class DefaultOpenFinanceSyncService(
                                 if (enrichedAccount.enabled && enrichedAccount.type == OpenFinanceAccountType.CREDIT) {
                                     val bills = provider.fetchCreditBills(apiKey, enrichedAccount)
                                     refreshedBills += bills
+                                    syncCreditCardDaysFromBills(mappedCardId, bills, activeCards)
                                 }
                             }
                         val itemInvestments = provider.fetchInvestments(apiKey, item)
@@ -484,6 +518,13 @@ class DefaultOpenFinanceSyncService(
                     accounts = refreshedAccounts
                     persistAccounts(accounts)
                 }
+                val effectiveBills =
+                    if (refreshedBills.isNotEmpty()) {
+                        persistCreditBills(refreshedBills)
+                        refreshedBills
+                    } else {
+                        current.creditBills
+                    }
                 val resolvedItems = if (refreshedItems.isNotEmpty()) refreshedItems else current.items
                 syncSavingsReservesFromOpenFinance(accounts, refreshedInvestments, now())
 
@@ -495,7 +536,7 @@ class DefaultOpenFinanceSyncService(
                             items = resolvedItems,
                             accounts = accounts,
                             investments = refreshedInvestments,
-                            creditBills = refreshedBills,
+                            creditBills = effectiveBills,
                         )
                     }
                     return@withLock true
@@ -560,12 +601,14 @@ class DefaultOpenFinanceSyncService(
                     buildSet {
                         add(YearMonth.fromDate(today))
                         add(currentCycleMonth)
+                        add(currentCycleMonth.plusMonths(1))
                         baseFromDate?.let { add(YearMonth.fromDate(it)) }
                         add(YearMonth.fromDate(creditMinLookback))
                         rawTransactions.forEach { tx ->
                             val ym = YearMonth.fromDate(tx.date)
                             add(ym)
                             add(ym.plusMonths(-1))
+                            add(ym.plusMonths(1))
                             add(FinancialCycle.cycleMonthForDate(tx.date, cycleConfig))
                         }
                     }
@@ -587,14 +630,16 @@ class DefaultOpenFinanceSyncService(
                         existingInstallments.forEach { put(it.id, it.name) }
                     }
 
-                // Backfill Pluggy metadata + creditCardId, remove stale future debits & true internal
-                // transfers/noise, recover wrongly-removed external owner salaries, and reclassify history.
+                // Backfill Pluggy metadata + creditCardId + bill-due occurredAt, remove stale future
+                // bank debits & true internal transfers/noise, recover wrongly-removed external owner
+                // salaries, and reclassify history.
                 val importedTargets = openFinanceRepository.listImportedTargetsByProvider(provider.id)
                 val cleanedOrReclassified =
                     historicalCleanChanges +
                         backfillCleanAndReclassifyExisting(
                             rawTransactions = rawTransactions,
                             accountsById = accountsById,
+                            creditBills = effectiveBills,
                             importedTargets = importedTargets,
                             alreadyImported = alreadyImported,
                             categories = categories,
@@ -630,6 +675,8 @@ class DefaultOpenFinanceSyncService(
                         fallbackCategoryId = BrazilianMerchantBrain.pickSafeFallbackCategoryId(categories),
                         currentMonth = currentCycleMonth,
                         categories = categories,
+                        creditBills = effectiveBills,
+                        cycleConfig = cycleConfig,
                     )
                 val reviewItems =
                     OpenFinanceTransactionMapper.buildReviewItems(
@@ -644,6 +691,8 @@ class DefaultOpenFinanceSyncService(
                         commitmentNamesByRefId = commitmentNamesByRefId,
                         today = today,
                         cycleConfig = cycleConfig,
+                        creditBills = effectiveBills,
+                        alreadyImportedTargetIds = importedTargets.values.mapTo(mutableSetOf()) { it.second },
                     )
 
                 settingsRepository.setString(KEY_LAST_SYNCED_AT, syncedAtIso)
@@ -655,23 +704,34 @@ class DefaultOpenFinanceSyncService(
                             candidates = detectedInstallments,
                             rawTransactions = rawTransactions,
                             accountsById = accountsById,
+                            currentCycleMonth = currentCycleMonth,
+                            cycleConfig = cycleConfig,
                             syncedAtIso = syncedAtIso,
                         )
                     val autoTrackedEssentialBills =
                         autoTrackEssentialNonCardBills(
                             rawTransactions = rawTransactions,
-                            existingSubscriptions = existingSubscriptions,
+                            accountsById = accountsById,
+                            existingSubscriptions = subscriptionRepository?.list().orEmpty(),
+                            existingInstallments = installmentRepository?.list().orEmpty(),
                             categories = categories,
+                            hasConnectedCreditCard = hasConnectedCredit,
                             today = today,
                             cycleConfig = cycleConfig,
                             syncedAt = syncedAt,
+                        )
+                    val reconciledCommitments =
+                        reconcileActiveCommitmentsAgainstLedger(
+                            currentCycleMonth = currentCycleMonth,
+                            cycleConfig = cycleConfig,
+                            syncedAtIso = syncedAtIso,
                         )
                     mutableState.update {
                         it.copy(
                             items = resolvedItems,
                             accounts = accounts,
                             investments = refreshedInvestments,
-                            creditBills = refreshedBills,
+                            creditBills = effectiveBills,
                             upcomingScheduledDebits = upcomingScheduled,
                             detectedInstallments = emptyList(),
                             pendingReview = emptyList(),
@@ -687,6 +747,7 @@ class DefaultOpenFinanceSyncService(
                         refreshedInvestments.isNotEmpty() ||
                         autoTrackedInstallments > 0 ||
                         autoTrackedEssentialBills > 0 ||
+                        reconciledCommitments > 0 ||
                         cleanedOrReclassified > 0
                     ) {
                         mutableImportRevision.update { it + 1L }
@@ -697,7 +758,7 @@ class DefaultOpenFinanceSyncService(
                             items = resolvedItems,
                             accounts = accounts,
                             investments = refreshedInvestments,
-                            creditBills = refreshedBills,
+                            creditBills = effectiveBills,
                             upcomingScheduledDebits = upcomingScheduled,
                             detectedInstallments = detectedInstallments,
                             pendingReview = reviewItems,
@@ -985,10 +1046,10 @@ class DefaultOpenFinanceSyncService(
             var updated = exp
             var dirty = false
 
-            // Backfill missing creditCardId from open_finance_imported_tx.account_id
-            if (updated.paymentMethod == PaymentMethod.CREDIT && updated.creditCardId == null) {
+            // Sync creditCardId from open_finance_imported_tx.account_id (fixes legacy collided cards too)
+            if (updated.paymentMethod == PaymentMethod.CREDIT) {
                 val mappedCard = importedExpenseAccountById[updated.id]?.let { accountsById[it]?.mappedCreditCardId }
-                if (mappedCard != null) {
+                if (mappedCard != null && mappedCard != updated.creditCardId) {
                     updated = updated.copy(creditCardId = mappedCard)
                     dirty = true
                 }
@@ -1056,37 +1117,68 @@ class DefaultOpenFinanceSyncService(
             }
         }
 
-        // 3. Deactivate false-positive auto-tracked subscriptions (gas stations / one-off Pix merchants)
+        // 3. Deactivate false-positive auto-tracked subscriptions (fuel, invoice payments,
+        //    duplicate canonical merchants, and single-cycle auto-created bank bills).
         val cleanedExpenses = if (changes > 0) expenseRepository.listAll() else allExpenses
-        subscriptionRepository?.listActive().orEmpty().forEach { sub ->
-            val isFuel = BrazilianMerchantBrain.isFuelMerchant(sub.name)
-            val isEssential = BrazilianMerchantBrain.isEssentialRecurringBill(sub.name)
-            val isOneOffAutoPix =
-                sub.name.startsWith("Pix • ") &&
-                    !isEssential &&
+        val currentCycle = FinancialCycle.cycleMonthForDate(today, cycleConfig)
+        val seenCanonicalSubKeys = mutableSetOf<String>()
+        subscriptionRepository?.listActive().orEmpty()
+            .sortedByDescending { it.startYearMonth.year * 100 + it.startYearMonth.month }
+            .forEach { sub ->
+                val canonicalKey = MerchantCleaner.canonicalMerchantKey(sub.name)
+                val isFuel = BrazilianMerchantBrain.isFuelMerchant(sub.name)
+                val isInvoice =
+                    OpenFinanceTransactionMapper.isHistoricalNoiseExpense(
+                        expense =
+                            Expense(
+                                id = sub.id,
+                                occurredAt = today,
+                                amountCents = sub.amountCents,
+                                categoryId = sub.categoryId,
+                                note = sub.name,
+                                merchant = sub.name,
+                                paymentMethod = PaymentMethod.TRANSFER,
+                                recurrenceType = RecurrenceType.ONE_TIME,
+                                createdAt = now(),
+                            ),
+                        hasConnectedCreditCard = hasConnectedCreditCard,
+                    )
+                val isDuplicateCanonical = canonicalKey.length >= 3 && !seenCanonicalSubKeys.add(canonicalKey)
+                val matchingImportedCycles =
                     cleanedExpenses
-                        .filter {
-                            val norm = normalizeTransactionText(it.displayDescription().orEmpty())
-                            val subNorm = normalizeTransactionText(sub.name)
-                            norm.isNotBlank() &&
-                                subNorm.isNotBlank() &&
-                                (norm == subNorm || norm.contains(subNorm) || subNorm.contains(norm))
+                        .filter { exp ->
+                            exp.id in importedExpenseAccountById &&
+                                exp.paymentMethod != PaymentMethod.CREDIT &&
+                                matchesCanonicalOrNorm(exp.displayDescription().orEmpty(), sub.name, canonicalKey)
                         }
                         .map { FinancialCycle.cycleMonthForDate(it.occurredAt, cycleConfig) }
                         .distinct()
-                        .size < 2
-            if ((isFuel && !isEssential) || isOneOffAutoPix) {
-                runCatching {
-                    subscriptionRepository?.deactivate(sub.id)
-                    scheduleRepository?.deleteByRefAndKindFromDate(
-                        refId = sub.id,
-                        kind = ScheduleKind.SUBSCRIPTION,
-                        fromDateInclusive = LocalDate(sub.startYearMonth.year, sub.startYearMonth.month, 1),
-                    )
+                val isSingleCycleAutoSub =
+                    matchingImportedCycles.size == 1 &&
+                        (sub.startYearMonth < currentCycle || sub.name.startsWith("Pix • "))
+                if (isFuel || isInvoice || isDuplicateCanonical || isSingleCycleAutoSub) {
+                    runCatching {
+                        subscriptionRepository?.deactivate(sub.id)
+                        scheduleRepository?.deleteByRefAndKindFromDate(
+                            refId = sub.id,
+                            kind = ScheduleKind.SUBSCRIPTION,
+                            fromDateInclusive = LocalDate(sub.startYearMonth.year, sub.startYearMonth.month, 1),
+                        )
+                    }
+                    changes++
                 }
+            }
+
+        // 4. Mark all past-cycle (< currentCycle) DUE schedule items PAID so historical months never
+        //    inflate Commitments after a rebuild or upgrade.
+        val pastHorizonStart = LocalDate(currentCycle.year - 2, 1, 1)
+        val currentCycleMonthStart = LocalDate(currentCycle.year, currentCycle.month, 1)
+        scheduleRepository?.byDateRange(pastHorizonStart, currentCycleMonthStart.minus(DatePeriod(days = 1)))
+            ?.filter { it.status == ScheduleStatus.DUE }
+            ?.forEach { pastSched ->
+                runCatching { scheduleRepository?.markStatus(pastSched.id, ScheduleStatus.PAID, syncedAtIso) }
                 changes++
             }
-        }
 
         // 4. Categorize active auto-tracked InstallmentPlans stuck in fallback Outros
         installmentRepository?.listActive().orEmpty().forEach { plan ->
@@ -1118,38 +1210,8 @@ class DefaultOpenFinanceSyncService(
             }
         }
 
-        // 5. Reconcile active subscriptions already paid during the current payday cycle so they don't double-count
-        val currentCycle = FinancialCycle.cycleMonthForDate(today, cycleConfig)
-        val (cycleStart, cycleEnd) = FinancialCycle.bounds(currentCycle, cycleConfig)
-        val currentCycleExpenses = cleanedExpenses.filter { it.occurredAt >= cycleStart && it.occurredAt <= cycleEnd }
-        val (monthStart, monthEnd) = monthBounds(currentCycle)
-        val currentCycleDueSubs =
-            scheduleRepository?.byDateRange(monthStart, monthEnd)
-                ?.filter { it.kind == ScheduleKind.SUBSCRIPTION && it.status == ScheduleStatus.DUE }
-                .orEmpty()
-        val activeSubsById = subscriptionRepository?.listActive().orEmpty().associateBy { it.id }
-        currentCycleDueSubs.forEach { sched ->
-            val sub = activeSubsById[sched.refId] ?: return@forEach
-            val subNorm = normalizeTransactionText(sub.name)
-            if (subNorm.length < 3) return@forEach
-            val isEssential = BrazilianMerchantBrain.isEssentialRecurringBill(sub.name)
-            val alreadyPaidInCycle =
-                currentCycleExpenses.any { exp ->
-                    val expNorm = normalizeTransactionText(exp.displayDescription().orEmpty())
-                    val nameMatches = expNorm == subNorm || expNorm.contains(subNorm) || subNorm.contains(expNorm)
-                    val amountMatches =
-                        if (isEssential) {
-                            abs(exp.amountCents - sched.amountCents) * 100L <= sched.amountCents.coerceAtLeast(1L) * 45L
-                        } else {
-                            abs(exp.amountCents - sched.amountCents) <= 200L
-                        }
-                    nameMatches && amountMatches
-                }
-            if (alreadyPaidInCycle) {
-                runCatching { scheduleRepository?.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso) }
-                changes++
-            }
-        }
+        // 5. Reconcile active subscriptions & installments already paid during the current/next cycle
+        changes += reconcileActiveCommitmentsAgainstLedger(currentCycle, cycleConfig, syncedAtIso)
 
         settingsRepository.setString(KEY_CLEANUP_VERSION, CURRENT_CLEANUP_VERSION)
         return changes
@@ -1158,6 +1220,7 @@ class DefaultOpenFinanceSyncService(
     private suspend fun backfillCleanAndReclassifyExisting(
         rawTransactions: List<OpenFinanceTransaction>,
         accountsById: Map<String, OpenFinanceAccount>,
+        creditBills: List<OpenFinanceCreditBill>,
         importedTargets: Map<String, Pair<String, String>>,
         alreadyImported: MutableSet<String>,
         categories: List<Category>,
@@ -1167,11 +1230,17 @@ class DefaultOpenFinanceSyncService(
     ): Int {
         if (importedTargets.isEmpty()) return 0
         val connectedAccounts = accountsById.values.toList()
-        val postedBatch =
+        val billsByAccount = creditBills.groupBy { it.accountId }
+        val eligibleBatch =
             rawTransactions.filter { tx ->
-                tx.amountCents > 0L && !tx.status.equals("PENDING", ignoreCase = true) && tx.date <= today
+                OpenFinanceTransactionMapper.isEligibleForLedger(
+                    tx = tx,
+                    account = accountsById[tx.accountId],
+                    accountBills = billsByAccount[tx.accountId].orEmpty(),
+                    today = today,
+                )
             }
-        val pairedInternalIds = OpenFinanceTransactionMapper.detectInternalTransferExternalIds(postedBatch)
+        val pairedInternalIds = OpenFinanceTransactionMapper.detectInternalTransferExternalIds(eligibleBatch, connectedAccounts)
         val firstCatId = categories.firstOrNull()?.id
         val fallbackCatId = BrazilianMerchantBrain.pickSafeFallbackCategoryId(categories)
         var changes = 0
@@ -1179,13 +1248,20 @@ class DefaultOpenFinanceSyncService(
         rawTransactions.forEach { tx ->
             val target = importedTargets[tx.externalId] ?: return@forEach
             val (targetKind, targetId) = target
-            if (tx.date > today && targetKind == "EXPENSE") {
+            val account = accountsById[tx.accountId]
+            val accountBills = billsByAccount[tx.accountId].orEmpty()
+            val isCreditAccount = tx.accountType == OpenFinanceAccountType.CREDIT
+
+            // Remove future-dated BANK scheduled debits or out-of-window future PENDING card installments.
+            // Never delete eligible CREDIT expenses whose occurredAt is a future bill due date.
+            val eligibleNow = OpenFinanceTransactionMapper.isEligibleForLedger(tx, account, accountBills, today)
+            if (!eligibleNow && targetKind == "EXPENSE") {
                 runCatching { expenseRepository.delete(targetId) }
                 changes++
                 return@forEach
             }
+
             val displayTitle = OpenFinanceTransactionMapper.formatDisplayDescription(tx)
-            val isCreditAccount = tx.accountType == OpenFinanceAccountType.CREDIT
             val isNoise = OpenFinanceTransactionMapper.isInvoicePaymentNoise(tx, isCreditAccount, hasConnectedCreditCard)
             val isInternalTransfer =
                 OpenFinanceTransactionMapper.isInternalBankTransfer(
@@ -1224,6 +1300,15 @@ class DefaultOpenFinanceSyncService(
                 }
             }
 
+            val effectiveDate =
+                if (isCreditAccount) {
+                    OpenFinanceTransactionMapper.resolveCreditCardBillDueDate(tx, account, accountBills)
+                } else {
+                    tx.date
+                }
+            val originalPurchaseDate = if (isCreditAccount) tx.purchaseDate ?: tx.date else tx.purchaseDate
+            val enrichedTx = tx.copy(date = effectiveDate, purchaseDate = originalPurchaseDate)
+
             val kind =
                 when (targetKind) {
                     "INCOME" -> OpenFinanceEntityKind.INCOME
@@ -1231,13 +1316,21 @@ class DefaultOpenFinanceSyncService(
                 }
             runCatching {
                 openFinanceRepository.upsertEntityMetadata(
-                    tx.toEntityMetadata(
+                    enrichedTx.toEntityMetadata(
                         kind = kind,
                         entityId = targetId,
-                        account = accountsById[tx.accountId],
+                        account = account,
                         syncedAtIso = syncedAtIso,
                     ),
                 )
+            }
+
+            if (targetKind == "INCOME" && isCreditAccount) {
+                val existingIncome = incomeRepository.getById(targetId)
+                if (existingIncome != null && existingIncome.receivedAt != effectiveDate) {
+                    runCatching { incomeRepository.upsert(existingIncome.copy(receivedAt = effectiveDate)) }
+                    changes++
+                }
             }
 
             if (targetKind == "EXPENSE") {
@@ -1275,18 +1368,21 @@ class DefaultOpenFinanceSyncService(
                         else -> existing.categoryId
                     }
                 val mappedCardId =
-                    if (existing.paymentMethod == PaymentMethod.CREDIT && existing.creditCardId == null) {
-                        accountsById[tx.accountId]?.mappedCreditCardId
+                    if (existing.paymentMethod == PaymentMethod.CREDIT) {
+                        account?.mappedCreditCardId ?: existing.creditCardId
                     } else {
                         existing.creditCardId
                     }
+                val targetDate = if (isCreditAccount) effectiveDate else existing.occurredAt
                 val titleChanged = cleanTitle.isNotBlank() && cleanTitle != existing.note
                 val catChanged = targetCatId != existing.categoryId
                 val cardChanged = mappedCardId != existing.creditCardId
-                if (titleChanged || catChanged || cardChanged) {
+                val dateChanged = targetDate != existing.occurredAt
+                if (titleChanged || catChanged || cardChanged || dateChanged) {
                     runCatching {
                         expenseRepository.upsert(
                             existing.copy(
+                                occurredAt = targetDate,
                                 categoryId = targetCatId,
                                 note = cleanTitle.ifBlank { existing.note },
                                 merchant = cleanTitle.ifBlank { existing.merchant },
@@ -1303,29 +1399,47 @@ class DefaultOpenFinanceSyncService(
 
     private suspend fun autoTrackEssentialNonCardBills(
         rawTransactions: List<OpenFinanceTransaction>,
+        accountsById: Map<String, OpenFinanceAccount>,
         existingSubscriptions: List<Subscription>,
+        existingInstallments: List<InstallmentPlan>,
         categories: List<Category>,
+        hasConnectedCreditCard: Boolean,
         today: LocalDate,
         cycleConfig: FinancialCycleConfig,
         syncedAt: Instant,
     ): Int {
         val useCase = upsertSubscriptionUseCase ?: return 0
         val fallbackCatId = BrazilianMerchantBrain.pickSafeFallbackCategoryId(categories) ?: return 0
-        val trackedNorms =
-            existingSubscriptions
-                .filter { it.active }
-                .map { normalizeTransactionText(it.name) }
-                .toMutableSet()
-        val currentCycle = FinancialCycle.cycleMonthForDate(today, cycleConfig)
-        var added = 0
+        val connectedAccounts = accountsById.values.toList()
+        val trackedCanonicalKeys =
+            buildSet {
+                existingSubscriptions.filter { it.active }.forEach {
+                    add(MerchantCleaner.canonicalMerchantKey(it.name))
+                    add(normalizeTransactionText(it.name))
+                }
+                existingInstallments.filter { it.active }.forEach {
+                    add(MerchantCleaner.canonicalMerchantKey(it.name))
+                    add(normalizeTransactionText(it.name))
+                }
+            }.filter { it.length >= 3 }.toMutableSet()
 
+        val currentCycle = FinancialCycle.cycleMonthForDate(today, cycleConfig)
+        val minRecentCycle = currentCycle.plusMonths(-2)
+
+        val candidatesByCanonical = linkedMapOf<String, MutableList<Pair<String, OpenFinanceTransaction>>>()
         rawTransactions
             .filter { tx ->
                 tx.accountType == OpenFinanceAccountType.BANK &&
                     tx.direction == OpenFinanceDirection.DEBIT &&
                     tx.amountCents >= MIN_ESSENTIAL_BILL_CENTS &&
                     tx.date <= today &&
-                    !tx.status.equals("PENDING", ignoreCase = true)
+                    !tx.status.equals("PENDING", ignoreCase = true) &&
+                    !OpenFinanceTransactionMapper.isInvoicePaymentNoise(
+                        tx = tx,
+                        isCreditAccount = false,
+                        hasConnectedCreditCard = hasConnectedCreditCard,
+                    ) &&
+                    !OpenFinanceTransactionMapper.isInternalBankTransfer(tx, connectedAccounts = connectedAccounts)
             }
             .sortedByDescending { it.date }
             .forEach { tx ->
@@ -1339,50 +1453,68 @@ class DefaultOpenFinanceSyncService(
                     )
                 if (!isEssential) return@forEach
                 val cleanName = OpenFinanceTransactionMapper.formatDisplayDescription(tx).take(80)
-                val norm = normalizeTransactionText(cleanName)
-                if (norm.length < 3) return@forEach
-                if (trackedNorms.any { it == norm || it.contains(norm) || norm.contains(it) }) return@forEach
+                val canonicalKey = MerchantCleaner.canonicalMerchantKey(cleanName)
+                if (canonicalKey.length < 3) return@forEach
+                candidatesByCanonical.getOrPut(canonicalKey) { mutableListOf() }.add(cleanName to tx)
+            }
 
-                val catId =
-                    BrazilianMerchantBrain.resolveBestCategoryId(
-                        description = "${tx.descriptionRaw ?: tx.description} $cleanName",
-                        merchantName = tx.merchantName,
-                        businessName = tx.merchantBusinessName,
-                        counterpartyName = tx.counterpartyName,
-                        cnae = tx.merchantCnae,
-                        providerCategory = tx.providerCategory,
-                        categories = categories,
-                    ) ?: fallbackCatId
-                val subId = idFactory("sub")
-                val txCycleMonth = FinancialCycle.cycleMonthForDate(tx.date, cycleConfig)
-                runCatching {
-                    useCase(
-                        subscription =
-                            Subscription(
-                                id = subId,
-                                name = cleanName,
-                                amountCents = tx.amountCents,
-                                billingDay = tx.date.day.coerceIn(1, 28),
-                                categoryId = catId,
-                                startYearMonth = txCycleMonth,
-                                active = true,
-                            ),
-                        monthsAhead = 12,
-                        scheduleStartYearMonth = currentCycle,
-                        persistSubscription = true,
-                    )
-                    // Mark the logical cycle occurrence PAID immediately so already-posted bills never double-count
-                    val (mStart, mEnd) = monthBounds(txCycleMonth)
+        var added = 0
+        candidatesByCanonical.forEach { (canonicalKey, entries) ->
+            if (trackedCanonicalKeys.any { it == canonicalKey || it.contains(canonicalKey) || canonicalKey.contains(it) }) {
+                return@forEach
+            }
+            val distinctCycles =
+                entries
+                    .map { FinancialCycle.cycleMonthForDate(it.second.date, cycleConfig) }
+                    .distinct()
+                    .sortedByDescending { it.year * 100 + it.month }
+            // Rule #3: never auto-create a recurring subscription from a single occurrence; require >= 2
+            // distinct financial cycles and recent activity (within the last 2 cycles).
+            if (distinctCycles.size < 2 || distinctCycles.first() < minRecentCycle) return@forEach
+
+            val (latestCleanName, latestTx) = entries.first()
+            val catId =
+                BrazilianMerchantBrain.resolveBestCategoryId(
+                    description = "${latestTx.descriptionRaw ?: latestTx.description} $latestCleanName",
+                    merchantName = latestTx.merchantName,
+                    businessName = latestTx.merchantBusinessName,
+                    counterpartyName = latestTx.counterpartyName,
+                    cnae = latestTx.merchantCnae,
+                    providerCategory = latestTx.providerCategory,
+                    categories = categories,
+                ) ?: fallbackCatId
+            val subId = idFactory("sub")
+            val typicalDay =
+                (entries.map { it.second.date.day }.sorted()[entries.size / 2]).coerceIn(1, 28)
+            runCatching {
+                useCase(
+                    subscription =
+                        Subscription(
+                            id = subId,
+                            name = latestCleanName,
+                            amountCents = latestTx.amountCents,
+                            billingDay = typicalDay,
+                            categoryId = catId,
+                            startYearMonth = currentCycle,
+                            active = true,
+                        ),
+                    monthsAhead = 12,
+                    scheduleStartYearMonth = currentCycle,
+                    persistSubscription = true,
+                )
+                if (currentCycle in distinctCycles) {
+                    val (mStart, mEnd) = monthBounds(currentCycle)
                     scheduleRepository
                         ?.byDateRange(mStart, mEnd)
                         ?.firstOrNull { it.refId == subId }
                         ?.let { sched ->
                             scheduleRepository.markStatus(sched.id, ScheduleStatus.PAID, syncedAt.toString())
                         }
-                    trackedNorms += norm
-                    added++
                 }
+                trackedCanonicalKeys += canonicalKey
+                added++
             }
+        }
         return added
     }
 
@@ -1390,6 +1522,8 @@ class DefaultOpenFinanceSyncService(
         candidates: List<DetectedOpenFinanceInstallment>,
         rawTransactions: List<OpenFinanceTransaction>,
         accountsById: Map<String, OpenFinanceAccount>,
+        currentCycleMonth: YearMonth,
+        cycleConfig: FinancialCycleConfig,
         syncedAtIso: String,
     ): Int {
         val useCase = createInstallmentPlanUseCase ?: return 0
@@ -1399,7 +1533,7 @@ class DefaultOpenFinanceSyncService(
             runCatching {
                 val planId = idFactory("inst")
                 val totalCents = candidate.monthlyAmountCents * candidate.totalInstallments.toLong()
-                useCase(
+                val plan =
                     InstallmentPlan(
                         id = planId,
                         name = candidate.name.take(80),
@@ -1410,8 +1544,21 @@ class DefaultOpenFinanceSyncService(
                         endYearMonth = candidate.endYearMonth,
                         categoryId = candidate.categoryId,
                         active = true,
-                    ),
-                )
+                    )
+                useCase(plan)
+                // Immediately mark past-cycle installment items PAID so historical months never accrue fake dues.
+                val (startD, _) = monthBounds(plan.startYearMonth)
+                val (_, endD) = monthBounds(plan.endYearMonth)
+                val schedRepo = scheduleRepository
+                if (schedRepo != null) {
+                    schedRepo.byDateRange(startD, endD)
+                        .filter { it.refId == planId && it.kind == ScheduleKind.INSTALLMENT && it.status == ScheduleStatus.DUE }
+                        .forEach { sched ->
+                            if (YearMonth.fromDate(sched.dueDate) < currentCycleMonth) {
+                                schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso)
+                            }
+                        }
+                }
                 val matchingTx =
                     rawTransactions.firstOrNull { tx ->
                         tx.accountType == OpenFinanceAccountType.CREDIT &&
@@ -1434,7 +1581,95 @@ class DefaultOpenFinanceSyncService(
                 added++
             }
         }
+        if (added > 0) {
+            reconcileActiveCommitmentsAgainstLedger(currentCycleMonth, cycleConfig, syncedAtIso)
+        }
         return added
+    }
+
+    /**
+     * Marks active [Subscription] and [InstallmentPlan] `DUE` schedule items in [currentCycleMonth]
+     * and `[currentCycleMonth + 1]` (already-billed open card cycles) as `PAID` whenever a matching
+     * expense already exists in that financial cycle, preventing any double-counting between `Despesas`
+     * and `Cobranças`.
+     */
+    private suspend fun reconcileActiveCommitmentsAgainstLedger(
+        currentCycleMonth: YearMonth,
+        cycleConfig: FinancialCycleConfig,
+        syncedAtIso: String,
+    ): Int {
+        val schedRepo = scheduleRepository ?: return 0
+        val activeSubsById = subscriptionRepository?.listActive().orEmpty().associateBy { it.id }
+        val activeInstById = installmentRepository?.listActive().orEmpty().associateBy { it.id }
+        if (activeSubsById.isEmpty() && activeInstById.isEmpty()) return 0
+
+        var reconciled = 0
+        listOf(currentCycleMonth, currentCycleMonth.plusMonths(1)).forEach { targetCycle ->
+            val (cycleStart, cycleEnd) = FinancialCycle.bounds(targetCycle, cycleConfig)
+            val cycleExpenses = expenseRepository.byDateRange(cycleStart, cycleEnd)
+            if (cycleExpenses.isEmpty()) return@forEach
+            val (mStart, mEnd) = monthBounds(targetCycle)
+            val dueInCycle = schedRepo.byDateRange(mStart, mEnd).filter { it.status == ScheduleStatus.DUE }
+            dueInCycle.forEach { sched ->
+                when (sched.kind) {
+                    ScheduleKind.SUBSCRIPTION -> {
+                        val sub = activeSubsById[sched.refId] ?: return@forEach
+                        val canonicalKey = MerchantCleaner.canonicalMerchantKey(sub.name)
+                        val isEssential = BrazilianMerchantBrain.isEssentialRecurringBill(sub.name)
+                        val paid =
+                            cycleExpenses.any { exp ->
+                                val nameOk = matchesCanonicalOrNorm(exp.displayDescription().orEmpty(), sub.name, canonicalKey)
+                                val amountOk =
+                                    if (isEssential) {
+                                        abs(exp.amountCents - sched.amountCents) * 100L <= sched.amountCents.coerceAtLeast(1L) * 45L
+                                    } else {
+                                        abs(exp.amountCents - sched.amountCents) <= 200L
+                                    }
+                                nameOk && amountOk
+                            }
+                        if (paid) {
+                            runCatching { schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso) }
+                            reconciled++
+                        }
+                    }
+                    ScheduleKind.INSTALLMENT -> {
+                        val plan = activeInstById[sched.refId] ?: return@forEach
+                        val canonicalKey = MerchantCleaner.canonicalMerchantKey(plan.name)
+                        val paid =
+                            cycleExpenses.any { exp ->
+                                exp.paymentMethod == PaymentMethod.CREDIT &&
+                                    abs(exp.amountCents - sched.amountCents) <= 200L &&
+                                    matchesCanonicalOrNorm(exp.displayDescription().orEmpty(), plan.name, canonicalKey)
+                            }
+                        if (paid) {
+                            runCatching { schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso) }
+                            reconciled++
+                        }
+                    }
+                }
+            }
+        }
+        return reconciled
+    }
+
+    private fun matchesCanonicalOrNorm(
+        expenseDesc: String,
+        commitmentName: String,
+        canonicalKey: String,
+    ): Boolean {
+        val expNorm = normalizeTransactionText(expenseDesc)
+        val nameNorm = normalizeTransactionText(commitmentName)
+        if (expNorm.isBlank() || nameNorm.isBlank()) return false
+        if (expNorm == nameNorm || expNorm.contains(nameNorm) || nameNorm.contains(expNorm)) return true
+        if (canonicalKey.length >= 3) {
+            val expCanonical = MerchantCleaner.canonicalMerchantKey(expenseDesc)
+            if (expCanonical.isNotBlank() &&
+                (expCanonical == canonicalKey || expCanonical.contains(canonicalKey) || canonicalKey.contains(expCanonical))
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun OpenFinanceTransaction.toEntityMetadata(
@@ -1552,8 +1787,9 @@ class DefaultOpenFinanceSyncService(
     private suspend fun ensureCreditCardForAccount(
         account: OpenFinanceAccount,
         activeCards: MutableList<CreditCard>,
+        claimedCardIds: Set<String>,
     ): String? {
-        guessCreditCardId(account, activeCards)?.let { return it }
+        guessCreditCardId(account, activeCards, claimedCardIds)?.let { return it }
         val baseName =
             if (normalizeTransactionText(account.name).contains(normalizeTransactionText(account.institutionName))) {
                 account.name
@@ -1582,13 +1818,32 @@ class DefaultOpenFinanceSyncService(
             CreditCard(
                 id = idFactory("card"),
                 name = differentiatedName.ifBlank { "Cartão" },
-                closingDay = (account.creditClosingDay ?: 25).coerceIn(1, 28),
-                dueDay = (account.creditDueDay ?: 5).coerceIn(1, 28),
+                closingDay = (account.creditClosingDay ?: 25).coerceIn(1, 31),
+                dueDay = (account.creditDueDay ?: 5).coerceIn(1, 31),
                 active = true,
             )
         runCatching { creditCardRepository.upsert(newCard) }
         activeCards += newCard
         return newCard.id
+    }
+
+    private suspend fun syncCreditCardDaysFromBills(
+        cardId: String?,
+        bills: List<OpenFinanceCreditBill>,
+        activeCards: MutableList<CreditCard>,
+    ) {
+        if (cardId == null || bills.isEmpty()) return
+        val latest = bills.maxByOrNull { it.dueDate } ?: return
+        val idx = activeCards.indexOfFirst { it.id == cardId }
+        if (idx < 0) return
+        val existing = activeCards[idx]
+        val newClosing = latest.closingDate?.day?.coerceIn(1, 31) ?: existing.closingDay
+        val newDue = latest.dueDate.day.coerceIn(1, 31)
+        if (newClosing != existing.closingDay || newDue != existing.dueDay) {
+            val updated = existing.copy(closingDay = newClosing, dueDay = newDue)
+            runCatching { creditCardRepository.upsert(updated) }
+            activeCards[idx] = updated
+        }
     }
 
     private suspend fun syncSavingsReservesFromOpenFinance(
@@ -1715,19 +1970,45 @@ class DefaultOpenFinanceSyncService(
     private fun guessCreditCardId(
         account: OpenFinanceAccount,
         cards: List<CreditCard>,
+        claimedCardIds: Set<String> = emptySet(),
     ): String? {
-        if (cards.isEmpty()) return null
+        val unclaimed = cards.filter { it.id !in claimedCardIds }
+        if (unclaimed.isEmpty()) return null
         val instNorm = normalizeTransactionText(account.institutionName)
         val nameNorm = normalizeTransactionText(account.name)
-        return cards.firstOrNull { card ->
+        val fullNorm = normalizeTransactionText("${account.institutionName} ${account.name}")
+        val last4 = account.number?.filter(Char::isDigit)?.takeLast(4)?.takeIf { it.length == 4 }
+
+        // 1. Exact last-4 digits match (strongest identifier across multiple cards from the same bank)
+        if (last4 != null) {
+            unclaimed.firstOrNull { it.name.contains(last4) }?.let { return it.id }
+        }
+        // 2. Exact full or product name match
+        unclaimed.firstOrNull { card ->
             val cardNorm = normalizeTransactionText(card.name)
-            cardNorm.isNotBlank() &&
-                (
-                    instNorm.contains(cardNorm) ||
-                        cardNorm.contains(instNorm) ||
-                        nameNorm.contains(cardNorm) ||
-                        cardNorm.contains(nameNorm)
-                )
+            cardNorm.isNotBlank() && (cardNorm == fullNorm || cardNorm == nameNorm)
+        }?.let { return it.id }
+        // 3. Product-specific substring match when account.name carries a distinctive product label
+        //    (prevents "Itaú Click" colliding with "CARTAO LUIZA", or "Nubank platinum" with "Nubank gold")
+        val isGenericAccountName =
+            nameNorm.isBlank() ||
+                nameNorm == instNorm ||
+                nameNorm == "cartao" ||
+                nameNorm == "cartao de credito" ||
+                nameNorm == "credit card"
+        if (!isGenericAccountName) {
+            unclaimed.firstOrNull { card ->
+                val cardNorm = normalizeTransactionText(card.name)
+                cardNorm.isNotBlank() &&
+                    cardNorm != instNorm &&
+                    (cardNorm.contains(nameNorm) || nameNorm.contains(cardNorm))
+            }?.let { return it.id }
+        }
+        // 4. Only fall back to bare bank name if the user manually created a generic card literally named
+        //    after the bank (e.g. "Nubank" or "Itaú") — never collide two product-named cards.
+        return unclaimed.firstOrNull { card ->
+            val cardNorm = normalizeTransactionText(card.name)
+            cardNorm.isNotBlank() && instNorm.isNotBlank() && cardNorm == instNorm
         }?.id
     }
 
@@ -1821,6 +2102,59 @@ class DefaultOpenFinanceSyncService(
         }.getOrDefault(emptyList())
     }
 
+    private suspend fun persistCreditBills(bills: List<OpenFinanceCreditBill>) {
+        val encoded =
+            json.encodeToString(
+                bills.map { bill ->
+                    StoredOpenFinanceCreditBill(
+                        id = bill.id,
+                        accountId = bill.accountId,
+                        dueDate = bill.dueDate.toString(),
+                        closingDate = bill.closingDate?.toString(),
+                        totalAmountCents = bill.totalAmountCents,
+                        minimumPaymentCents = bill.minimumPaymentCents,
+                        payments =
+                            bill.payments.map { p ->
+                                StoredOpenFinanceCreditBillPayment(
+                                    paymentDate = p.paymentDate.toString(),
+                                    amountCents = p.amountCents,
+                                    valueType = p.valueType,
+                                )
+                            },
+                    )
+                },
+            )
+        settingsRepository.setString(KEY_CREDIT_BILLS_JSON, encoded)
+    }
+
+    private fun decodeCreditBills(raw: String?): List<OpenFinanceCreditBill> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            json.decodeFromString<List<StoredOpenFinanceCreditBill>>(raw).mapNotNull { stored ->
+                val due = runCatching { LocalDate.parse(stored.dueDate) }.getOrNull() ?: return@mapNotNull null
+                val close = stored.closingDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                val payments =
+                    stored.payments.mapNotNull { p ->
+                        val pDate = runCatching { LocalDate.parse(p.paymentDate) }.getOrNull() ?: return@mapNotNull null
+                        OpenFinanceCreditBillPayment(
+                            paymentDate = pDate,
+                            amountCents = p.amountCents,
+                            valueType = p.valueType,
+                        )
+                    }
+                OpenFinanceCreditBill(
+                    id = stored.id,
+                    accountId = stored.accountId,
+                    dueDate = due,
+                    closingDate = close,
+                    totalAmountCents = stored.totalAmountCents,
+                    minimumPaymentCents = stored.minimumPaymentCents,
+                    payments = payments,
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
     private companion object {
         const val TAG = "OpenFinanceSync"
         const val SECRET_SLOT = "open_finance_pluggy_secret"
@@ -1832,10 +2166,11 @@ class DefaultOpenFinanceSyncService(
         const val KEY_LAST_SYNCED_AT = "openfinance.last_synced_at"
         const val KEY_ITEMS_JSON = "openfinance.items_json"
         const val KEY_ACCOUNTS_JSON = "openfinance.accounts_json"
+        const val KEY_CREDIT_BILLS_JSON = "openfinance.credit_bills_json"
         const val KEY_ITEM_OVERRIDES_JSON = "openfinance.item_overrides_json"
         const val KEY_IGNORED_RESERVES_JSON = "openfinance.ignored_reserves_json"
         const val KEY_CLEANUP_VERSION = "openfinance.cleanup_version"
-        const val CURRENT_CLEANUP_VERSION = "v331"
+        const val CURRENT_CLEANUP_VERSION = "v340"
         const val LOOKBACK_OVERLAP_DAYS = 10
         const val CREDIT_INSTALLMENT_LOOKBACK_DAYS = 45
         const val CREDIT_INSTALLMENT_LOOKAHEAD_DAYS = 45
@@ -1843,6 +2178,24 @@ class DefaultOpenFinanceSyncService(
         const val MIN_ESSENTIAL_BILL_CENTS = 2_000L
     }
 }
+
+@Serializable
+private data class StoredOpenFinanceCreditBillPayment(
+    val paymentDate: String,
+    val amountCents: Long,
+    val valueType: String? = null,
+)
+
+@Serializable
+private data class StoredOpenFinanceCreditBill(
+    val id: String,
+    val accountId: String,
+    val dueDate: String,
+    val closingDate: String? = null,
+    val totalAmountCents: Long,
+    val minimumPaymentCents: Long? = null,
+    val payments: List<StoredOpenFinanceCreditBillPayment> = emptyList(),
+)
 
 @Serializable
 private data class StoredItemBrandOverride(

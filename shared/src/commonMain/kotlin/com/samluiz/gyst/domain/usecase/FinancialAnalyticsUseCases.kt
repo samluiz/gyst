@@ -20,7 +20,10 @@ import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBill
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityMetadata
 import com.samluiz.gyst.domain.openfinance.OpenFinanceTransactionMapper
+import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.minus
+import kotlinx.datetime.plus
 import kotlin.math.abs
 
 data class CategoryDrift(
@@ -76,16 +79,21 @@ data class OpenCardBillSummary(
     val creditLimitCents: Long? = null,
     val closingDate: LocalDate? = null,
     val dueDate: LocalDate? = null,
+    val paidAmountCents: Long = 0L,
+    val isPaid: Boolean = false,
 ) {
     /**
-     * Current month's bill total: prefers the bank's exact open bill from Pluggy `GET /bills`,
-     * then current billing cycle credit purchases, falling back to live card balance only if needed.
+     * Selected month's credit card bill total strictly from Pluggy's `/bills` or the cycle's
+     * billed/open transactions (or recorded bill payment for zeroed historical closed bills).
+     * NEVER falls back to [liveBalanceCents] (total used credit limit across future installments):
+     * if Pluggy sends no bill and no transactions, this stays `0L`.
      */
     val displayAmountCents: Long
         get() =
             openBillAmountCents?.takeIf { it > 0L }
-                ?: liveBalanceCents?.takeIf { it > 0L }
-                ?: cycleSpendCents
+                ?: cycleSpendCents.takeIf { it > 0L }
+                ?: paidAmountCents.takeIf { isPaid && it > 0L }
+                ?: 0L
 
     val displayName: String
         get() =
@@ -395,6 +403,7 @@ object FinancialAnalytics {
         existingPlans: List<InstallmentPlan>,
         currentMonth: YearMonth,
         entityMetadata: Map<String, OpenFinanceEntityMetadata> = emptyMap(),
+        cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
     ): List<DetectedOpenFinanceInstallment> {
         val existingNormNames =
             existingPlans
@@ -428,7 +437,7 @@ object FinancialAnalytics {
                         .trim(' ', '-', '/', '(', ')')
                         .ifBlank { rawDesc }
                 val normName = normalizeTransactionText(cleanName)
-                val txMonth = YearMonth.fromDate(exp.occurredAt)
+                val txMonth = FinancialCycle.cycleMonthForDate(exp.occurredAt, cycleConfig)
                 val startMonth = txMonth.plusMonths(-(num - 1))
                 val endMonth = startMonth.plusMonths(total - 1)
                 if (endMonth < currentMonth) return@forEach
@@ -469,43 +478,103 @@ object FinancialAnalytics {
         openFinanceAccounts: List<OpenFinanceAccount>,
         today: LocalDate,
         creditBills: List<OpenFinanceCreditBill> = emptyList(),
+        selectedMonth: YearMonth = FinancialCycle.cycleMonthForDate(today, FinancialCycleConfig()),
+        cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
     ): List<OpenCardBillSummary> {
+        val (cycleStart, cycleEnd) = FinancialCycle.bounds(selectedMonth, cycleConfig)
         val creditAccountByCardId =
             openFinanceAccounts
                 .filter { it.enabled && it.type == OpenFinanceAccountType.CREDIT && it.mappedCreditCardId != null }
                 .associateBy { it.mappedCreditCardId!! }
-        val latestBillByAccountId =
-            creditBills
-                .groupBy { it.accountId }
-                .mapValues { (_, bills) ->
-                    bills.filter { it.dueDate >= today }.minByOrNull { it.dueDate }
-                        ?: bills.maxByOrNull { it.dueDate }
-                }
+        val billsByAccountId = creditBills.groupBy { it.accountId }
         val activeCards = cards.filter { it.active }
         val cardNameCounts = activeCards.groupingBy { normalizeTransactionText(it.name) }.eachCount()
 
         return activeCards.map { card ->
             val linkedAccount = creditAccountByCardId[card.id]
-            val latestBill = linkedAccount?.let { latestBillByAccountId[it.id] }
-            val effectiveClosingDay = latestBill?.closingDate?.day ?: linkedAccount?.creditClosingDay ?: card.closingDay
-            val effectiveDueDay = latestBill?.dueDate?.day ?: linkedAccount?.creditDueDay ?: card.dueDay
-            val cycleStart = cycleStartDate(today, effectiveClosingDay)
+            val accountBills = linkedAccount?.let { billsByAccountId[it.id] }.orEmpty()
+            val matchedBill =
+                accountBills
+                    .filter { FinancialCycle.cycleMonthForDate(it.dueDate, cycleConfig) == selectedMonth }
+                    .maxByOrNull { it.dueDate }
+            val latestBill = accountBills.maxByOrNull { it.dueDate }
+
+            val effectiveClosingDay =
+                matchedBill?.closingDate?.day
+                    ?: latestBill?.closingDate?.day
+                    ?: linkedAccount?.creditClosingDay
+                    ?: card.closingDay
+            val effectiveDueDay =
+                matchedBill?.dueDate?.day
+                    ?: latestBill?.dueDate?.day
+                    ?: linkedAccount?.creditDueDay
+                    ?: card.dueDay
+
             val cycleSpend =
                 expenses
                     .filter {
                         it.creditCardId == card.id &&
                             it.paymentMethod == PaymentMethod.CREDIT &&
                             it.occurredAt >= cycleStart &&
-                            it.occurredAt <= today
+                            it.occurredAt <= cycleEnd
                     }
                     .sumOf { it.amountCents }
-            val nextClosing =
-                latestBill?.closingDate?.takeIf { it >= today }
-                    ?: nextOccurrenceOfDay(today, effectiveClosingDay)
-            val nextDue =
-                latestBill?.dueDate?.takeIf { it >= today }
-                    ?: nextOccurrenceOfDay(today, effectiveDueDay)
-            val openBillAmount = latestBill?.totalAmountCents?.takeIf { it > 0L }
+
+            val hasScheduleEvidence =
+                matchedBill != null ||
+                    latestBill != null ||
+                    linkedAccount == null ||
+                    linkedAccount.creditClosingDay != null ||
+                    linkedAccount.creditDueDay != null ||
+                    cycleSpend > 0L
+
+            val billDueDate: LocalDate? =
+                when {
+                    matchedBill != null -> matchedBill.dueDate
+                    !hasScheduleEvidence -> null
+                    else -> resolveDueDateInCycle(selectedMonth, cycleStart, cycleEnd, effectiveDueDay)
+                }
+            val billClosingDate: LocalDate? =
+                when {
+                    matchedBill?.closingDate != null -> matchedBill.closingDate
+                    billDueDate == null -> null
+                    effectiveClosingDay < effectiveDueDay ->
+                        OpenFinanceTransactionMapper.dateForMonthDay(YearMonth.fromDate(billDueDate), effectiveClosingDay)
+                    else ->
+                        OpenFinanceTransactionMapper.dateForMonthDay(
+                            YearMonth.fromDate(billDueDate).plusMonths(-1),
+                            effectiveClosingDay,
+                        )
+                }
+
+            // Collect payments across this account's bills that fell within [closing - 10d .. due + 10d]
+            // (captures banks like Nubank / Mercado Pago that attach early payday payments to the prior bill).
+            val windowPayments =
+                if (billClosingDate != null && billDueDate != null) {
+                    val windowStart = billClosingDate.minus(DatePeriod(days = BILL_PAYMENT_WINDOW_DAYS))
+                    val windowEnd = billDueDate.plus(DatePeriod(days = BILL_PAYMENT_WINDOW_DAYS))
+                    accountBills
+                        .flatMap { it.payments }
+                        .filter { it.paymentDate >= windowStart && it.paymentDate <= windowEnd }
+                } else {
+                    matchedBill?.payments.orEmpty()
+                }
+            val paidInWindowCents = windowPayments.sumOf { it.amountCents }
+            val hasFullPayment =
+                matchedBill?.hasFullPaymentFlag == true ||
+                    windowPayments.any { it.valueType.equals("FULL_PAYMENT", ignoreCase = true) }
+
+            val openBillAmount = matchedBill?.totalAmountCents?.takeIf { it > 0L }
+            val referenceAmount = openBillAmount ?: cycleSpend
+            val zeroedClosedBill =
+                matchedBill != null &&
+                    matchedBill.totalAmountCents == 0L &&
+                    (matchedBill.closingDate ?: matchedBill.dueDate) <= today &&
+                    (cycleSpend > 0L || paidInWindowCents > 0L)
+            val isPaid =
+                (referenceAmount > 0L && (hasFullPayment || paidInWindowCents >= (referenceAmount * 95L) / 100L)) ||
+                    zeroedClosedBill
+
             val liveBalance = linkedAccount?.balanceCents?.let(::abs)?.takeIf { it > 0L }
             val isDuplicateName = (cardNameCounts[normalizeTransactionText(card.name)] ?: 0) > 1
             val ownerFirst =
@@ -523,17 +592,36 @@ object FinancialAnalytics {
                 dueDay = effectiveDueDay,
                 cycleSpendCents = cycleSpend,
                 liveBalanceCents = liveBalance,
-                daysUntilClosing = (nextClosing.toEpochDays() - today.toEpochDays()).toInt().coerceAtLeast(0),
-                daysUntilDue = (nextDue.toEpochDays() - today.toEpochDays()).toInt().coerceAtLeast(0),
+                daysUntilClosing =
+                    billClosingDate?.let { (it.toEpochDays() - today.toEpochDays()).toInt().coerceAtLeast(0) } ?: 0,
+                daysUntilDue =
+                    billDueDate?.let { (it.toEpochDays() - today.toEpochDays()).toInt().coerceAtLeast(0) } ?: 0,
                 openBillAmountCents = openBillAmount,
                 institutionName = linkedAccount?.institutionName,
                 ownerLabel = if (isDuplicateName) ownerFirst else null,
                 cardLastDigits = lastDigits,
                 creditLimitCents = linkedAccount?.creditLimitCents?.takeIf { it > 0L },
-                closingDate = nextClosing,
-                dueDate = nextDue,
+                closingDate = billClosingDate,
+                dueDate = billDueDate,
+                paidAmountCents = paidInWindowCents,
+                isPaid = isPaid,
             )
         }
+    }
+
+    private fun resolveDueDateInCycle(
+        selectedMonth: YearMonth,
+        cycleStart: LocalDate,
+        cycleEnd: LocalDate,
+        dueDay: Int,
+    ): LocalDate {
+        val candidates =
+            listOf(
+                OpenFinanceTransactionMapper.dateForMonthDay(selectedMonth, dueDay),
+                OpenFinanceTransactionMapper.dateForMonthDay(selectedMonth.plusMonths(-1), dueDay),
+                OpenFinanceTransactionMapper.dateForMonthDay(selectedMonth.plusMonths(1), dueDay),
+            )
+        return candidates.firstOrNull { it >= cycleStart && it <= cycleEnd } ?: candidates.first()
     }
 
     /**
@@ -612,37 +700,8 @@ object FinancialAnalytics {
             }
     }
 
-    private fun cycleStartDate(
-        today: LocalDate,
-        closingDay: Int,
-    ): LocalDate {
-        val currentMonth = YearMonth.fromDate(today)
-        val thisMonthCloseDay = closingDay.coerceAtMost(monthBounds(currentMonth).second.day)
-        return if (today.day > thisMonthCloseDay) {
-            LocalDate(currentMonth.year, currentMonth.month, thisMonthCloseDay)
-        } else {
-            val prevMonth = currentMonth.plusMonths(-1)
-            val prevCloseDay = closingDay.coerceAtMost(monthBounds(prevMonth).second.day)
-            LocalDate(prevMonth.year, prevMonth.month, prevCloseDay)
-        }
-    }
-
-    private fun nextOccurrenceOfDay(
-        today: LocalDate,
-        dayOfMonth: Int,
-    ): LocalDate {
-        val currentMonth = YearMonth.fromDate(today)
-        val clampedCurrent = dayOfMonth.coerceAtMost(monthBounds(currentMonth).second.day)
-        return if (today.day <= clampedCurrent) {
-            LocalDate(currentMonth.year, currentMonth.month, clampedCurrent)
-        } else {
-            val nextMonth = currentMonth.plusMonths(1)
-            val clampedNext = dayOfMonth.coerceAtMost(monthBounds(nextMonth).second.day)
-            LocalDate(nextMonth.year, nextMonth.month, clampedNext)
-        }
-    }
-
     private const val MIN_PACE_DRIFT_DAYS = 3
+    private const val BILL_PAYMENT_WINDOW_DAYS = 10
     private const val MIN_RECURRING_BILL_CENTS = 1_500L
     private val GENERIC_NON_RECURRING_DESCRIPTIONS =
         setOf("pix", "transferencia", "pagamento", "compra", "debito", "saque", "uber", "ifood", "mercado")

@@ -4,6 +4,7 @@ import com.samluiz.gyst.domain.openfinance.BrazilianBankBrand
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBill
+import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBillPayment
 import com.samluiz.gyst.domain.openfinance.OpenFinanceDirection
 import com.samluiz.gyst.domain.openfinance.OpenFinanceErrorCode
 import com.samluiz.gyst.domain.openfinance.OpenFinanceInvestment
@@ -30,6 +31,7 @@ import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -367,22 +369,48 @@ class PluggyOpenFinanceClient(
                         ?.takeIf { it.length >= 10 }
                         ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
                         ?: return@mapNotNull null
-                val totalCents =
+                val rawTotalCents =
                     obj["totalAmount"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
                         ?: return@mapNotNull null
+                val totalCents = rawTotalCents.coerceAtLeast(0L)
                 val minCents =
                     obj["minimumPaymentAmount"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
                 val closingDate =
-                    obj["closingDate"]?.asPrimitiveOrNull()?.contentOrNull
+                    (obj["billClosingDate"] ?: obj["closingDate"])
+                        ?.asPrimitiveOrNull()
+                        ?.contentOrNull
                         ?.takeIf { it.length >= 10 }
                         ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
+                val payments =
+                    obj["payments"]?.asArrayOrNull()?.mapNotNull { payEl ->
+                        val payObj = payEl.asObjectOrNull() ?: return@mapNotNull null
+                        val paymentDate =
+                            payObj["paymentDate"]?.asPrimitiveOrNull()?.contentOrNull
+                                ?.takeIf { it.length >= 10 }
+                                ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
+                                ?: return@mapNotNull null
+                        val paymentAmount =
+                            payObj["amount"]?.asPrimitiveOrNull()?.contentOrNull
+                                ?.let(::parseExactJsonDecimalToCents)
+                                ?.let(::abs)
+                                ?.takeIf { it > 0L }
+                                ?: return@mapNotNull null
+                        val valueType =
+                            payObj["valueType"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+                        OpenFinanceCreditBillPayment(
+                            paymentDate = paymentDate,
+                            amountCents = paymentAmount,
+                            valueType = valueType,
+                        )
+                    }.orEmpty()
                 OpenFinanceCreditBill(
                     id = billId,
                     accountId = account.id,
                     dueDate = dueDate,
                     closingDate = closingDate,
-                    totalAmountCents = abs(totalCents),
-                    minimumPaymentCents = minCents?.let(::abs),
+                    totalAmountCents = totalCents,
+                    minimumPaymentCents = minCents?.coerceAtLeast(0L),
+                    payments = payments,
                 )
             }.sortedByDescending { it.dueDate }
         }.getOrElse { error ->
@@ -527,6 +555,8 @@ class PluggyOpenFinanceClient(
         }.getOrNull()
 
     private fun JsonElement.asObjectOrNull(): JsonObject? = this as? JsonObject
+
+    private fun JsonElement.asArrayOrNull(): JsonArray? = this as? JsonArray
 
     private fun JsonElement.asPrimitiveOrNull(): JsonPrimitive? =
         (this as? JsonPrimitive)?.takeUnless { it.content == "null" && !it.isString }

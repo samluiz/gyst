@@ -1541,10 +1541,12 @@ class MainStore(
         val openCardBills =
             FinancialAnalytics.computeOpenCardBills(
                 cards = data.creditCards,
-                expenses = recentExpensesForCards,
+                expenses = currentMonthAllExpenses,
                 openFinanceAccounts = openFinanceSnapshot.accounts,
                 today = now,
                 creditBills = openFinanceSnapshot.creditBills,
+                selectedMonth = currentMonth,
+                cycleConfig = cycleConfig,
             )
         val entityMetadataMap =
             openFinanceRepository?.listAllEntityMetadata().orEmpty()
@@ -1559,6 +1561,7 @@ class MainStore(
                 existingPlans = installments,
                 currentMonth = currentMonth,
                 entityMetadata = entityMetadataMap,
+                cycleConfig = cycleConfig,
             )
         val rawDetectedInstallments =
             (openFinanceSnapshot.detectedInstallments + detectedFromLedger)
@@ -1568,10 +1571,11 @@ class MainStore(
             persistedLedgerMode == LedgerMode.OPEN_FINANCE && openFinanceSnapshot.config.autoImportWithoutReview
         val effectiveInstallments =
             if (isAutoOpenFinance && rawDetectedInstallments.isNotEmpty()) {
+                val paidAtIso = nowInstantUtc().toString()
                 rawDetectedInstallments.forEach { candidate ->
                     runCatching {
                         val planId = id("inst")
-                        createInstallmentPlanUseCase(
+                        val plan =
                             InstallmentPlan(
                                 id = planId,
                                 name = candidate.name.take(80),
@@ -1582,8 +1586,30 @@ class MainStore(
                                 endYearMonth = candidate.endYearMonth,
                                 categoryId = candidate.categoryId,
                                 active = true,
-                            ),
-                        )
+                            )
+                        createInstallmentPlanUseCase(plan)
+                        // Mark past & already-billed cycles PAID so auto-tracked plans never double-count in Commitments
+                        val (startD, _) = monthBounds(plan.startYearMonth)
+                        val (_, endD) = monthBounds(plan.endYearMonth)
+                        scheduleRepository.byDateRange(startD, endD)
+                            .filter { it.refId == planId && it.kind == ScheduleKind.INSTALLMENT && it.status == ScheduleStatus.DUE }
+                            .forEach { sched ->
+                                val schedYm = YearMonth.fromDate(sched.dueDate)
+                                val alreadyBilled =
+                                    schedYm < activeCycleMonth ||
+                                        (
+                                            schedYm == currentMonth &&
+                                                currentMonthAllExpenses.any { exp ->
+                                                    exp.paymentMethod == PaymentMethod.CREDIT &&
+                                                        kotlin.math.abs(exp.amountCents - sched.amountCents) <= 200L &&
+                                                        normalizeTransactionText(exp.displayDescription().orEmpty())
+                                                            .contains(normalizeTransactionText(candidate.name))
+                                                }
+                                        )
+                                if (alreadyBilled) {
+                                    scheduleRepository.markStatus(sched.id, ScheduleStatus.PAID, paidAtIso)
+                                }
+                            }
                         val sourceExp =
                             recentExpensesForCards.firstOrNull { exp ->
                                 exp.paymentMethod == PaymentMethod.CREDIT &&

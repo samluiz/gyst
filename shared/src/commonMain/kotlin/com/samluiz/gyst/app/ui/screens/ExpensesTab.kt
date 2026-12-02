@@ -714,7 +714,10 @@ private fun ExpensesSectionList(
     val palette = LocalGystPalette.current
     val activeCategoryIds = remember(allExpenses) { allExpenses.map { it.categoryId }.distinct() }
     val activeCardIds = remember(allExpenses) { allExpenses.mapNotNull { it.creditCardId }.distinct() }
-    val billsWithActivity = remember(openCardBills) { openCardBills.filter { it.displayAmountCents > 0L } }
+    val sortedBills =
+        remember(openCardBills) {
+            openCardBills.sortedWith(compareByDescending<OpenCardBillSummary> { it.displayAmountCents }.thenBy { it.displayName })
+        }
     var billsExpanded by remember { mutableStateOf(true) }
     val groupedExpenses =
         remember(filteredExpenses) {
@@ -845,11 +848,11 @@ private fun ExpensesSectionList(
         }
 
         LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), state = listState) {
-            if (billsWithActivity.isNotEmpty()) {
+            if (sortedBills.isNotEmpty()) {
                 item(key = "monthly-card-bills") {
                     MonthlyCardBillsBreakdownCard(
                         s = s,
-                        bills = billsWithActivity,
+                        bills = sortedBills,
                         selectedCardId = selectedCardFilter,
                         expanded = billsExpanded,
                         onToggleExpanded = { billsExpanded = !billsExpanded },
@@ -893,7 +896,15 @@ private fun ExpensesSectionList(
                                 ?.takeIf { it.isNotBlank() && cardSuffix.isBlank() }
                                 ?.let { " • $it" }
                                 .orEmpty()
-                        val subtitle = "${categoryById[item.categoryId]?.name ?: s.category} • $methodLabel$cardSuffix$bankSuffix"
+                        val purchaseHint =
+                            meta?.purchaseDate
+                                ?.takeIf { item.paymentMethod == PaymentMethod.CREDIT && it != item.occurredAt }
+                                ?.let { pDate ->
+                                    " • ${s.v32.purchasedOnShort.replace("{date}", formatLocalDateShort(pDate, s.languageCode))}"
+                                }
+                                .orEmpty()
+                        val subtitle =
+                            "${categoryById[item.categoryId]?.name ?: s.category} • $methodLabel$cardSuffix$bankSuffix$purchaseHint"
                         val catIndex = categoryIndexById[item.categoryId] ?: 0
                         val dotColor = palette.chartSeries[catIndex % palette.chartSeries.size]
 
@@ -1323,9 +1334,13 @@ private fun MonthlyCardBillsBreakdownCard(
     onSelectCard: (String) -> Unit,
 ) {
     val palette = LocalGystPalette.current
-    val sorted = remember(bills) { bills.sortedByDescending { it.displayAmountCents } }
-    val totalCents = remember(sorted) { sorted.sumOf { it.displayAmountCents } }
-    if (totalCents <= 0L) return
+    val sorted =
+        remember(bills) {
+            bills.sortedWith(compareByDescending<OpenCardBillSummary> { it.displayAmountCents }.thenBy { it.displayName })
+        }
+    val nonZeroBills = remember(sorted) { sorted.filter { it.displayAmountCents > 0L } }
+    val totalCents = remember(nonZeroBills) { nonZeroBills.sumOf { it.displayAmountCents } }
+    if (sorted.isEmpty()) return
 
     PanelCard(
         title = s.v32.monthlyBillsTitle,
@@ -1352,45 +1367,58 @@ private fun MonthlyCardBillsBreakdownCard(
             }
         },
     ) {
-        // Proportional multi-segment distribution bar across cards
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(palette.hairline),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            sorted.forEachIndexed { idx, bill ->
-                val weight = (bill.displayAmountCents.toFloat() / totalCents.toFloat()).coerceAtLeast(0.03f)
-                val segColor = palette.chartSeries[idx % palette.chartSeries.size]
-                val dimmed = selectedCardId != null && selectedCardId != bill.cardId
-                Box(
-                    modifier =
-                        Modifier
-                            .weight(weight)
-                            .fillMaxHeight()
-                            .background(if (dimmed) segColor.copy(alpha = 0.28f) else segColor),
-                )
+        if (totalCents > 0L) {
+            // Proportional multi-segment distribution bar across cards with bill activity
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(palette.hairline),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                nonZeroBills.forEachIndexed { idx, bill ->
+                    val weight = (bill.displayAmountCents.toFloat() / totalCents.toFloat()).coerceAtLeast(0.03f)
+                    val segColor = palette.chartSeries[idx % palette.chartSeries.size]
+                    val dimmed = selectedCardId != null && selectedCardId != bill.cardId
+                    Box(
+                        modifier =
+                            Modifier
+                                .weight(weight)
+                                .fillMaxHeight()
+                                .background(if (dimmed) segColor.copy(alpha = 0.28f) else segColor),
+                    )
+                }
             }
         }
 
         if (expanded) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 sorted.forEachIndexed { idx, bill ->
-                    val segColor = palette.chartSeries[idx % palette.chartSeries.size]
-                    val sharePct = ((bill.displayAmountCents * 100L) / totalCents).toInt().coerceIn(0, 100)
+                    val hasAmount = bill.displayAmountCents > 0L
+                    val segColor =
+                        if (hasAmount) {
+                            palette.chartSeries[idx % palette.chartSeries.size]
+                        } else {
+                            palette.hairline
+                        }
+                    val sharePct =
+                        if (hasAmount && totalCents > 0L) {
+                            ((bill.displayAmountCents * 100L) / totalCents).toInt().coerceIn(0, 100)
+                        } else {
+                            0
+                        }
                     val isSelected = selectedCardId == bill.cardId
                     val datesLabel =
                         buildList {
                             bill.closingDate?.let {
                                 add(s.v32.billClosesOn.replace("{date}", formatLocalDateShort(it, s.languageCode)))
-                            } ?: add(s.v3.closesInDays.replace("{days}", bill.daysUntilClosing.toString()))
+                            }
                             bill.dueDate?.let {
                                 add(s.v32.billDueOn.replace("{date}", formatLocalDateShort(it, s.languageCode)))
-                            } ?: add(s.v3.dueInDays.replace("{days}", bill.daysUntilDue.toString()))
-                        }.joinToString(" • ")
+                            }
+                        }.joinToString(" • ").ifBlank { s.v32.billNoStatementYet }
 
                     Row(
                         modifier =
@@ -1431,7 +1459,12 @@ private fun MonthlyCardBillsBreakdownCard(
                                 text = bill.displayName,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color =
+                                    if (hasAmount) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1443,18 +1476,33 @@ private fun MonthlyCardBillsBreakdownCard(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Column(horizontalAlignment = Alignment.End) {
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             Text(
                                 text = formatBrl(bill.displayAmountCents),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color =
+                                    if (hasAmount) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                             )
-                            Text(
-                                text = "$sharePct%",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            if (hasAmount) {
+                                val statusText = if (bill.isPaid) s.v32.billStatusPaid else s.v32.billStatusOpen
+                                val statusColor = if (bill.isPaid) palette.positive else palette.warning
+                                Text(
+                                    text = "$statusText • $sharePct%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = statusColor,
+                                )
+                            } else {
+                                Text(
+                                    text = "0%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                     if (idx < sorted.lastIndex) {

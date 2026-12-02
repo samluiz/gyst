@@ -1396,6 +1396,16 @@ DELETE FROM open_finance_imported_tx;
 resetAllScheduleItemsToDue:
 UPDATE payment_schedule_item SET status = 'DUE', paid_at = NULL;
 
+markPastScheduleItemsPaidBeforeDate:
+UPDATE payment_schedule_item
+SET status = 'PAID', paid_at = COALESCE(paid_at, ?)
+WHERE due_date < ?;
+
+resetScheduleItemsToDueFromDate:
+UPDATE payment_schedule_item
+SET status = 'DUE', paid_at = NULL
+WHERE due_date >= ?;
+
 selectActiveSavingsReserves:
 SELECT * FROM savings_reserve WHERE active = 1 ORDER BY source DESC, balance_cents DESC, name ASC;
 

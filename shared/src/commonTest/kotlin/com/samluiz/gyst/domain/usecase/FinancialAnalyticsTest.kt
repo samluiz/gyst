@@ -2,9 +2,11 @@ package com.samluiz.gyst.domain.usecase
 
 import com.samluiz.gyst.app.GystThemePreset
 import com.samluiz.gyst.domain.model.BudgetAllocation
+import com.samluiz.gyst.domain.model.BudgetCycleMode
 import com.samluiz.gyst.domain.model.BudgetMonth
 import com.samluiz.gyst.domain.model.CreditCard
 import com.samluiz.gyst.domain.model.Expense
+import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.PaymentMethod
@@ -14,6 +16,8 @@ import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
+import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBill
+import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBillPayment
 import com.samluiz.gyst.domain.repository.BudgetRepository
 import com.samluiz.gyst.domain.repository.ExpenseRepository
 import com.samluiz.gyst.domain.repository.IncomeRepository
@@ -25,6 +29,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -172,50 +177,194 @@ class FinancialAnalyticsTest {
     }
 
     @Test
-    fun computeOpenCardBillsUsesCycleBoundaryAndPrefersLivePluggyBalance() {
-        val today = LocalDate(2026, 7, 15)
+    fun computeOpenCardBillsNeverFallsBackToLiveBalanceAndSupportsMonthSwitchingAndPaidStatus() {
+        val today = LocalDate(2026, 12, 1)
+        val cycleConfig = FinancialCycleConfig(mode = BudgetCycleMode.PENULTIMATE_BUSINESS_DAY)
         val cards =
             listOf(
-                CreditCard("card-nu", "Nubank", closingDay = 25, dueDay = 5, active = true),
-                CreditCard("card-itau", "Itaú", closingDay = 10, dueDay = 20, active = true),
-            )
-        val expenses =
-            listOf(
-                // Inside Nubank cycle (Jun 25..Jul 15)
-                expense("e1", LocalDate(2026, 7, 2), 40_000L, method = PaymentMethod.CREDIT, cardId = "card-nu"),
-                // Before Nubank cycle (Jun 20) — excluded
-                expense("e2", LocalDate(2026, 6, 20), 99_000L, method = PaymentMethod.CREDIT, cardId = "card-nu"),
-                // Inside Itaú cycle (Jul 10..Jul 15)
-                expense("e3", LocalDate(2026, 7, 12), 25_000L, method = PaymentMethod.CREDIT, cardId = "card-itau"),
+                CreditCard("card-luiza", "Cartão Luiza", closingDay = 25, dueDay = 5, active = true),
+                CreditCard("card-nu-gold", "Nubank Gold", closingDay = 26, dueDay = 3, active = true),
+                CreditCard("card-nu-plat", "Nubank Platinum", closingDay = 1, dueDay = 8, active = true),
+                CreditCard("card-caixa", "Caixa Elo", closingDay = 23, dueDay = 1, active = true),
             )
         val openFinanceAccounts =
             listOf(
+                // Card with used credit limit from 21x installment, but Pluggy reports 0 bills & 0 txs -> MUST stay R$ 0,00
                 OpenFinanceAccount(
-                    id = "acc-nu",
-                    itemId = "item-1",
-                    institutionName = "Nubank",
-                    name = "Nubank",
+                    id = "acc-luiza",
+                    itemId = "item-itau",
+                    institutionName = "Itaú",
+                    name = "CARTAO LUIZA PREF MC GOLD",
+                    number = "8486",
                     type = OpenFinanceAccountType.CREDIT,
-                    balanceCents = 82_500L,
+                    balanceCents = 388_899L,
                     enabled = true,
-                    mappedCreditCardId = "card-nu",
+                    mappedCreditCardId = "card-luiza",
+                ),
+                OpenFinanceAccount(
+                    id = "acc-nu-gold",
+                    itemId = "item-nu2",
+                    institutionName = "Nubank",
+                    name = "gold",
+                    number = "3987",
+                    type = OpenFinanceAccountType.CREDIT,
+                    balanceCents = 127_730L,
+                    enabled = true,
+                    mappedCreditCardId = "card-nu-gold",
+                ),
+                OpenFinanceAccount(
+                    id = "acc-nu-plat",
+                    itemId = "item-nu1",
+                    institutionName = "Nubank",
+                    name = "platinum",
+                    number = "9737",
+                    type = OpenFinanceAccountType.CREDIT,
+                    balanceCents = 211_653L,
+                    enabled = true,
+                    mappedCreditCardId = "card-nu-plat",
+                ),
+                OpenFinanceAccount(
+                    id = "acc-caixa",
+                    itemId = "item-cx",
+                    institutionName = "Caixa",
+                    name = "CAIXA ELO",
+                    number = "8727",
+                    type = OpenFinanceAccountType.CREDIT,
+                    balanceCents = 643_090L,
+                    enabled = true,
+                    mappedCreditCardId = "card-caixa",
                 ),
             )
+        val creditBills =
+            listOf(
+                // Nubank Gold: Dec 2026 bill paid in full, Nov 2026 bill paid in full
+                OpenFinanceCreditBill(
+                    id = "bill-gold-dec",
+                    accountId = "acc-nu-gold",
+                    dueDate = LocalDate(2026, 12, 3),
+                    closingDate = LocalDate(2026, 11, 26),
+                    totalAmountCents = 300_913L,
+                    payments = listOf(OpenFinanceCreditBillPayment(LocalDate(2026, 11, 27), 300_913L, "FULL_PAYMENT")),
+                ),
+                OpenFinanceCreditBill(
+                    id = "bill-gold-nov",
+                    accountId = "acc-nu-gold",
+                    dueDate = LocalDate(2026, 11, 3),
+                    closingDate = LocalDate(2026, 10, 27),
+                    totalAmountCents = 410_330L,
+                    payments = listOf(OpenFinanceCreditBillPayment(LocalDate(2026, 10, 29), 410_330L, "FULL_PAYMENT")),
+                ),
+                // Nubank Platinum: Dec 2026 bill zeroed because early payment on Nov 27 was recorded under Nov bill
+                OpenFinanceCreditBill(
+                    id = "bill-plat-dec",
+                    accountId = "acc-nu-plat",
+                    dueDate = LocalDate(2026, 12, 8),
+                    closingDate = LocalDate(2026, 12, 1),
+                    totalAmountCents = 0L,
+                    payments = emptyList(),
+                ),
+                OpenFinanceCreditBill(
+                    id = "bill-plat-nov",
+                    accountId = "acc-nu-plat",
+                    dueDate = LocalDate(2026, 11, 9),
+                    closingDate = LocalDate(2026, 11, 1),
+                    totalAmountCents = 0L,
+                    payments = listOf(OpenFinanceCreditBillPayment(LocalDate(2026, 11, 27), 203_071L, "OTHER_PAYMENT")),
+                ),
+                // Caixa Elo: Dec 2026 bill R$ 68,96 still unpaid in Pluggy
+                OpenFinanceCreditBill(
+                    id = "bill-cx-dec",
+                    accountId = "acc-caixa",
+                    dueDate = LocalDate(2026, 12, 1),
+                    closingDate = LocalDate(2026, 11, 23),
+                    totalAmountCents = 6_896L,
+                    payments = emptyList(),
+                ),
+            )
+        // Under rule 1A, credit card expenses are anchored to their bill due date
+        val decExpenses =
+            listOf(
+                expense("e-plat-dec", LocalDate(2026, 12, 8), 203_070L, method = PaymentMethod.CREDIT, cardId = "card-nu-plat"),
+                expense("e-cx-dec", LocalDate(2026, 12, 1), 6_900L, method = PaymentMethod.CREDIT, cardId = "card-caixa"),
+            )
+        val janExpenses =
+            listOf(
+                expense("e-gold-jan", LocalDate(2027, 1, 3), 94_430L, method = PaymentMethod.CREDIT, cardId = "card-nu-gold"),
+                expense("e-plat-jan", LocalDate(2027, 1, 8), 23_517L, method = PaymentMethod.CREDIT, cardId = "card-nu-plat"),
+            )
 
-        val bills = FinancialAnalytics.computeOpenCardBills(cards, expenses, openFinanceAccounts, today)
-        assertEquals(2, bills.size)
+        // 1) Cycle Dec 2026 (Nov 27 – Dec 29)
+        val decBills =
+            FinancialAnalytics.computeOpenCardBills(
+                cards = cards,
+                expenses = decExpenses,
+                openFinanceAccounts = openFinanceAccounts,
+                today = today,
+                creditBills = creditBills,
+                selectedMonth = YearMonth(2026, 12),
+                cycleConfig = cycleConfig,
+            )
+        val luizaDec = decBills.first { it.cardId == "card-luiza" }
+        assertEquals(0L, luizaDec.displayAmountCents)
+        assertEquals(388_899L, luizaDec.liveBalanceCents)
+        assertNull(luizaDec.closingDate)
+        assertNull(luizaDec.dueDate)
+        assertFalse(luizaDec.isPaid)
 
-        val nu = bills.first { it.cardId == "card-nu" }
-        assertEquals(40_000L, nu.cycleSpendCents)
-        assertEquals(82_500L, nu.liveBalanceCents)
-        assertEquals(82_500L, nu.displayAmountCents)
-        assertEquals(10, nu.daysUntilClosing) // Jul 25 - Jul 15
+        val goldDec = decBills.first { it.cardId == "card-nu-gold" }
+        assertEquals(300_913L, goldDec.displayAmountCents)
+        assertEquals(LocalDate(2026, 11, 26), goldDec.closingDate)
+        assertEquals(LocalDate(2026, 12, 3), goldDec.dueDate)
+        assertTrue(goldDec.isPaid)
 
-        val itau = bills.first { it.cardId == "card-itau" }
-        assertEquals(25_000L, itau.cycleSpendCents)
-        assertNull(itau.liveBalanceCents)
-        assertEquals(25_000L, itau.displayAmountCents)
-        assertEquals(5, itau.daysUntilDue) // Jul 20 - Jul 15
+        val platDec = decBills.first { it.cardId == "card-nu-plat" }
+        assertEquals(203_070L, platDec.displayAmountCents)
+        assertEquals(LocalDate(2026, 12, 1), platDec.closingDate)
+        assertEquals(LocalDate(2026, 12, 8), platDec.dueDate)
+        assertTrue(platDec.isPaid)
+
+        val cxDec = decBills.first { it.cardId == "card-caixa" }
+        assertEquals(6_896L, cxDec.displayAmountCents)
+        assertFalse(cxDec.isPaid)
+
+        // 2) Switching to Nov 2026 updates bills dynamically to Nov statements
+        val novBills =
+            FinancialAnalytics.computeOpenCardBills(
+                cards = cards,
+                expenses = emptyList(),
+                openFinanceAccounts = openFinanceAccounts,
+                today = today,
+                creditBills = creditBills,
+                selectedMonth = YearMonth(2026, 11),
+                cycleConfig = cycleConfig,
+            )
+        val goldNov = novBills.first { it.cardId == "card-nu-gold" }
+        assertEquals(410_330L, goldNov.displayAmountCents)
+        assertEquals(LocalDate(2026, 11, 3), goldNov.dueDate)
+        assertTrue(goldNov.isPaid)
+
+        // 3) Switching to Jan 2027 shows only open Jan statements (Em aberto) and keeps Luiza at 0
+        val janBills =
+            FinancialAnalytics.computeOpenCardBills(
+                cards = cards,
+                expenses = janExpenses,
+                openFinanceAccounts = openFinanceAccounts,
+                today = today,
+                creditBills = creditBills,
+                selectedMonth = YearMonth(2027, 1),
+                cycleConfig = cycleConfig,
+            )
+        assertEquals(0L, janBills.first { it.cardId == "card-luiza" }.displayAmountCents)
+        val goldJan = janBills.first { it.cardId == "card-nu-gold" }
+        assertEquals(94_430L, goldJan.displayAmountCents)
+        assertEquals(LocalDate(2026, 12, 26), goldJan.closingDate)
+        assertEquals(LocalDate(2027, 1, 3), goldJan.dueDate)
+        assertFalse(goldJan.isPaid)
+        val platJan = janBills.first { it.cardId == "card-nu-plat" }
+        assertEquals(23_517L, platJan.displayAmountCents)
+        assertEquals(LocalDate(2027, 1, 1), platJan.closingDate)
+        assertEquals(LocalDate(2027, 1, 8), platJan.dueDate)
+        assertFalse(platJan.isPaid)
     }
 
     @Test

@@ -177,6 +177,7 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
                     billAmountCents = bill.displayAmountCents,
                     closingDate = bill.closingDate?.toString(),
                     dueDate = bill.dueDate?.toString(),
+                    isPaid = bill.isPaid,
                 )
             }
     return com.samluiz.gyst.domain.service.AdvisorFinancialContext(

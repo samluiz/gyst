@@ -132,7 +132,10 @@ class SqlOpenFinanceRepository(
                 ?.let(::mapMetadataRow)
         }
 
-    override suspend fun clearLedgerForOpenFinanceRebuild() {
+    override suspend fun clearLedgerForOpenFinanceRebuild(
+        resetScheduleFromDate: LocalDate?,
+        paidAtIso: String,
+    ) {
         holder.withDatabase { db ->
             val q = db.financeQueries
             db.transaction {
@@ -142,7 +145,13 @@ class SqlOpenFinanceRepository(
                 q.deleteAllExpenses()
                 q.deleteAllIncomeEntries()
                 q.deleteAllRecurringExpenseSeries()
-                q.resetAllScheduleItemsToDue()
+                if (resetScheduleFromDate != null) {
+                    val boundary = resetScheduleFromDate.toString()
+                    q.markPastScheduleItemsPaidBeforeDate(paidAtIso.ifBlank { boundary }, boundary)
+                    q.resetScheduleItemsToDueFromDate(boundary)
+                } else {
+                    q.resetAllScheduleItemsToDue()
+                }
             }
         }
     }

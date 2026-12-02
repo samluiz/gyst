@@ -18,6 +18,7 @@ import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.model.normalizeTransactionText
 import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
+import com.samluiz.gyst.domain.usecase.monthBounds
 import kotlinx.datetime.LocalDate
 import kotlin.math.abs
 
@@ -38,47 +39,82 @@ object OpenFinanceTransactionMapper {
         commitmentNamesByRefId: Map<String, String> = emptyMap(),
         today: LocalDate? = null,
         cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
+        creditBills: List<OpenFinanceCreditBill> = emptyList(),
+        alreadyImportedTargetIds: Set<String> = emptySet(),
     ): List<OpenFinanceReviewItem> {
         val matcher = MerchantCategoryMatcher(existingExpenses, categories)
         val fallbackCategoryId = BrazilianMerchantBrain.pickSafeFallbackCategoryId(categories)
         val seenExternalIds = alreadyImportedExternalIds.toMutableSet()
+        val creditBillsByAccount = creditBills.groupBy { it.accountId }
+        val connectedAccounts = accountsById.values.toList()
+        val manualExpensesForDedup =
+            if (alreadyImportedTargetIds.isEmpty()) existingExpenses else existingExpenses.filterNot { it.id in alreadyImportedTargetIds }
+        val manualIncomesForDedup =
+            if (alreadyImportedTargetIds.isEmpty()) existingIncomes else existingIncomes.filterNot { it.id in alreadyImportedTargetIds }
 
-        // Ignore PENDING authorizations and future-dated scheduled debits so neither pre-auths
-        // nor scheduled future payments inflate actual posted expenses.
-        val posted =
+        // Filter eligible transactions:
+        // - BANK: only settled (non-PENDING) transactions up to `today` (never future scheduled debits).
+        // - CREDIT: all POSTED transactions (up to `today` or linked to a bill) PLUS open-bill PENDING
+        //   purchases up to the card's current open bill closing date (excluding future-month PENDING
+        //   installments, which stay strictly in `detectStructuredInstallments` for 12M forecasting).
+        val eligible =
             transactions
                 .filter { tx ->
-                    tx.amountCents > 0L &&
-                        !tx.status.equals("PENDING", ignoreCase = true) &&
-                        (today == null || tx.date <= today)
+                    isEligibleForLedger(
+                        tx = tx,
+                        account = accountsById[tx.accountId],
+                        accountBills = creditBillsByAccount[tx.accountId].orEmpty(),
+                        today = today,
+                    )
                 }
                 .sortedByDescending { it.date }
 
-        val internalTransferIds = detectInternalTransferExternalIds(posted)
-        val connectedAccounts = accountsById.values.toList()
+        val internalTransferIds = detectInternalTransferExternalIds(eligible, connectedAccounts)
         val remainingDueSchedules =
             dueScheduleItems
                 .filter { it.status == ScheduleStatus.DUE }
                 .toMutableList()
 
-        return posted.mapNotNull { tx ->
+        return eligible.mapNotNull { tx ->
             if (!seenExternalIds.add(tx.externalId)) return@mapNotNull null
 
             val account = accountsById[tx.accountId]
             val isCreditAccount = tx.accountType == OpenFinanceAccountType.CREDIT
-            val displayDescription = formatDisplayDescription(tx)
-            val kind = classifyKind(tx, isCreditAccount)
-            val invoiceNoise = isInvoicePaymentNoise(tx, isCreditAccount, hasConnectedCreditCard)
+            val accountBills = creditBillsByAccount[tx.accountId].orEmpty()
+            val effectiveDate =
+                if (isCreditAccount) {
+                    resolveCreditCardBillDueDate(tx, account, accountBills)
+                } else {
+                    tx.date
+                }
+            val originalPurchaseDate = if (isCreditAccount) tx.purchaseDate ?: tx.date else tx.purchaseDate
+            val effectiveTx =
+                tx.copy(
+                    date = effectiveDate,
+                    purchaseDate = originalPurchaseDate,
+                )
+
+            val displayDescription = formatDisplayDescription(effectiveTx)
+            val kind = classifyKind(effectiveTx, isCreditAccount)
+            val invoiceNoise = isInvoicePaymentNoise(effectiveTx, isCreditAccount, hasConnectedCreditCard)
             val internalTransfer =
                 isInternalBankTransfer(
-                    tx = tx,
+                    tx = effectiveTx,
                     displayDescription = displayDescription,
                     pairedInternalIds = internalTransferIds,
                     connectedAccounts = connectedAccounts,
                     existingExpenses = existingExpenses,
                     existingIncomes = existingIncomes,
                 )
-            val duplicate = isHeuristicDuplicate(tx, displayDescription, kind, existingExpenses, existingIncomes)
+            val duplicate =
+                isHeuristicDuplicate(
+                    tx = effectiveTx,
+                    originalPurchaseDate = originalPurchaseDate,
+                    description = displayDescription,
+                    kind = kind,
+                    existingExpenses = manualExpensesForDedup,
+                    existingIncomes = manualIncomesForDedup,
+                )
             val paymentMethod =
                 if (isCreditAccount) {
                     PaymentMethod.CREDIT
@@ -89,7 +125,7 @@ object OpenFinanceTransactionMapper {
             val matchedSchedule =
                 if (kind == StatementRowKind.EXPENSE && !duplicate && !invoiceNoise && !internalTransfer) {
                     claimMatchingScheduleItem(
-                        tx = tx,
+                        tx = effectiveTx,
                         displayDescription = displayDescription,
                         remainingDueSchedules = remainingDueSchedules,
                         commitmentNamesByRefId = commitmentNamesByRefId,
@@ -103,12 +139,12 @@ object OpenFinanceTransactionMapper {
                 if (kind == StatementRowKind.EXPENSE) {
                     matchedSchedule?.categoryId
                         ?: BrazilianMerchantBrain.resolveBestCategoryId(
-                            description = "${tx.descriptionRaw ?: tx.description} $displayDescription",
-                            merchantName = tx.merchantName,
-                            businessName = tx.merchantBusinessName,
-                            counterpartyName = tx.counterpartyName,
-                            cnae = tx.merchantCnae,
-                            providerCategory = tx.providerCategory,
+                            description = "${effectiveTx.descriptionRaw ?: effectiveTx.description} $displayDescription",
+                            merchantName = effectiveTx.merchantName,
+                            businessName = effectiveTx.merchantBusinessName,
+                            counterpartyName = effectiveTx.counterpartyName,
+                            cnae = effectiveTx.merchantCnae,
+                            providerCategory = effectiveTx.providerCategory,
                             categories = categories,
                         )
                         ?: matcher.matchCategoryId(description = displayDescription)
@@ -124,7 +160,7 @@ object OpenFinanceTransactionMapper {
                 }
 
             OpenFinanceReviewItem(
-                transaction = tx.copy(description = displayDescription),
+                transaction = effectiveTx.copy(description = displayDescription),
                 selected = !duplicate && !invoiceNoise && !internalTransfer,
                 kind = kind,
                 categoryId = categoryId,
@@ -136,6 +172,101 @@ object OpenFinanceTransactionMapper {
                 matchedScheduleItemId = matchedSchedule?.id,
             )
         }
+    }
+
+    /**
+     * Resolves whether an Open Finance transaction belongs in the posted/open-bill ledger.
+     * - `BANK`: settled (`!PENDING`) and `date <= today`.
+     * - `CREDIT`: `POSTED` (`date <= today` or attached to a bill) OR `PENDING` inside the current
+     *   open billing cycle (`date <= currentOpenBillClosingDate`). Future-month `PENDING`
+     *   installments (`date > currentOpenBillClosingDate`) are excluded from expenses and handled
+     *   strictly by [detectStructuredInstallments].
+     */
+    internal fun isEligibleForLedger(
+        tx: OpenFinanceTransaction,
+        account: OpenFinanceAccount?,
+        accountBills: List<OpenFinanceCreditBill>,
+        today: LocalDate?,
+    ): Boolean {
+        if (tx.amountCents <= 0L) return false
+        val isPending = tx.status.equals("PENDING", ignoreCase = true)
+        if (tx.accountType == OpenFinanceAccountType.CREDIT) {
+            if (!isPending) {
+                return today == null || tx.date <= today || tx.billId != null
+            }
+            if (today == null) return false
+            val openClose = currentOpenBillClosingDate(account, accountBills, today)
+            return if (openClose != null) tx.date <= openClose else tx.date <= today
+        }
+        return !isPending && (today == null || tx.date <= today)
+    }
+
+    /**
+     * Computes the closing date of the card's currently open statement as of [today], derived
+     * strictly from Pluggy `/bills` (`billClosingDate`) or the account's closing day. Returns
+     * `null` when Pluggy has not exposed any closing schedule for the card yet.
+     */
+    fun currentOpenBillClosingDate(
+        account: OpenFinanceAccount?,
+        accountBills: List<OpenFinanceCreditBill>,
+        today: LocalDate,
+    ): LocalDate? {
+        val latestBill = accountBills.maxByOrNull { it.dueDate }
+        val closingDay = latestBill?.closingDate?.day ?: account?.creditClosingDay ?: return null
+        val todayMonth = YearMonth.fromDate(today)
+        val thisMonthClose = dateForMonthDay(todayMonth, closingDay)
+        var openCloseMonth = if (today <= thisMonthClose) todayMonth else todayMonth.plusMonths(1)
+        val latestClosedDate = latestBill?.closingDate
+        if (latestClosedDate != null && dateForMonthDay(openCloseMonth, closingDay) <= latestClosedDate) {
+            openCloseMonth = openCloseMonth.plusMonths(1)
+        }
+        return dateForMonthDay(openCloseMonth, closingDay)
+    }
+
+    /**
+     * Resolves the statement due date (`billDueDate`) for a credit card transaction so expenses
+     * and card refunds are accounted in the financial cycle when the bill is actually paid (rule 1A).
+     * Preserves `tx.date` untouched for non-credit accounts or cards without any statement schedule.
+     */
+    fun resolveCreditCardBillDueDate(
+        tx: OpenFinanceTransaction,
+        account: OpenFinanceAccount?,
+        accountBills: List<OpenFinanceCreditBill>,
+    ): LocalDate {
+        if (tx.accountType != OpenFinanceAccountType.CREDIT) return tx.date
+        if (!tx.billId.isNullOrBlank()) {
+            accountBills.firstOrNull { it.id == tx.billId }?.let { return it.dueDate }
+        }
+        val latestBill = accountBills.maxByOrNull { it.dueDate }
+        val closingDay = latestBill?.closingDate?.day ?: account?.creditClosingDay
+        val dueDay = latestBill?.dueDate?.day ?: account?.creditDueDay
+        if (closingDay == null || dueDay == null) return tx.date
+
+        val txMonth = YearMonth.fromDate(tx.date)
+        val thisMonthClosing = dateForMonthDay(txMonth, closingDay)
+        var closingMonth = if (tx.date <= thisMonthClosing) txMonth else txMonth.plusMonths(1)
+
+        // When a transaction has no billId, it was NOT part of the latest closed bill: if its
+        // nominal closing date is <= latestBill.closingDate (e.g. a late-settling purchase or
+        // installment posted on closing day), it rolls forward into the next open statement.
+        val latestClosedDate = latestBill?.closingDate
+        if (tx.billId.isNullOrBlank() &&
+            latestClosedDate != null &&
+            dateForMonthDay(closingMonth, closingDay) <= latestClosedDate
+        ) {
+            closingMonth = closingMonth.plusMonths(1)
+        }
+
+        val dueMonth = if (dueDay > closingDay) closingMonth else closingMonth.plusMonths(1)
+        return dateForMonthDay(dueMonth, dueDay)
+    }
+
+    internal fun dateForMonthDay(
+        ym: YearMonth,
+        day: Int,
+    ): LocalDate {
+        val lastDay = monthBounds(ym).second.day
+        return LocalDate(ym.year, ym.month, day.coerceIn(1, lastDay))
     }
 
     /**
@@ -183,8 +314,11 @@ object OpenFinanceTransactionMapper {
         fallbackCategoryId: String?,
         currentMonth: YearMonth,
         categories: List<Category> = emptyList(),
+        creditBills: List<OpenFinanceCreditBill> = emptyList(),
+        cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
     ): List<DetectedOpenFinanceInstallment> {
         val fallbackCat = fallbackCategoryId ?: return emptyList()
+        val creditBillsByAccount = creditBills.groupBy { it.accountId }
         val existingNorm =
             existingPlans
                 .filter { it.active }
@@ -220,7 +354,13 @@ object OpenFinanceTransactionMapper {
                         .trim(' ', '-', '/', '(', ')')
                         .ifBlank { tx.description }
                 val normName = normalizeTransactionText(cleanName)
-                val txMonth = YearMonth.fromDate(tx.date)
+                val billDueDate =
+                    resolveCreditCardBillDueDate(
+                        tx = tx,
+                        account = accountsById[tx.accountId],
+                        accountBills = creditBillsByAccount[tx.accountId].orEmpty(),
+                    )
+                val txMonth = FinancialCycle.cycleMonthForDate(billDueDate, cycleConfig)
                 val startMonth = txMonth.plusMonths(-(num - 1))
                 val endMonth = startMonth.plusMonths(total - 1)
                 if (endMonth < currentMonth) return@forEach
@@ -267,22 +407,60 @@ object OpenFinanceTransactionMapper {
 
     /**
      * Pairs outgoing `BANK` DEBITs with incoming `BANK` CREDITs across DIFFERENT connected accounts
-     * with the exact same amount within ±2 days (e.g. Pix from Caixa -> Nubank) so moving money
-     * between own accounts never inflates income or expenses.
+     * with the exact same amount within ±2 days ONLY when both sides are genuine bank transfer
+     * operations (PIX / TED / DOC / TRANSFER — never `OUTROS` card/merchant payments, `BOLETO`, or
+     * `RESGATE_APLIC_FINANCEIRA`) AND, when connected owner metadata exists, at least one side
+     * matches a connected account owner or `"Same person transfer"`.
      */
-    internal fun detectInternalTransferExternalIds(transactions: List<OpenFinanceTransaction>): Set<String> {
-        val bankDebits = transactions.filter { it.accountType == OpenFinanceAccountType.BANK && it.direction == OpenFinanceDirection.DEBIT }
+    internal fun detectInternalTransferExternalIds(
+        transactions: List<OpenFinanceTransaction>,
+        connectedAccounts: List<OpenFinanceAccount> = emptyList(),
+    ): Set<String> {
+        val hasOwnerMetadata =
+            connectedAccounts.any { !it.ownerName.isNullOrBlank() || !it.ownerTaxNumber.isNullOrBlank() }
+        val bankDebits =
+            transactions.filter {
+                it.accountType == OpenFinanceAccountType.BANK &&
+                    it.direction == OpenFinanceDirection.DEBIT &&
+                    isBankTransferOperation(it)
+            }
         val bankCredits =
             transactions
-                .filter { it.accountType == OpenFinanceAccountType.BANK && it.direction == OpenFinanceDirection.CREDIT }
+                .filter {
+                    it.accountType == OpenFinanceAccountType.BANK &&
+                        it.direction == OpenFinanceDirection.CREDIT &&
+                        isBankTransferOperation(it)
+                }
                 .toMutableList()
         val paired = mutableSetOf<String>()
         bankDebits.forEach { debit ->
+            val debitIsOwner =
+                isSamePersonProviderCategory(debit.providerCategory) ||
+                    isConnectedOwnerTransfer(
+                        description = "${debit.descriptionRaw ?: debit.description} ${debit.description}",
+                        counterpartyName = debit.counterpartyName,
+                        counterpartyDocument = debit.counterpartyDocument,
+                        operationType = debit.operationType,
+                        connectedAccounts = connectedAccounts,
+                    )
             val matchIndex =
                 bankCredits.indexOfFirst { credit ->
-                    credit.accountId != debit.accountId &&
-                        credit.amountCents == debit.amountCents &&
-                        daysApart(credit.date, debit.date) <= INTERNAL_TRANSFER_WINDOW_DAYS
+                    if (credit.accountId == debit.accountId ||
+                        credit.amountCents != debit.amountCents ||
+                        daysApart(credit.date, debit.date) > INTERNAL_TRANSFER_WINDOW_DAYS
+                    ) {
+                        return@indexOfFirst false
+                    }
+                    if (!hasOwnerMetadata) return@indexOfFirst true
+                    if (debitIsOwner) return@indexOfFirst true
+                    isSamePersonProviderCategory(credit.providerCategory) ||
+                        isConnectedOwnerTransfer(
+                            description = "${credit.descriptionRaw ?: credit.description} ${credit.description}",
+                            counterpartyName = credit.counterpartyName,
+                            counterpartyDocument = credit.counterpartyDocument,
+                            operationType = credit.operationType,
+                            connectedAccounts = connectedAccounts,
+                        )
                 }
             if (matchIndex >= 0) {
                 val credit = bankCredits.removeAt(matchIndex)
@@ -291,6 +469,32 @@ object OpenFinanceTransactionMapper {
             }
         }
         return paired
+    }
+
+    internal fun isBankTransferOperation(tx: OpenFinanceTransaction): Boolean {
+        if (tx.accountType != OpenFinanceAccountType.BANK) return false
+        val normOp = tx.operationType?.uppercase().orEmpty()
+        if (normOp in NON_TRANSFER_BANK_OPERATION_TYPES) return false
+        if (
+            normOp.contains("PIX") ||
+            normOp.contains("TED") ||
+            normOp.contains("DOC") ||
+            normOp.contains("TRANSFER")
+        ) {
+            return true
+        }
+        // Only fall back to description text when Pluggy did not supply an explicit non-transfer op type
+        if (normOp.isNotBlank()) return false
+        val normDesc = normalizeTransactionText("${tx.descriptionRaw ?: tx.description} ${tx.description}")
+        return normDesc.contains("pix") ||
+            normDesc.contains("transferencia") ||
+            normDesc.contains("ted ") ||
+            normDesc.contains("doc ")
+    }
+
+    private fun isSamePersonProviderCategory(providerCategory: String?): Boolean {
+        val norm = normalizeTransactionText(providerCategory.orEmpty())
+        return norm.contains("same person") || norm.contains("mesma titularidade")
     }
 
     internal fun isInternalBankTransfer(
@@ -303,6 +507,7 @@ object OpenFinanceTransactionMapper {
     ): Boolean {
         if (tx.externalId in pairedInternalIds) return true
         if (tx.accountType != OpenFinanceAccountType.BANK) return false
+        if (tx.operationType.equals("TRANSFERENCIA_SALDO_RESERVADO", ignoreCase = true)) return true
         val fullDesc = "${tx.descriptionRaw ?: tx.description} $displayDescription"
         if (isExplicitInternalTransferSignal(fullDesc)) return true
         // Only apply connected-owner name/CPF matching to outgoing DEBITs.
@@ -319,7 +524,7 @@ object OpenFinanceTransactionMapper {
         ) {
             return true
         }
-        return matchesCrossSyncOppositeTransfer(tx, existingExpenses, existingIncomes)
+        return matchesCrossSyncOppositeTransfer(tx, connectedAccounts, existingExpenses, existingIncomes)
     }
 
     internal fun isHistoricalNoiseExpense(
@@ -460,18 +665,25 @@ object OpenFinanceTransactionMapper {
 
     private fun matchesCrossSyncOppositeTransfer(
         tx: OpenFinanceTransaction,
+        connectedAccounts: List<OpenFinanceAccount>,
         existingExpenses: List<Expense>,
         existingIncomes: List<IncomeEntry>,
     ): Boolean {
-        val normDesc = normalizeTransactionText(tx.description)
-        val normOp = tx.operationType?.uppercase().orEmpty()
-        val isTransferLike =
-            normOp.contains("PIX") ||
-                normOp.contains("TED") ||
-                normOp.contains("TRANSFER") ||
-                normDesc.contains("pix") ||
-                normDesc.contains("transferencia")
-        if (!isTransferLike) return false
+        if (!isBankTransferOperation(tx)) return false
+        val hasOwnerMetadata =
+            connectedAccounts.any { !it.ownerName.isNullOrBlank() || !it.ownerTaxNumber.isNullOrBlank() }
+        if (hasOwnerMetadata) {
+            val matchesOwner =
+                isSamePersonProviderCategory(tx.providerCategory) ||
+                    isConnectedOwnerTransfer(
+                        description = "${tx.descriptionRaw ?: tx.description} ${tx.description}",
+                        counterpartyName = tx.counterpartyName,
+                        counterpartyDocument = tx.counterpartyDocument,
+                        operationType = tx.operationType,
+                        connectedAccounts = connectedAccounts,
+                    )
+            if (!matchesOwner) return false
+        }
         return when (tx.direction) {
             OpenFinanceDirection.DEBIT ->
                 existingIncomes.any { inc ->
@@ -541,6 +753,7 @@ object OpenFinanceTransactionMapper {
 
     private fun isHeuristicDuplicate(
         tx: OpenFinanceTransaction,
+        originalPurchaseDate: LocalDate?,
         description: String,
         kind: StatementRowKind,
         existingExpenses: List<Expense>,
@@ -554,7 +767,11 @@ object OpenFinanceTransactionMapper {
                 existingExpenses.any { existing ->
                     val existingDesc = normalizeTransactionText(existing.displayDescription().orEmpty())
                     val sameExactAmount = existing.amountCents == tx.amountCents
-                    val gap = daysApart(existing.occurredAt, tx.date)
+                    val gap =
+                        minOf(
+                            daysApart(existing.occurredAt, tx.date),
+                            originalPurchaseDate?.let { daysApart(existing.occurredAt, it) } ?: Int.MAX_VALUE,
+                        )
                     val sameDayOrMatchingDesc =
                         sameExactAmount &&
                             (
@@ -576,8 +793,12 @@ object OpenFinanceTransactionMapper {
                 }
             StatementRowKind.INCOME, StatementRowKind.REFUND ->
                 existingIncomes.any { existing ->
-                    existing.amountCents == tx.amountCents &&
-                        daysApart(existing.receivedAt, tx.date) <= CARD_POSTING_DEDUP_WINDOW_DAYS
+                    val gap =
+                        minOf(
+                            daysApart(existing.receivedAt, tx.date),
+                            originalPurchaseDate?.let { daysApart(existing.receivedAt, it) } ?: Int.MAX_VALUE,
+                        )
+                    existing.amountCents == tx.amountCents && gap <= CARD_POSTING_DEDUP_WINDOW_DAYS
                 }
         }
     }
@@ -625,6 +846,21 @@ object OpenFinanceTransactionMapper {
     private const val INTERNAL_TRANSFER_WINDOW_DAYS = 2
     private const val CARD_POSTING_DEDUP_WINDOW_DAYS = 3
     private const val SCHEDULE_AMOUNT_TOLERANCE_CENTS = 200L
+
+    private val NON_TRANSFER_BANK_OPERATION_TYPES =
+        setOf(
+            "OUTROS",
+            "CARTAO",
+            "CARTAO_DEBITO",
+            "CARTAO_CREDITO",
+            "BOLETO",
+            "CONVENIO_ARRECADACAO",
+            "RESGATE_APLIC_FINANCEIRA",
+            "APLICACAO_FINANCEIRA",
+            "TRANSFERENCIA_SALDO_RESERVADO",
+            "OPERACAO_CREDITO",
+            "SAQUE",
+        )
 
     private val STOP_TOKENS = setOf("pix", "compra", "pagamento", "pagto", "debito", "credito", "ltda", "eireli", "com")
 

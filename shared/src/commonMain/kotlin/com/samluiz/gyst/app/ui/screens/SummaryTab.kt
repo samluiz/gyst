@@ -740,12 +740,26 @@ private fun OpenCardBillsSection(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = formatBrl(bill.displayAmountCents),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = formatBrl(bill.displayAmountCents),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        val statusText = if (bill.isPaid) s.v32.billStatusPaid else s.v32.billStatusOpen
+                        val statusColor = if (bill.isPaid) palette.positive else palette.warning
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = statusColor,
+                        )
+                    }
                     Text(
                         text = "$closeLabel • $dueLabel",
                         style = MaterialTheme.typography.labelSmall,
