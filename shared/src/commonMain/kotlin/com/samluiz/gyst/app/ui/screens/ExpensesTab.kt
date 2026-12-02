@@ -98,11 +98,11 @@ internal fun DespesasTab(
     onAddCategory: (String, ((String) -> Unit)?) -> Unit,
     onUpdateCategory: (String, String, ((Boolean) -> Unit)?) -> Unit,
     onDeleteCategory: (String, ((Boolean, Long) -> Unit)?) -> Unit,
-    onAddSubscription: (String, Long, Int, String) -> Unit,
+    onAddSubscription: (String, Long, Int, String, YearMonth?, String?) -> Unit,
     onAddInstallment: (String, Long, Int, String) -> Unit,
     onUpdateExpense: (String, Long, String, String?, Boolean, LocalDate?, PaymentMethod?, String?) -> Unit,
     onDeleteExpense: (String) -> Unit,
-    onUpdateSubscription: (String, String, Long, Int, String) -> Unit,
+    onUpdateSubscription: (String, String, Long, Int, String, YearMonth?, String?) -> Unit,
     onDeleteSubscription: (String) -> Unit,
     onUpdateInstallment: (String, String, Long, Int, String) -> Unit,
     onDeleteInstallment: (String) -> Unit,
@@ -423,8 +423,10 @@ internal fun DespesasTab(
             val isTrackedAsFixed =
                 normExp.isNotBlank() &&
                     visibleSubscriptions.any { sub ->
-                        val subNorm = normalizeTransactionText(sub.name)
-                        subNorm == normExp || (normExp.length >= 4 && (subNorm.contains(normExp) || normExp.contains(subNorm)))
+                        val candidates = listOfNotNull(sub.name, sub.matchKeyword).map(::normalizeTransactionText)
+                        candidates.any { subNorm ->
+                            subNorm == normExp || (normExp.length >= 4 && (subNorm.contains(normExp) || normExp.contains(subNorm)))
+                        }
                     }
             ExpenseDetailDialog(
                 s = s,
@@ -1079,9 +1081,18 @@ private fun SubscriptionsSectionList(
                 val catName = categoryById[item.categoryId]?.name ?: s.category
                 val catIndex = categoryIndexById[item.categoryId] ?: 0
                 val dotColor = palette.chartSeries[catIndex % palette.chartSeries.size]
+                val endSuffix =
+                    item.endYearMonth?.let { endYm ->
+                        " • ${s.v32.subscriptionEndsLabel.replace("{month}", formatYearMonthHuman(endYm, s.languageCode))}"
+                    }.orEmpty()
+                val keywordSuffix =
+                    item.matchKeyword
+                        ?.takeIf { it.isNotBlank() && !it.equals(item.name, ignoreCase = true) }
+                        ?.let { " • \"$it\"" }
+                        .orEmpty()
                 EditorialLedgerRow(
                     title = item.name,
-                    subtitle = "$catName • ${s.ledger.billingDay} ${item.billingDay}",
+                    subtitle = "$catName • ${s.ledger.billingDay} ${item.billingDay}$endSuffix$keywordSuffix",
                     amountText = formatBrl(item.amountCents),
                     amountColor = MaterialTheme.colorScheme.onSurface,
                     dotColor = dotColor,

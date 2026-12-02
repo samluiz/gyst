@@ -88,10 +88,10 @@ internal fun ExpenseDialogs(
     onAddCategory: (String, ((String) -> Unit)?) -> Unit,
     onUpdateCategory: (String, String, ((Boolean) -> Unit)?) -> Unit,
     onDeleteCategory: (String, ((Boolean, Long) -> Unit)?) -> Unit,
-    onAddSubscription: (String, Long, Int, String) -> Unit,
+    onAddSubscription: (String, Long, Int, String, YearMonth?, String?) -> Unit,
     onAddInstallment: (String, Long, Int, String) -> Unit,
     onUpdateExpense: (String, Long, String, String?, Boolean, LocalDate?, PaymentMethod?, String?) -> Unit,
-    onUpdateSubscription: (String, String, Long, Int, String) -> Unit,
+    onUpdateSubscription: (String, String, Long, Int, String, YearMonth?, String?) -> Unit,
     onUpdateInstallment: (String, String, Long, Int, String) -> Unit,
 ) {
     if (dialogs.showAddExpenseDialog) {
@@ -201,12 +201,14 @@ internal fun ExpenseDialogs(
             initialAmountCents = "",
             initialBillingDay = "10",
             initialCategoryId = null,
+            initialEndYearMonth = null,
+            initialMatchKeyword = null,
             onDismiss = { dialogs.showAddSubscriptionDialog = false },
             onAddCategory = onAddCategory,
             onUpdateCategory = onUpdateCategory,
             onDeleteCategory = onDeleteCategory,
-            onSubmit = { name, amountCents, day, categoryId ->
-                onAddSubscription(name, amountCents, day, categoryId)
+            onSubmit = { name, amountCents, day, categoryId, endMonth, matchKeyword ->
+                onAddSubscription(name, amountCents, day, categoryId, endMonth, matchKeyword)
                 dialogs.showAddSubscriptionDialog = false
             },
         )
@@ -223,12 +225,14 @@ internal fun ExpenseDialogs(
                 initialAmountCents = current.amountCents.toString(),
                 initialBillingDay = current.billingDay.toString(),
                 initialCategoryId = current.categoryId,
+                initialEndYearMonth = current.endYearMonth,
+                initialMatchKeyword = current.matchKeyword,
                 onDismiss = { dialogs.editingSubscriptionId = null },
                 onAddCategory = onAddCategory,
                 onUpdateCategory = onUpdateCategory,
                 onDeleteCategory = onDeleteCategory,
-                onSubmit = { name, amountCents, day, categoryId ->
-                    onUpdateSubscription(subscriptionId, name, amountCents, day, categoryId)
+                onSubmit = { name, amountCents, day, categoryId, endMonth, matchKeyword ->
+                    onUpdateSubscription(subscriptionId, name, amountCents, day, categoryId, endMonth, matchKeyword)
                     dialogs.editingSubscriptionId = null
                 },
             )
@@ -624,26 +628,35 @@ private fun SubscriptionFormDialog(
     initialAmountCents: String,
     initialBillingDay: String,
     initialCategoryId: String?,
+    initialEndYearMonth: YearMonth?,
+    initialMatchKeyword: String?,
     onDismiss: () -> Unit,
     onAddCategory: (String, ((String) -> Unit)?) -> Unit,
     onUpdateCategory: (String, String, ((Boolean) -> Unit)?) -> Unit,
     onDeleteCategory: (String, ((Boolean, Long) -> Unit)?) -> Unit,
-    onSubmit: (String, Long, Int, String) -> Unit,
+    onSubmit: (String, Long, Int, String, YearMonth?, String?) -> Unit,
 ) {
     var description by remember(initialName) { mutableStateOf(initialName) }
     var amountCentsDigits by remember(initialAmountCents) { mutableStateOf(initialAmountCents) }
     var day by remember(initialBillingDay) { mutableStateOf(initialBillingDay) }
     var selectedCategoryId by remember(initialCategoryId) { mutableStateOf(initialCategoryId) }
+    var endMonthText by remember(initialEndYearMonth) { mutableStateOf(initialEndYearMonth?.toString().orEmpty()) }
+    var matchKeyword by remember(initialMatchKeyword) { mutableStateOf(initialMatchKeyword.orEmpty()) }
     var attemptedSave by remember { mutableStateOf(false) }
 
     val selectedCategory = state.categories.firstOrNull { it.id == selectedCategoryId }
     val amountCents = amountCentsDigits.toLongOrNull() ?: 0L
     val dayInt = day.toIntOrNull() ?: 0
+    val parsedEndMonth =
+        endMonthText.trim().takeIf(String::isNotBlank)?.let { raw ->
+            runCatching { YearMonth.parse(raw) }.getOrNull()
+        }
+    val endMonthInvalid = endMonthText.isNotBlank() && parsedEndMonth == null
     val descriptionInvalid = description.isBlank()
     val amountInvalid = amountCents <= 0L
     val dayInvalid = dayInt !in 1..31
     val categoryInvalid = selectedCategory == null
-    val canSave = !descriptionInvalid && !amountInvalid && !dayInvalid && !categoryInvalid
+    val canSave = !descriptionInvalid && !amountInvalid && !dayInvalid && !categoryInvalid && !endMonthInvalid
 
     AppDialog(
         title = s.subscriptions,
@@ -670,6 +683,18 @@ private fun SubscriptionFormDialog(
                 keyboardType = KeyboardType.Number,
             )
         }
+        CompactInput(
+            value = endMonthText,
+            onValueChange = { endMonthText = it.filter { ch -> ch.isDigit() || ch == '-' }.take(7) },
+            label = s.v32.subscriptionEndMonthLabel,
+            isError = attemptedSave && endMonthInvalid,
+            keyboardType = KeyboardType.Ascii,
+        )
+        CompactInput(
+            value = matchKeyword,
+            onValueChange = { matchKeyword = it.take(80) },
+            label = s.v32.subscriptionMatchKeywordLabel,
+        )
         CategoryPicker(
             s = s,
             categories = state.categories,
@@ -690,7 +715,14 @@ private fun SubscriptionFormDialog(
                 attemptedSave = true
                 if (!canSave) return@CompactPrimaryButton
                 val category = selectedCategory
-                onSubmit(description, amountCents, dayInt.coerceIn(1, 31), category.id)
+                onSubmit(
+                    description,
+                    amountCents,
+                    dayInt.coerceIn(1, 31),
+                    category.id,
+                    parsedEndMonth,
+                    matchKeyword.trim().takeIf(String::isNotBlank),
+                )
             },
         )
     }

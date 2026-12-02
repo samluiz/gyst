@@ -1,6 +1,7 @@
 package com.samluiz.gyst.presentation
 
 import com.samluiz.gyst.domain.model.PaymentMethod
+import com.samluiz.gyst.domain.model.YearMonth
 import kotlinx.datetime.LocalDate
 
 data class ExpenseDraft(
@@ -18,6 +19,8 @@ data class SubscriptionDraft(
     val amountCents: Long,
     val billingDay: Int,
     val categoryId: String,
+    val endYearMonth: YearMonth? = null,
+    val matchKeyword: String? = null,
 )
 
 data class InstallmentDraft(

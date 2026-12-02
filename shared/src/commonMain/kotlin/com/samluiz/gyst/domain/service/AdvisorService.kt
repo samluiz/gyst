@@ -124,6 +124,7 @@ data class AdvisorFinancialContext(
     val recordedMonthCount: Int,
     val cycleLabel: String? = null,
     val variableSpendBaselineCents: Long = 0L,
+    val variableBudgetTargetCents: Long? = null,
     val totalSavedCents: Long = 0L,
     val totalGoalAllocationPercentBps: Int = 0,
     val totalGoalAllocationCents: Long = 0L,

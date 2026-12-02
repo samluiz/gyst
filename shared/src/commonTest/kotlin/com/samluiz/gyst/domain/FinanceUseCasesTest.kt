@@ -701,6 +701,42 @@ class FinanceUseCasesTest {
             assertEquals(193_849L, forecast[2].expectedSpendCents)
             assertEquals(493_849L, forecast[2].realisticSpendCents)
         }
+
+    @Test
+    fun upsertSubscriptionWithEndYearMonthStopsSchedulesAfterEndAndDeletesStrayFutureSchedules() =
+        runTest {
+            val subRepo = FakeSubscriptionRepository()
+            val scheduleRepo = FakeScheduleRepository()
+            val useCase = UpsertSubscriptionUseCase(subRepo, scheduleRepo)
+
+            // Initially indefinite subscription generates 6 months (Dec 2026 .. May 2027)
+            val baseSub =
+                Subscription(
+                    id = "sub-parents-rent",
+                    name = "Aluguel Pais",
+                    amountCents = 55_195L,
+                    billingDay = 27,
+                    categoryId = "cat-home",
+                    active = true,
+                    startYearMonth = YearMonth(2026, 12),
+                    endYearMonth = null,
+                    matchKeyword = "Renascer",
+                )
+            useCase(baseSub, monthsAhead = 6, scheduleStartYearMonth = YearMonth(2026, 12))
+            assertEquals(55_195L, scheduleRepo.commitmentsForMonth(YearMonth(2027, 4)))
+
+            // User sets endYearMonth = Feb 2027 -> Mar/Apr/May schedules MUST be deleted!
+            useCase(
+                subscription = baseSub.copy(endYearMonth = YearMonth(2027, 2)),
+                monthsAhead = 6,
+                scheduleStartYearMonth = YearMonth(2026, 12),
+            )
+            assertEquals(55_195L, scheduleRepo.commitmentsForMonth(YearMonth(2026, 12)))
+            assertEquals(55_195L, scheduleRepo.commitmentsForMonth(YearMonth(2027, 1)))
+            assertEquals(55_195L, scheduleRepo.commitmentsForMonth(YearMonth(2027, 2)))
+            assertEquals(0L, scheduleRepo.commitmentsForMonth(YearMonth(2027, 3)))
+            assertEquals(0L, scheduleRepo.commitmentsForMonth(YearMonth(2027, 4)))
+        }
 }
 
 private class FakeBudgetRepository : BudgetRepository {

@@ -491,6 +491,7 @@ fun GystRoot() {
                                                             )
                                                         },
                                                         onDismissDetectedRecurringBill = store::dismissDetectedRecurringBill,
+                                                        onSetVariableBudgetTarget = store::setVariableBudgetTarget,
                                                     )
                                                 MainTab.PROFILE ->
                                                     ProfileTab(

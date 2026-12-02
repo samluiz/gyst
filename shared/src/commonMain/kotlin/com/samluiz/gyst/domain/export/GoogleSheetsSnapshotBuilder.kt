@@ -541,10 +541,11 @@ object GoogleSheetsSnapshotBuilder {
             buildList {
                 subscriptions.forEach { sub ->
                     val status =
-                        if (sub.active) {
-                            CommitmentStatus.ACTIVE
-                        } else {
-                            CommitmentStatus.CANCELLED
+                        when {
+                            !sub.active -> CommitmentStatus.CANCELLED
+                            sub.endYearMonth != null && sub.endYearMonth < currentMonth -> CommitmentStatus.COMPLETED
+                            sub.startYearMonth > currentMonth -> CommitmentStatus.UPCOMING
+                            else -> CommitmentStatus.ACTIVE
                         }
                     add(
                         CommitmentSheetRow(
@@ -557,7 +558,7 @@ object GoogleSheetsSnapshotBuilder {
                                     SheetCell.CurrencyCents(sub.amountCents),
                                     SheetCell.Text(if (pt) "Dia ${sub.billingDay}" else "Day ${sub.billingDay}"),
                                     SheetCell.MonthDate(sub.startYearMonth),
-                                    SheetCell.Text(""),
+                                    sub.endYearMonth?.let(SheetCell::MonthDate) ?: SheetCell.Text(""),
                                     SheetCell.Text(commitmentStatusLabel(status, pt)),
                                 ),
                         ),

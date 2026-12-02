@@ -623,7 +623,9 @@ class DefaultOpenFinanceSyncService(
                     }.orEmpty()
                 val commitmentNamesByRefId =
                     buildMap {
-                        existingSubscriptions.forEach { put(it.id, it.name) }
+                        existingSubscriptions.forEach { sub ->
+                            put(sub.id, listOfNotNull(sub.name, sub.matchKeyword).joinToString(" "))
+                        }
                         existingInstallments.forEach { put(it.id, it.name) }
                     }
 
@@ -1175,13 +1177,14 @@ class DefaultOpenFinanceSyncService(
         val activeSubs = subscriptionRepository?.listActive().orEmpty()
         val subCycleCounts =
             activeSubs.associate { sub ->
-                val canonicalKey = MerchantCleaner.canonicalMerchantKey(sub.name)
+                val searchText = listOfNotNull(sub.name, sub.matchKeyword).joinToString(" ")
+                val canonicalKey = MerchantCleaner.canonicalMerchantKey(sub.matchKeyword ?: sub.name)
                 val cycles =
                     cleanedExpenses
                         .filter { exp ->
                             exp.id in importedExpenseIds &&
                                 exp.paymentMethod != PaymentMethod.CREDIT &&
-                                matchesCanonicalOrNorm(exp.displayDescription().orEmpty(), sub.name, canonicalKey)
+                                matchesCanonicalOrNorm(exp.displayDescription().orEmpty(), searchText, canonicalKey)
                         }
                         .map { FinancialCycle.cycleMonthForDate(it.occurredAt, cycleConfig) }
                         .distinct()
@@ -1341,22 +1344,27 @@ class DefaultOpenFinanceSyncService(
 
         instRepo.listActive().forEach { plan ->
             val planCanonical = MerchantCleaner.canonicalMerchantKey(plan.name)
+            // Pick the highest installment number (breaking ties by latest date) so prepaid/anticipated
+            // final installments (e.g. 12/12 posted earlier than 9/12) never resurrect a finished plan.
             val matching =
-                creditTxs.firstNotNullOfOrNull { tx ->
-                    val rawDesc = OpenFinanceTransactionMapper.formatDisplayDescription(tx)
-                    val parsed =
-                        if (tx.installmentNumber != null && tx.totalInstallments != null) {
-                            tx.installmentNumber to tx.totalInstallments
-                        } else {
-                            OpenFinanceTransactionMapper.parseInstallmentFraction(tx.descriptionRaw ?: rawDesc)
-                                ?: OpenFinanceTransactionMapper.parseInstallmentFraction(rawDesc)
-                        } ?: return@firstNotNullOfOrNull null
-                    val (num, total) = parsed
-                    if (total != plan.totalInstallments || num < 1 || num > total) return@firstNotNullOfOrNull null
-                    if (abs(tx.amountCents - plan.monthlyAmountCents) > 200L) return@firstNotNullOfOrNull null
-                    if (!matchesCanonicalOrNorm(rawDesc, plan.name, planCanonical)) return@firstNotNullOfOrNull null
-                    Triple(tx, num, total)
-                } ?: return@forEach
+                creditTxs
+                    .mapNotNull { tx ->
+                        val rawDesc = OpenFinanceTransactionMapper.formatDisplayDescription(tx)
+                        val parsed =
+                            if (tx.installmentNumber != null && tx.totalInstallments != null) {
+                                tx.installmentNumber to tx.totalInstallments
+                            } else {
+                                OpenFinanceTransactionMapper.parseInstallmentFraction(tx.descriptionRaw ?: rawDesc)
+                                    ?: OpenFinanceTransactionMapper.parseInstallmentFraction(rawDesc)
+                            } ?: return@mapNotNull null
+                        val (num, total) = parsed
+                        if (total != plan.totalInstallments || num < 1 || num > total) return@mapNotNull null
+                        if (abs(tx.amountCents - plan.monthlyAmountCents) > 200L) return@mapNotNull null
+                        if (!matchesCanonicalOrNorm(rawDesc, plan.name, planCanonical)) return@mapNotNull null
+                        Triple(tx, num, total)
+                    }
+                    .maxWithOrNull(compareBy<Triple<OpenFinanceTransaction, Int, Int>> { it.second }.thenBy { it.first.date })
+                    ?: return@forEach
 
             val (tx, num, total) = matching
             val billDueDate =
@@ -1368,7 +1376,10 @@ class DefaultOpenFinanceSyncService(
             val txCycle = FinancialCycle.cycleMonthForDate(billDueDate, cycleConfig)
             val expectedStart = txCycle.plusMonths(-(num - 1))
             val expectedEnd = expectedStart.plusMonths(total - 1)
-            if (plan.startYearMonth == expectedStart && plan.endYearMonth == expectedEnd) return@forEach
+            val alreadyFinished = expectedEnd < currentCycleMonth
+            if (!alreadyFinished && plan.startYearMonth == expectedStart && plan.endYearMonth == expectedEnd) {
+                return@forEach
+            }
 
             runCatching {
                 val earliestYear = minOf(plan.startYearMonth.year, expectedStart.year)
@@ -1381,19 +1392,24 @@ class DefaultOpenFinanceSyncService(
                     plan.copy(
                         startYearMonth = expectedStart,
                         endYearMonth = expectedEnd,
+                        active = !alreadyFinished,
                     )
-                useCase(updatedPlan)
-                val (startD, _) = monthBounds(updatedPlan.startYearMonth)
-                val (_, endD) = monthBounds(updatedPlan.endYearMonth)
-                val schedRepo = scheduleRepository
-                if (schedRepo != null) {
-                    schedRepo.byDateRange(startD, endD)
-                        .filter { it.refId == updatedPlan.id && it.kind == ScheduleKind.INSTALLMENT && it.status == ScheduleStatus.DUE }
-                        .forEach { sched ->
-                            if (YearMonth.fromDate(sched.dueDate) < currentCycleMonth) {
-                                schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso)
+                if (alreadyFinished) {
+                    instRepo.upsert(updatedPlan)
+                } else {
+                    useCase(updatedPlan)
+                    val (startD, _) = monthBounds(updatedPlan.startYearMonth)
+                    val (_, endD) = monthBounds(updatedPlan.endYearMonth)
+                    val schedRepo = scheduleRepository
+                    if (schedRepo != null) {
+                        schedRepo.byDateRange(startD, endD)
+                            .filter { it.refId == updatedPlan.id && it.kind == ScheduleKind.INSTALLMENT && it.status == ScheduleStatus.DUE }
+                            .forEach { sched ->
+                                if (YearMonth.fromDate(sched.dueDate) < currentCycleMonth) {
+                                    schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso)
+                                }
                             }
-                        }
+                    }
                 }
                 realigned++
             }
@@ -1798,11 +1814,30 @@ class DefaultOpenFinanceSyncService(
                 when (sched.kind) {
                     ScheduleKind.SUBSCRIPTION -> {
                         val sub = activeSubsById[sched.refId] ?: return@forEach
-                        val canonicalKey = MerchantCleaner.canonicalMerchantKey(sub.name)
-                        val isEssential = BrazilianMerchantBrain.isEssentialRecurringBill(sub.name)
+                        val endYm = sub.endYearMonth
+                        if (endYm != null && targetCycle > endYm) {
+                            runCatching {
+                                schedRepo.deleteByRefAndKindFromDate(
+                                    refId = sub.id,
+                                    kind = ScheduleKind.SUBSCRIPTION,
+                                    fromDateInclusive = LocalDate(endYm.plusMonths(1).year, endYm.plusMonths(1).month, 1),
+                                )
+                            }
+                            reconciled++
+                            return@forEach
+                        }
+                        val matchTarget = sub.matchKeyword?.takeIf(String::isNotBlank) ?: sub.name
+                        val canonicalKey = MerchantCleaner.canonicalMerchantKey(matchTarget)
+                        val nameKey = MerchantCleaner.canonicalMerchantKey(sub.name)
+                        val isEssential =
+                            BrazilianMerchantBrain.isEssentialRecurringBill(sub.name) ||
+                                BrazilianMerchantBrain.isEssentialRecurringBill(matchTarget)
                         val paid =
                             cycleExpenses.any { exp ->
-                                val nameOk = matchesCanonicalOrNorm(exp.displayDescription().orEmpty(), sub.name, canonicalKey)
+                                val expDesc = exp.displayDescription().orEmpty()
+                                val nameOk =
+                                    matchesCanonicalOrNorm(expDesc, matchTarget, canonicalKey) ||
+                                        matchesCanonicalOrNorm(expDesc, sub.name, nameKey)
                                 val amountOk =
                                     if (isEssential) {
                                         abs(exp.amountCents - sched.amountCents) * 100L <= sched.amountCents.coerceAtLeast(1L) * 45L
@@ -2354,7 +2389,7 @@ class DefaultOpenFinanceSyncService(
         const val KEY_ITEM_OVERRIDES_JSON = "openfinance.item_overrides_json"
         const val KEY_IGNORED_RESERVES_JSON = "openfinance.ignored_reserves_json"
         const val KEY_CLEANUP_VERSION = "openfinance.cleanup_version"
-        const val CURRENT_CLEANUP_VERSION = "v342"
+        const val CURRENT_CLEANUP_VERSION = "v350"
         val TRUNCATED_TRAILING_PREPOSITION_REGEX = Regex("\\b(de|da|do|das|dos|para|em)$", RegexOption.IGNORE_CASE)
         const val LOOKBACK_OVERLAP_DAYS = 10
         const val CREDIT_INSTALLMENT_LOOKBACK_DAYS = 45

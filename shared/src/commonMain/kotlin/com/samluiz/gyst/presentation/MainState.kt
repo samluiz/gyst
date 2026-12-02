@@ -54,6 +54,7 @@ data class MainState(
     val totalGoalAllocationPercentBps: Int = 0,
     val totalGoalAllocationCents: Long = 0L,
     val variableSpendBaselineCents: Long = 0L,
+    val variableBudgetTargetCents: Long? = null,
     val monthHistory: List<YearMonth> = emptyList(),
     val comparison: MonthComparison? = null,
     val categoryDrifts: Map<String, CategoryDrift> = emptyMap(),

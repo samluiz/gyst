@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -97,6 +99,7 @@ internal fun PlanningTab(
     onDeleteGoal: (String) -> Unit = {},
     onAcceptDetectedRecurringBill: (DetectedRecurringBill) -> Unit = {},
     onDismissDetectedRecurringBill: (String) -> Unit = {},
+    onSetVariableBudgetTarget: (Long?) -> Unit = {},
 ) {
     val sections =
         listOf(
@@ -122,6 +125,7 @@ internal fun PlanningTab(
                         state = state,
                         onAcceptDetectedRecurringBill = onAcceptDetectedRecurringBill,
                         onDismissDetectedRecurringBill = onDismissDetectedRecurringBill,
+                        onSetVariableBudgetTarget = onSetVariableBudgetTarget,
                     )
                 PlanningSection.GOALS ->
                     SavingsGoalsTab(
@@ -162,11 +166,17 @@ private fun FuturePlanningTab(
     state: MainState,
     onAcceptDetectedRecurringBill: (DetectedRecurringBill) -> Unit,
     onDismissDetectedRecurringBill: (String) -> Unit,
+    onSetVariableBudgetTarget: (Long?) -> Unit,
 ) {
     var showFreedCashDialog by remember { mutableStateOf(false) }
+    var showVariableCapDialog by remember { mutableStateOf(false) }
     var replanExpanded by remember { mutableStateOf(false) }
-    var useRealisticForecast by remember(state.variableSpendBaselineCents > 0L) {
-        mutableStateOf(state.variableSpendBaselineCents > 0L)
+    val hasCustomVariableCap = (state.variableBudgetTargetCents ?: 0L) > 0L
+    val hasAnyVariableForecast = hasCustomVariableCap || state.variableSpendBaselineCents > 0L
+    // Default to confirmed commitments (fixed + installments + posted bills) unless the user
+    // explicitly configured their own monthly variable spending cap.
+    var useRealisticForecast by remember(hasCustomVariableCap) {
+        mutableStateOf(hasCustomVariableCap)
     }
     var extraExpenseDigits by remember { mutableStateOf("") }
     var extraInstallments by remember { mutableStateOf(1) }
@@ -235,10 +245,16 @@ private fun FuturePlanningTab(
         }
 
     val installmentEndEvents =
-        state.installments
-            .filter { it.active && it.endYearMonth >= state.currentMonth }
-            .groupBy { it.endYearMonth }
-            .map { (month, items) -> PlanningEvent(month, items.sumOf { it.monthlyAmountCents }) }
+        buildList {
+            state.installments
+                .filter { it.active && it.endYearMonth >= state.currentMonth }
+                .forEach { add(it.endYearMonth to it.monthlyAmountCents) }
+            state.subscriptions
+                .filter { it.active && it.endYearMonth != null && it.endYearMonth >= state.currentMonth }
+                .forEach { sub -> sub.endYearMonth?.let { add(it to sub.amountCents) } }
+        }
+            .groupBy { it.first }
+            .map { (month, items) -> PlanningEvent(month, items.sumOf { it.second }) }
             .sortedBy { it.month.year * 100 + it.month.month }
 
     val cashFlowPoints =
@@ -287,30 +303,42 @@ private fun FuturePlanningTab(
             title = s.longTermForecast,
             icon = Icons.Default.AutoGraph,
             headerTrailing = {
-                if (state.variableSpendBaselineCents > 0L) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        AppToggleChip(
-                            selected = useRealisticForecast,
-                            onClick = { useRealisticForecast = true },
-                            text = s.v31.forecastRealistic,
-                        )
-                        AppToggleChip(
-                            selected = !useRealisticForecast,
-                            onClick = { useRealisticForecast = false },
-                            text = s.v31.forecastFixedOnly,
-                        )
-                    }
-                }
+                CompactPrimaryButton(
+                    text = s.v32.variableCapAction,
+                    compact = true,
+                    subtle = !hasCustomVariableCap,
+                    squared = true,
+                    onClick = { showVariableCapDialog = true },
+                )
             },
         ) {
+            if (hasAnyVariableForecast) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    AppToggleChip(
+                        selected = !useRealisticForecast,
+                        onClick = { useRealisticForecast = false },
+                        text = s.v31.forecastFixedOnly,
+                    )
+                    AppToggleChip(
+                        selected = useRealisticForecast,
+                        onClick = { useRealisticForecast = true },
+                        text = if (hasCustomVariableCap) s.v32.variableCapActiveLabel else s.v31.forecastRealistic,
+                    )
+                }
+            }
             if (effectiveForecast.isEmpty()) {
                 Text(s.noRecords, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 val breakdownText =
-                    if (useRealisticForecast && state.variableSpendBaselineCents > 0L) {
-                        s.v32.forecastRealisticBreakdown.replace("{baseline}", formatBrl(state.variableSpendBaselineCents))
-                    } else {
-                        s.v32.forecastFixedBreakdown
+                    when {
+                        useRealisticForecast && hasCustomVariableCap ->
+                            s.v32.variableCapBreakdown.replace("{cap}", formatBrl(state.variableBudgetTargetCents ?: 0L))
+                        useRealisticForecast && state.variableSpendBaselineCents > 0L ->
+                            s.v32.forecastRealisticBreakdown.replace("{baseline}", formatBrl(state.variableSpendBaselineCents))
+                        else -> s.v32.forecastFixedBreakdown
                     }
                 Text(
                     text = breakdownText,
@@ -350,6 +378,9 @@ private fun FuturePlanningTab(
                 MiniMetric(s.monthlyBudget, formatBrl(budgetCents))
                 MiniMetric(s.projectedSpend, formatBrl(committedCents))
                 MiniMetric(s.remaining, formatBrl(remainingCents))
+                if (hasCustomVariableCap) {
+                    MiniMetric(s.v32.variableCapMetricLabel, formatBrl(state.variableBudgetTargetCents ?: 0L))
+                }
                 if (state.variableSpendBaselineCents > 0L) {
                     MiniMetric(s.v31.variableBaselineLabel, formatBrl(state.variableSpendBaselineCents))
                 }
@@ -532,6 +563,60 @@ private fun FuturePlanningTab(
                 item { replanCardContent() }
                 item { forecastCardContent() }
                 item { freedCashCardContent() }
+            }
+        }
+    }
+
+    if (showVariableCapDialog) {
+        var capDigits by remember(state.variableBudgetTargetCents) {
+            mutableStateOf(state.variableBudgetTargetCents?.takeIf { it > 0L }?.toString().orEmpty())
+        }
+        AppDialog(
+            title = s.v32.variableCapDialogTitle,
+            onClose = { showVariableCapDialog = false },
+            closeLabel = s.close,
+            onDismissRequest = { showVariableCapDialog = false },
+            maxWidth = 420.dp,
+        ) {
+            Text(
+                text = s.v32.variableCapDialogHint,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            CompactMoneyInput(
+                centsDigits = capDigits,
+                onCentsDigitsChange = { capDigits = it.filter(Char::isDigit) },
+                label = s.v32.variableCapMetricLabel,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (hasCustomVariableCap) {
+                    CompactPrimaryButton(
+                        text = s.v32.variableCapClear,
+                        compact = true,
+                        subtle = true,
+                        squared = true,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onSetVariableBudgetTarget(null)
+                            showVariableCapDialog = false
+                        },
+                    )
+                }
+                CompactPrimaryButton(
+                    text = s.save,
+                    compact = true,
+                    squared = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val parsed = capDigits.toLongOrNull()?.takeIf { it > 0L }
+                        onSetVariableBudgetTarget(parsed)
+                        showVariableCapDialog = false
+                    },
+                )
             }
         }
     }

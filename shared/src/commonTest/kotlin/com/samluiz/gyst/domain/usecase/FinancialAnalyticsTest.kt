@@ -729,6 +729,48 @@ class FinancialAnalyticsTest {
         assertEquals(0L, decBills[cardGold.id]?.displayAmountCents)
         assertFalse(decBills[cardGold.id]?.isProjected == true)
     }
+
+    @Test
+    fun variableSpendBaselineExcludesKeywordMatchedSubscriptionsAndExtraordinaryOneOffOutliers() {
+        val homeCat = Category("cat-home", "Moradia", CategoryType.VARIABLE)
+        val foodCat = Category("cat-food", "Mercado", CategoryType.VARIABLE)
+        val renamedRent =
+            Subscription(
+                id = "sub-rent",
+                name = "Aluguel",
+                amountCents = 231_500L,
+                billingDay = 27,
+                categoryId = homeCat.id,
+                active = true,
+                startYearMonth = YearMonth(2026, 12),
+                matchKeyword = "Ana Sofia",
+            )
+        val cycleExpenses =
+            listOf(
+                // Renamed subscription matched via matchKeyword ("Ana Sofia") -> EXCLUDED
+                expense("e-rent", LocalDate(2026, 11, 27), 231_500L, homeCat.id, "Pix • Ana Sofia Prado Brandão"),
+                // Extraordinary one-off R$ 35.000 transfer -> EXCLUDED by outlier guard
+                expense("e-spike", LocalDate(2026, 11, 15), 3_500_000L, foodCat.id, "Pix • Compra Carro"),
+                // 8 normal discretionary items (median R$ 100,00; sum R$ 800,00) -> KEPT
+                expense("e-1", LocalDate(2026, 11, 1), 10_000L, foodCat.id, "Mercado 1"),
+                expense("e-2", LocalDate(2026, 11, 2), 10_000L, foodCat.id, "Mercado 2"),
+                expense("e-3", LocalDate(2026, 11, 3), 10_000L, foodCat.id, "Mercado 3"),
+                expense("e-4", LocalDate(2026, 11, 4), 10_000L, foodCat.id, "Mercado 4"),
+                expense("e-5", LocalDate(2026, 11, 5), 10_000L, foodCat.id, "Mercado 5"),
+                expense("e-6", LocalDate(2026, 11, 6), 10_000L, foodCat.id, "Mercado 6"),
+                expense("e-7", LocalDate(2026, 11, 7), 10_000L, foodCat.id, "Mercado 7"),
+                expense("e-8", LocalDate(2026, 11, 8), 10_000L, foodCat.id, "Mercado 8"),
+            )
+
+        val baseline =
+            FinancialAnalytics.computeVariableSpendBaselineCents(
+                trailingCyclesExpenses = listOf(cycleExpenses),
+                subscriptions = listOf(renamedRent),
+                categories = listOf(homeCat, foodCat),
+            )
+
+        assertEquals(80_000L, baseline)
+    }
 }
 
 private class StubBudgetRepository(

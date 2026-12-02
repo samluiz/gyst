@@ -112,6 +112,8 @@ data class Subscription(
     val categoryId: String,
     val active: Boolean,
     val startYearMonth: YearMonth,
+    val endYearMonth: YearMonth? = null,
+    val matchKeyword: String? = null,
 )
 
 data class InstallmentPlan(

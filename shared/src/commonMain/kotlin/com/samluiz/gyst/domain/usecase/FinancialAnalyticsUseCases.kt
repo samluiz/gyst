@@ -328,15 +328,22 @@ object FinancialAnalytics {
         val activeSubMatchers =
             subscriptions
                 .filter { it.active }
-                .map { CommitmentMatcher.from(it.name, it.amountCents) }
+                .flatMap { sub ->
+                    buildList {
+                        add(CommitmentMatcher.from(sub.name, sub.amountCents))
+                        sub.matchKeyword?.takeIf(String::isNotBlank)?.let { kw ->
+                            add(CommitmentMatcher.from(kw, sub.amountCents))
+                        }
+                    }
+                }
         val installmentMatchers =
             installments.map { CommitmentMatcher.from(it.name, it.monthlyAmountCents) }
 
         val totals =
             trailingCyclesExpenses
                 .map { cycleList ->
-                    cycleList
-                        .filterNot { exp ->
+                    val discretionary =
+                        cycleList.filterNot { exp ->
                             isFixedOrInstallmentExpense(
                                 expense = exp,
                                 fixedCategoryIds = fixedCategoryIds,
@@ -345,7 +352,7 @@ object FinancialAnalytics {
                                 metadata = entityMetadata["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"],
                             )
                         }
-                        .sumOf { it.amountCents }
+                    sumDiscretionaryExcludingOutliers(discretionary)
                 }
                 .filter { it > 0L }
                 .sorted()
@@ -778,7 +785,7 @@ object FinancialAnalytics {
                             resolveCommitmentCreditCardId(
                                 entityKind = null,
                                 refId = sub.id,
-                                commitmentName = sub.name,
+                                commitmentName = listOfNotNull(sub.name, sub.matchKeyword).joinToString(" "),
                                 amountCents = sched.amountCents,
                                 creditAccounts = creditAccounts,
                                 entityMetadata = entityMetadata,
@@ -872,6 +879,23 @@ object FinancialAnalytics {
         }
         return false
     }
+
+    private fun sumDiscretionaryExcludingOutliers(discretionary: List<Expense>): Long {
+        if (discretionary.isEmpty()) return 0L
+        if (discretionary.size < MIN_CYCLE_ITEMS_FOR_OUTLIER_FILTER) {
+            return discretionary.sumOf { it.amountCents }
+        }
+        val sortedAmounts = discretionary.map { it.amountCents }.sorted()
+        val medianTx = sortedAmounts[sortedAmounts.size / 2].coerceAtLeast(1L)
+        val outlierCutoff = maxOf(EXTRAORDINARY_OUTLIER_FLOOR_CENTS, medianTx * EXTRAORDINARY_OUTLIER_MULTIPLIER)
+        return discretionary
+            .filter { it.amountCents < outlierCutoff }
+            .sumOf { it.amountCents }
+    }
+
+    private const val MIN_CYCLE_ITEMS_FOR_OUTLIER_FILTER = 8
+    private const val EXTRAORDINARY_OUTLIER_FLOOR_CENTS = 500_000L
+    private const val EXTRAORDINARY_OUTLIER_MULTIPLIER = 15L
 
     private val GENERIC_COMMITMENT_TOKENS =
         setOf(

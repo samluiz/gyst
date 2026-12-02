@@ -53,15 +53,19 @@ internal object AdvisorPromptBuilder {
                     "monthly=\"${formatMoney(commitment.monthlyCents, locale)}\" " +
                     "ends=\"${commitment.endMonth?.let { formatMonth(it, locale) } ?: locale.noEndDate}\" />"
             }.ifBlank { "    <none />" }
+        val variableSource =
+            if (context.variableBudgetTargetCents != null) "user_variable_cap" else "historical_3m_reference"
         val forecast =
             context.forecast.joinToString("\n") { month ->
                 "    <month date=\"${formatMonth(month.yearMonth, locale)}\" " +
                     "income=\"${formatMoney(month.incomeCents, locale)}\" " +
                     "fixed_and_goals=\"${formatMoney(month.expectedSpendCents, locale)}\" " +
-                    "realistic_spend=\"${formatMoney(month.realisticSpendCents, locale)}\" " +
+                    "fixed_available=\"${formatMoney(month.expectedFreeBalanceCents, locale)}\" " +
                     "commitments=\"${formatMoney(month.commitmentsCents, locale)}\" " +
                     "goal_allocation=\"${formatMoney(month.goalAllocationCents, locale)}\" " +
-                    "realistic_available=\"${formatMoney(month.realisticFreeBalanceCents, locale)}\" />"
+                    "projected_with_variable=\"${formatMoney(month.realisticSpendCents, locale)}\" " +
+                    "available_with_variable=\"${formatMoney(month.realisticFreeBalanceCents, locale)}\" " +
+                    "variable_source=\"$variableSource\" />"
             }.ifBlank { "    <none />" }
         val reserves =
             context.reserves.joinToString("\n") { reserve ->
@@ -114,6 +118,9 @@ internal object AdvisorPromptBuilder {
             append("\" commitments=\"").append(formatMoney(summary?.commitmentsCents ?: 0L, locale))
             append("\" goal_allocations=\"").append(formatMoney(context.totalGoalAllocationCents, locale))
             append("\" variable_baseline_3m=\"").append(formatMoney(context.variableSpendBaselineCents, locale))
+            context.variableBudgetTargetCents?.let { cap ->
+                append("\" variable_budget_cap=\"").append(formatMoney(cap, locale))
+            }
             append("\" total_outflow=\"").append(formatMoney(totalOutflow, locale))
             append("\" available=\"").append(formatMoney(summary?.remainingTotalCents ?: 0L, locale))
             append("\" available_share_of_income=\"").append(availableShare).appendLine("\" />")
@@ -220,7 +227,7 @@ private enum class AdvisorPromptLocale(
                 - Comece pela conclusão que mais ajuda a decidir; não repita o painel nem faça uma lista de todos os números.
                 - Explique relações materiais: quanto da renda está comprometido, concentração de gastos, mudanças relevantes, folga real, meses de risco e quando compromissos terminam.
                 - Apoie cada conclusão em evidências concretas do contexto. Use categorias, maiores despesas e compromissos pelo nome quando isso tornar a orientação mais útil.
-                - Diferencie gasto já realizado, compromisso futuro, orçamento planejado e projeção. Não trate ausência de orçamento por categoria como excesso de gasto sem explicar a limitação.
+                - Diferencie gasto já realizado, compromisso futuro, orçamento planejado e projeção. Sempre separe claramente compromissos confirmados (`fixed_and_goals` e `fixed_available`) do histórico variável (`variable_baseline_3m`), que é apenas uma referência do passado e não uma despesa obrigatória futura. Se houver `variable_budget_cap`, respeite-o como teto escolhido pelo usuário. Não trate ausência de orçamento por categoria como excesso de gasto sem explicar a limitação.
                 - Priorize no máximo três pontos de maior impacto e proponha próximos passos proporcionais e executáveis.
                 - Se houver menos de três meses registrados, diga de forma breve que tendências ainda são preliminares.
                 - Não invente renda, transações, causas ou objetivos. Se faltar informação importante, diga o que falta e faça uma pergunta curta quando apropriado.
@@ -244,7 +251,7 @@ private enum class AdvisorPromptLocale(
                 - Lead with the decision-relevant takeaway; do not repeat the dashboard or enumerate every number.
                 - Explain material relationships: income commitment, spending concentration, meaningful changes, real headroom, risky months, and when commitments end.
                 - Ground every conclusion in the supplied context. Refer to categories, largest expenses, and named commitments when that makes the guidance more useful.
-                - Distinguish recorded spending, future commitments, planned budget, and forecasts. Do not call an unbudgeted category overspending without explaining the limitation.
+                - Distinguish recorded spending, future commitments, planned budget, and forecasts. Always separate confirmed commitments (`fixed_and_goals` and `fixed_available`) from historical variable spending (`variable_baseline_3m`), which is a reference from past months rather than a mandatory future expense. When `variable_budget_cap` is set, respect it as the user's chosen cap. Do not call an unbudgeted category overspending without explaining the limitation.
                 - Prioritize no more than three high-impact points and offer proportionate, actionable next steps.
                 - With fewer than three recorded months, briefly state that trends are preliminary.
                 - Never invent income, transactions, causes, or goals. State what is missing and ask one short question when appropriate.

@@ -82,7 +82,10 @@ internal class StoreExpenseActions(
                 categoryId = draft.categoryId,
                 active = true,
                 startYearMonth = getState().currentMonth,
+                endYearMonth = draft.endYearMonth,
+                matchKeyword = draft.matchKeyword?.trim()?.takeIf(String::isNotBlank),
             ),
+            monthsAhead = 12,
             scheduleStartYearMonth = getState().currentMonth,
         )
         refresh(false)
@@ -202,12 +205,15 @@ internal class StoreExpenseActions(
         amountCents: Long,
         billingDay: Int,
         categoryId: String,
+        endYearMonth: YearMonth? = null,
+        matchKeyword: String? = null,
     ) {
         requireNonNegative(amountCents)
         requireCategoryId(categoryId)
         val safeName = requireName(name)
         val safeDay = billingDay.coerceIn(1, 31)
         val currentMonth = getState().currentMonth
+        val existing = subscriptionRepository.list().firstOrNull { it.id == subscriptionId }
         val monthStart = LocalDate(currentMonth.year, currentMonth.month, 1)
         scheduleRepository.deleteByRefAndKindFromDate(subscriptionId, ScheduleKind.SUBSCRIPTION, monthStart)
         upsertSubscriptionUseCase(
@@ -218,9 +224,11 @@ internal class StoreExpenseActions(
                 billingDay = safeDay,
                 categoryId = categoryId,
                 active = true,
-                startYearMonth =
-                    subscriptionRepository.list().firstOrNull { it.id == subscriptionId }?.startYearMonth ?: currentMonth,
+                startYearMonth = existing?.startYearMonth ?: currentMonth,
+                endYearMonth = endYearMonth,
+                matchKeyword = matchKeyword?.trim()?.takeIf(String::isNotBlank),
             ),
+            monthsAhead = 12,
             scheduleStartYearMonth = currentMonth,
         )
         refresh(false)

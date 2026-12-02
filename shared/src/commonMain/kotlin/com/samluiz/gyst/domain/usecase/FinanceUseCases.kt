@@ -291,6 +291,14 @@ class UpsertSubscriptionUseCase(
         }
 
         if (!subscription.active) return
+        subscription.endYearMonth?.let { endYm ->
+            val firstAfterEnd = endYm.plusMonths(1)
+            scheduleRepository.deleteByRefAndKindFromDate(
+                refId = subscription.id,
+                kind = ScheduleKind.SUBSCRIPTION,
+                fromDateInclusive = LocalDate(firstAfterEnd.year, firstAfterEnd.month, 1),
+            )
+        }
         val nowYm =
             if (scheduleStartYearMonth < subscription.startYearMonth) {
                 subscription.startYearMonth
@@ -299,6 +307,8 @@ class UpsertSubscriptionUseCase(
             }
         repeat(monthsAhead) { offset ->
             val ym = nowYm.plusMonths(offset)
+            val endYm = subscription.endYearMonth
+            if (endYm != null && ym > endYm) return@repeat
             val due = dueDateForMonth(ym, subscription.billingDay)
             val existing = scheduleRepository.findByRefAndDate(subscription.id, due)
             if (existing == null) {

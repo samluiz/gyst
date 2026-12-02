@@ -14,6 +14,7 @@ import com.samluiz.gyst.domain.model.IncomeKind
 import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.PaymentScheduleItem
+import com.samluiz.gyst.domain.model.RecurrenceType
 import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.Subscription
@@ -1977,6 +1978,194 @@ class OpenFinanceTest {
             assertTrue(service.syncNow())
 
             assertEquals("Estorno de pagamento", incomes.getById("inc-estorno")?.description)
+        }
+
+    @Test
+    fun v350CleanupCompletesPrepaidInstallmentsByHighestNumberAndReconcilesRenamedSubscriptionsByMatchKeyword() =
+        runTest {
+            val clockEpoch = Instant.parse("2026-12-02T12:00:00Z")
+            val settings = InMemorySettingsRepository()
+            settings.setString("finance.cycle_mode", BudgetCycleMode.PENULTIMATE_BUSINESS_DAY.id)
+            settings.setString("openfinance.cleanup_version", "v342")
+            val secretStore = InMemorySecretStore()
+            val openFinanceRepo = InMemoryOpenFinanceRepository()
+            val categories =
+                InMemoryCategoryRepository(
+                    listOf(
+                        Category("cat-home", "Moradia", CategoryType.VARIABLE),
+                        Category("cat-other", "Outros", CategoryType.VARIABLE),
+                    ),
+                )
+            val cards = InMemoryCreditCardRepository(emptyList())
+            val expenses = InMemoryExpenseRepository()
+            val incomes = InMemoryIncomeRepository()
+            val subs = InMemorySubscriptionRepository()
+            val installments = InMemoryInstallmentRepository()
+            val schedules = InMemoryScheduleRepository()
+
+            // Prepaid installment plan erroneously extended to 2026-12 when 12/12 already posted in 2026-09
+            val prepaidPlan =
+                InstallmentPlan(
+                    id = "inst-prepaid",
+                    name = "Sao Francisco Auto Cen",
+                    totalInstallments = 12,
+                    totalAmountCents = 226_044L,
+                    monthlyAmountCents = 18_837L,
+                    startYearMonth = YearMonth(2026, 1),
+                    endYearMonth = YearMonth(2026, 12),
+                    categoryId = "cat-other",
+                    active = true,
+                )
+            val createInstallmentPlan = CreateInstallmentPlanUseCase(installments, schedules)
+            createInstallmentPlan(prepaidPlan)
+
+            // Renamed subscription ("Aluguel") linked to bank statement via matchKeyword ("Ana Sofia")
+            val renamedRent =
+                Subscription(
+                    id = "sub-rent",
+                    name = "Aluguel",
+                    amountCents = 231_500L,
+                    billingDay = 27,
+                    categoryId = "cat-home",
+                    active = true,
+                    startYearMonth = YearMonth(2026, 12),
+                    matchKeyword = "Ana Sofia",
+                )
+            val upsertSub = UpsertSubscriptionUseCase(subs, schedules)
+            upsertSub(renamedRent, monthsAhead = 3, scheduleStartYearMonth = YearMonth(2026, 12))
+            expenses.upsert(
+                Expense(
+                    id = "exp-rent-dec",
+                    occurredAt = LocalDate(2026, 11, 27),
+                    amountCents = 231_500L,
+                    categoryId = "cat-home",
+                    note = "Pix • Ana Sofia Prado Brandão",
+                    merchant = "Ana Sofia Prado Brandão",
+                    paymentMethod = PaymentMethod.PIX,
+                    recurrenceType = RecurrenceType.ONE_TIME,
+                    createdAt = clockEpoch,
+                ),
+            )
+
+            val provider =
+                object : OpenFinanceProvider {
+                    override val id = OpenFinanceProviderId.PLUGGY
+
+                    override suspend fun authenticate(
+                        clientId: String,
+                        clientSecret: String,
+                    ) = "key"
+
+                    override suspend fun fetchItem(
+                        apiKey: String,
+                        itemId: String,
+                    ) = OpenFinanceItemInfo(itemId, "Caixa", "UPDATED")
+
+                    override suspend fun fetchAccounts(
+                        apiKey: String,
+                        item: OpenFinanceItemInfo,
+                    ) = listOf(
+                        OpenFinanceAccount(
+                            id = "acc-caixa",
+                            itemId = item.itemId,
+                            institutionName = "Caixa",
+                            name = "CAIXA ELO",
+                            number = "8727",
+                            type = OpenFinanceAccountType.CREDIT,
+                            creditClosingDay = 23,
+                            creditDueDay = 1,
+                        ),
+                    )
+
+                    override suspend fun fetchCreditBills(
+                        apiKey: String,
+                        account: OpenFinanceAccount,
+                    ) = listOf(
+                        OpenFinanceCreditBill(
+                            id = "bill-sep",
+                            accountId = account.id,
+                            dueDate = LocalDate(2026, 9, 1),
+                            closingDate = LocalDate(2026, 8, 23),
+                            totalAmountCents = 75_348L,
+                        ),
+                    )
+
+                    override suspend fun fetchTransactions(
+                        apiKey: String,
+                        account: OpenFinanceAccount,
+                        fromDate: LocalDate?,
+                        toDate: LocalDate,
+                    ) = listOf(
+                        // 9/12 has a LATER tx date than anticipated 12/12!
+                        OpenFinanceTransaction(
+                            externalId = "tx-sf-9",
+                            accountId = account.id,
+                            itemId = account.itemId,
+                            institutionName = "Caixa",
+                            accountType = OpenFinanceAccountType.CREDIT,
+                            date = LocalDate(2026, 8, 21),
+                            description = "SAO FRANCISCO AUTO CEN",
+                            amountCents = 18_837L,
+                            direction = OpenFinanceDirection.DEBIT,
+                            installmentNumber = 9,
+                            totalInstallments = 12,
+                            billId = "bill-sep",
+                        ),
+                        OpenFinanceTransaction(
+                            externalId = "tx-sf-12",
+                            accountId = account.id,
+                            itemId = account.itemId,
+                            institutionName = "Caixa",
+                            accountType = OpenFinanceAccountType.CREDIT,
+                            date = LocalDate(2026, 7, 30),
+                            description = "SAO FRANCISCO AUTO CEN",
+                            amountCents = 18_837L,
+                            direction = OpenFinanceDirection.DEBIT,
+                            installmentNumber = 12,
+                            totalInstallments = 12,
+                            billId = "bill-sep",
+                        ),
+                    )
+                }
+
+            var nextId = 1
+            val service =
+                DefaultOpenFinanceSyncService(
+                    provider = provider,
+                    secretStore = secretStore,
+                    settingsRepository = settings,
+                    openFinanceRepository = openFinanceRepo,
+                    categoryRepository = categories,
+                    creditCardRepository = cards,
+                    expenseRepository = expenses,
+                    incomeRepository = incomes,
+                    scheduleRepository = schedules,
+                    subscriptionRepository = subs,
+                    installmentRepository = installments,
+                    createInstallmentPlanUseCase = createInstallmentPlan,
+                    upsertSubscriptionUseCase = upsertSub,
+                    now = { clockEpoch },
+                    idFactory = { prefix -> "${prefix}_${nextId++}" },
+                )
+            assertTrue(
+                service.saveConfigAndDiscoverAccounts(
+                    "cid",
+                    "csec",
+                    listOf("item-caixa"),
+                    autoImportWithoutReview = true,
+                    liveAutoSyncEnabled = false,
+                ),
+            )
+            assertTrue(service.syncNow())
+
+            // Prepaid Sao Francisco MUST be completed (active = false, end = 2026-09) and zero in Dec 2026!
+            val updatedPlan = installments.list().first { it.id == "inst-prepaid" }
+            assertFalse(updatedPlan.active)
+            assertEquals(YearMonth(2026, 9), updatedPlan.endYearMonth)
+            // Renamed "Aluguel" MUST be reconciled PAID in Dec 2026 via matchKeyword "Ana Sofia"
+            assertEquals(0L, schedules.commitmentsForMonth(YearMonth(2026, 12)))
+            // Still active for Jan 2027 (R$ 2.315,00)
+            assertEquals(231_500L, schedules.commitmentsForMonth(YearMonth(2027, 1)))
         }
 }
 

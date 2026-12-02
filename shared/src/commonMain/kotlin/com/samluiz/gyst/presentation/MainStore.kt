@@ -56,6 +56,7 @@ private const val BLOCKING_RESTORE_TOKEN = "sync.restore.applying"
 private const val MAX_TEXT_FIELD_LENGTH = 120
 private const val ERROR_REQUIRED_CATEGORY = "Categoria obrigatoria"
 private const val ERROR_REQUIRED_DESCRIPTION = "Descricao obrigatoria"
+private const val KEY_VARIABLE_BUDGET_TARGET = "planning.variable_budget_target_cents"
 
 class MainStore(
     private val seedDataInitializer: SeedDataInitializer,
@@ -655,15 +656,27 @@ class MainStore(
             val normName = normalizeTransactionText(cleanName)
             val existingSub =
                 subscriptionRepository.listActive().firstOrNull { sub ->
-                    val subNorm = normalizeTransactionText(sub.name)
-                    subNorm == normName || (normName.length >= 4 && (subNorm.contains(normName) || normName.contains(subNorm)))
+                    val candidates = listOfNotNull(sub.name, sub.matchKeyword).map(::normalizeTransactionText)
+                    candidates.any { subNorm ->
+                        subNorm == normName || (normName.length >= 4 && (subNorm.contains(normName) || normName.contains(subNorm)))
+                    }
                 }
             if (existingSub != null) {
+                val fromMonth = _state.value.currentMonth
+                scheduleRepository.deleteByRefAndKindFromDate(
+                    refId = existingSub.id,
+                    kind = ScheduleKind.SUBSCRIPTION,
+                    fromDateInclusive = LocalDate(fromMonth.year, fromMonth.month, 1),
+                )
                 subscriptionRepository.deactivate(existingSub.id)
                 _state.update { it.copy(infoMessage = removedMessage) }
             } else {
                 val subId = id("sub")
-                val txMonth = YearMonth.fromDate(expense.occurredAt)
+                val txCycleMonth = FinancialCycle.cycleMonthForDate(expense.occurredAt, _state.value.cycleConfig)
+                val matchKeyword =
+                    meta?.counterpartyName?.takeIf(String::isNotBlank)
+                        ?: meta?.merchantName?.takeIf(String::isNotBlank)
+                        ?: cleanName
                 upsertSubscriptionUseCase(
                     subscription =
                         Subscription(
@@ -672,15 +685,16 @@ class MainStore(
                             amountCents = expense.amountCents,
                             billingDay = expense.occurredAt.day.coerceIn(1, 28),
                             categoryId = expense.categoryId,
-                            startYearMonth = txMonth,
+                            startYearMonth = txCycleMonth,
                             active = true,
+                            matchKeyword = matchKeyword.take(80),
                         ),
                     monthsAhead = 12,
                     scheduleStartYearMonth = _state.value.currentMonth,
                     persistSubscription = true,
                 )
                 // Mark this cycle's occurrence PAID so the posted expense does not double-count
-                val (mStart, mEnd) = monthBounds(txMonth)
+                val (mStart, mEnd) = monthBounds(txCycleMonth)
                 scheduleRepository
                     .byDateRange(mStart, mEnd)
                     .firstOrNull { it.refId == subId }
@@ -689,6 +703,14 @@ class MainStore(
                     }
                 _state.update { it.copy(infoMessage = addedMessage) }
             }
+            refreshInternal(showSkeleton = false)
+        }
+    }
+
+    fun setVariableBudgetTarget(amountCents: Long?) {
+        scope.launchSafely {
+            val normalized = amountCents?.takeIf { it > 0L }
+            settingsRepository.setString(KEY_VARIABLE_BUDGET_TARGET, normalized?.toString().orEmpty())
             refreshInternal(showSkeleton = false)
         }
     }
@@ -1150,6 +1172,8 @@ class MainStore(
         amountCents: Long,
         billingDay: Int,
         categoryId: String,
+        endYearMonth: YearMonth? = null,
+        matchKeyword: String? = null,
     ) {
         scope.launchSafely {
             expenseActions.addSubscription(
@@ -1159,6 +1183,8 @@ class MainStore(
                         amountCents = amountCents,
                         billingDay = billingDay,
                         categoryId = categoryId,
+                        endYearMonth = endYearMonth,
+                        matchKeyword = matchKeyword,
                     ),
                 requireCategoryId = ::requireCategoryId,
                 requireName = ::requireName,
@@ -1247,9 +1273,19 @@ class MainStore(
         amountCents: Long,
         billingDay: Int,
         categoryId: String,
+        endYearMonth: YearMonth? = null,
+        matchKeyword: String? = null,
     ) {
         scope.launchSafely {
-            expenseActions.updateSubscription(subscriptionId, name, amountCents, billingDay, categoryId)
+            expenseActions.updateSubscription(
+                subscriptionId = subscriptionId,
+                name = name,
+                amountCents = amountCents,
+                billingDay = billingDay,
+                categoryId = categoryId,
+                endYearMonth = endYearMonth,
+                matchKeyword = matchKeyword,
+            )
         }
     }
 
@@ -1452,6 +1488,13 @@ class MainStore(
                 categories = categories,
                 entityMetadata = entityMetadataMap,
             )
+        val variableBudgetTargetCents =
+            settingsRepository
+                .getString(KEY_VARIABLE_BUDGET_TARGET)
+                ?.trim()
+                ?.toLongOrNull()
+                ?.takeIf { it > 0L }
+        val forecastVariableCents = variableBudgetTargetCents ?: variableSpendBaselineCents
         val fallbackIncomeCents = FinancialAnalytics.computeTrailingMedianIncomeCents(trailingIncomesList)
 
         val data =
@@ -1474,7 +1517,7 @@ class MainStore(
                                 fromDate = cycleStart,
                                 monthsAhead = 12,
                                 cycleConfig = cycleConfig,
-                                variableBaselineCents = variableSpendBaselineCents,
+                                variableBaselineCents = forecastVariableCents,
                                 goalAllocationPercentBps = totalGoalAllocationBps,
                                 fallbackIncomeCents = fallbackIncomeCents,
                             )
@@ -1733,6 +1776,7 @@ class MainStore(
                 totalGoalAllocationPercentBps = totalGoalAllocationBps,
                 totalGoalAllocationCents = summary.goalAllocationCents,
                 variableSpendBaselineCents = variableSpendBaselineCents,
+                variableBudgetTargetCents = variableBudgetTargetCents,
                 monthHistory = history,
                 comparison = comparison,
                 categoryDrifts = categoryDrifts,

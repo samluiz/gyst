@@ -5,6 +5,8 @@ import com.samluiz.gyst.domain.repository.*
 
 class SqlSubscriptionRepository(private val holder: DatabaseHolder) : SubscriptionRepository {
     override suspend fun upsert(subscription: Subscription) {
+        val endYm = subscription.endYearMonth?.toString()
+        val matchKw = subscription.matchKeyword?.trim()?.takeIf(String::isNotBlank)
         holder.withDatabase { db ->
             db.financeQueries.upsertSubscription(
                 name = subscription.name,
@@ -13,6 +15,8 @@ class SqlSubscriptionRepository(private val holder: DatabaseHolder) : Subscripti
                 category_id = subscription.categoryId,
                 active = if (subscription.active) 1 else 0,
                 start_year_month = subscription.startYearMonth.toString(),
+                end_year_month = endYm,
+                match_keyword = matchKw,
                 id = subscription.id,
                 id_ = subscription.id,
                 name_ = subscription.name,
@@ -21,6 +25,8 @@ class SqlSubscriptionRepository(private val holder: DatabaseHolder) : Subscripti
                 category_id_ = subscription.categoryId,
                 active_ = if (subscription.active) 1 else 0,
                 start_year_month_ = subscription.startYearMonth.toString(),
+                end_year_month_ = endYm,
+                match_keyword_ = matchKw,
             )
         }
     }
@@ -36,6 +42,8 @@ class SqlSubscriptionRepository(private val holder: DatabaseHolder) : Subscripti
                     categoryId = it.category_id,
                     active = it.active == 1L,
                     startYearMonth = YearMonth.parse(it.start_year_month),
+                    endYearMonth = it.end_year_month?.let { raw -> runCatching { YearMonth.parse(raw) }.getOrNull() },
+                    matchKeyword = it.match_keyword?.takeIf(String::isNotBlank),
                 )
             }
         }
@@ -51,6 +59,8 @@ class SqlSubscriptionRepository(private val holder: DatabaseHolder) : Subscripti
                     categoryId = it.category_id,
                     active = it.active == 1L,
                     startYearMonth = YearMonth.parse(it.start_year_month),
+                    endYearMonth = it.end_year_month?.let { raw -> runCatching { YearMonth.parse(raw) }.getOrNull() },
+                    matchKeyword = it.match_keyword?.takeIf(String::isNotBlank),
                 )
             }
         }

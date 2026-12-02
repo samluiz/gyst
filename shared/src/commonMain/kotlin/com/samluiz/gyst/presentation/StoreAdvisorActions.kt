@@ -77,11 +77,19 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
     val activeInstallments =
         installments
             .filter { it.active && it.endYearMonth >= currentMonth }
-    val nextFreedCashMonth = activeInstallments.minOfOrNull { it.endYearMonth }
+    val activeEndingSubs =
+        subscriptions
+            .filter { it.active && it.endYearMonth != null && it.endYearMonth >= currentMonth }
+    val nextFreedCashMonth =
+        (activeInstallments.map { it.endYearMonth } + activeEndingSubs.mapNotNull { it.endYearMonth })
+            .minOrNull()
     val nextFreedCashCents =
         activeInstallments
             .filter { it.endYearMonth == nextFreedCashMonth }
-            .sumOf { it.monthlyAmountCents }
+            .sumOf { it.monthlyAmountCents } +
+            activeEndingSubs
+                .filter { it.endYearMonth == nextFreedCashMonth }
+                .sumOf { it.amountCents }
     val categoriesById = categories.associateBy { it.id }
     val categoryBreakdown =
         summary
@@ -113,12 +121,12 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
                 )
             }
     val commitmentDetails =
-        subscriptions.filter { it.active }.map {
+        subscriptions.filter { it.active && (it.endYearMonth == null || it.endYearMonth >= currentMonth) }.map {
             AdvisorCommitmentContext(
                 name = it.name,
                 kind = "SUBSCRIPTION",
                 monthlyCents = it.amountCents,
-                endMonth = null,
+                endMonth = it.endYearMonth,
             )
         } +
             installments.filter { it.active }.map {
@@ -195,6 +203,7 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
         recordedMonthCount = monthHistory.size,
         cycleLabel = cycleLabel,
         variableSpendBaselineCents = variableSpendBaselineCents,
+        variableBudgetTargetCents = variableBudgetTargetCents,
         totalSavedCents = totalSavedCents,
         totalGoalAllocationPercentBps = totalGoalAllocationPercentBps,
         totalGoalAllocationCents = totalGoalAllocationCents,

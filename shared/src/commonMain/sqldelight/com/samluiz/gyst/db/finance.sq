@@ -85,6 +85,8 @@ CREATE TABLE subscription (
     category_id TEXT NOT NULL,
     active INTEGER NOT NULL,
     start_year_month TEXT NOT NULL,
+    end_year_month TEXT,
+    match_keyword TEXT,
     CHECK(active IN (0, 1)),
     FOREIGN KEY (category_id) REFERENCES category(id) ON DELETE RESTRICT
 );
@@ -713,11 +715,13 @@ SET name = ?,
     billing_day = ?,
     category_id = ?,
     active = ?,
-    start_year_month = ?
+    start_year_month = ?,
+    end_year_month = ?,
+    match_keyword = ?
 WHERE id = ?;
 
-INSERT OR IGNORE INTO subscription(id, name, amount_cents, billing_day, category_id, active, start_year_month)
-VALUES (?, ?, ?, ?, ?, ?, ?);
+INSERT OR IGNORE INTO subscription(id, name, amount_cents, billing_day, category_id, active, start_year_month, end_year_month, match_keyword)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 }
 
 selectSubscriptions:
