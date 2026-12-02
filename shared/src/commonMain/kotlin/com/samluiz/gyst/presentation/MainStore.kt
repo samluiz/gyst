@@ -1434,11 +1434,11 @@ class MainStore(
                 val monthBudgetDeferred = async { profiled("find_budget_month") { budgetRepository.findByYearMonth(currentMonth) } }
                 val expensesDeferred =
                     async {
-                        profiled("list_expenses_page_1") {
+                        profiled("list_expenses") {
                             if (cycleConfig.isCustomCycle) {
-                                expenseRepository.byDateRangePaged(cycleStart, cycleEnd, EXPENSES_PAGE_SIZE, 0)
+                                expenseRepository.byDateRange(cycleStart, cycleEnd)
                             } else {
-                                expenseRepository.byMonthPaged(currentMonth, EXPENSES_PAGE_SIZE, 0)
+                                expenseRepository.byMonth(currentMonth)
                             }
                         }
                     }
@@ -1704,7 +1704,7 @@ class MainStore(
                 recentHistorySummaries = trailingSummariesList.reversed(),
                 bulkRecategorizePrompt = previous.bulkRecategorizePrompt,
                 expensesPage = 0,
-                hasMoreExpenses = expenses.size.toLong() == EXPENSES_PAGE_SIZE,
+                hasMoreExpenses = false,
                 isLoadingMoreExpenses = false,
                 language = language,
                 themeMode = themeMode,

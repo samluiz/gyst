@@ -606,6 +606,101 @@ class FinanceUseCasesTest {
             assertEquals(1_000_000L, janSummary.totalIncomeCents)
             assertEquals(100_000L, janSummary.goalAllocationCents)
         }
+
+    @Test
+    fun forecastIncludesAlreadyPostedFutureBillExpensesMatchingMonthlySummary() =
+        runTest {
+            val budgetRepo = FakeBudgetRepository()
+            val expenseRepo = FakeExpenseRepository()
+            val scheduleRepo = FakeScheduleRepository()
+            val recurringRepo = FakeRecurringExpenseRepository()
+            val incomeRepo = FakeIncomeRepository()
+
+            budgetRepo.createOrUpdateMonth(YearMonth(2026, 12), 1_250_000L)
+            budgetRepo.createOrUpdateMonth(YearMonth(2027, 1), 1_250_000L)
+            budgetRepo.createOrUpdateMonth(YearMonth(2027, 2), 1_250_000L)
+
+            // Current month (Dec 2026): logged expenses + 1 due commitment
+            expenseRepo.upsert(
+                Expense(
+                    id = "exp-dec",
+                    occurredAt = LocalDate(2026, 12, 3),
+                    amountCents = 500_000L,
+                    categoryId = "cat-1",
+                    note = "Fatura Dez",
+                    merchant = "Cartão",
+                    paymentMethod = PaymentMethod.CREDIT,
+                    recurrenceType = RecurrenceType.ONE_TIME,
+                    createdAt = Instant.parse("2026-12-01T10:00:00Z"),
+                ),
+            )
+            // Next month (Jan 2027): already-posted open card bill expenses (R$ 2.194,71) + remaining due commitments (R$ 1.316,37)
+            expenseRepo.upsert(
+                Expense(
+                    id = "exp-jan-bill",
+                    occurredAt = LocalDate(2027, 1, 3),
+                    amountCents = 219_471L,
+                    categoryId = "cat-1",
+                    note = "Parcelas fatura Jan",
+                    merchant = "Cartão",
+                    paymentMethod = PaymentMethod.CREDIT,
+                    recurrenceType = RecurrenceType.ONE_TIME,
+                    createdAt = Instant.parse("2026-12-01T10:00:00Z"),
+                ),
+            )
+            scheduleRepo.upsert(
+                PaymentScheduleItem(
+                    id = "sched-jan-due",
+                    kind = ScheduleKind.SUBSCRIPTION,
+                    refId = "sub-1",
+                    dueDate = LocalDate(2027, 1, 10),
+                    amountCents = 131_637L,
+                    categoryId = "cat-1",
+                    status = ScheduleStatus.DUE,
+                    paidAt = null,
+                ),
+            )
+            scheduleRepo.upsert(
+                PaymentScheduleItem(
+                    id = "sched-feb-due",
+                    kind = ScheduleKind.SUBSCRIPTION,
+                    refId = "sub-1",
+                    dueDate = LocalDate(2027, 2, 10),
+                    amountCents = 193_849L,
+                    categoryId = "cat-1",
+                    status = ScheduleStatus.DUE,
+                    paidAt = null,
+                ),
+            )
+
+            val forecast =
+                ComputeCashFlowForecastUseCase(
+                    budgetRepository = budgetRepo,
+                    scheduleRepository = scheduleRepo,
+                    recurringExpenseRepository = recurringRepo,
+                    expenseRepository = expenseRepo,
+                    incomeRepository = incomeRepo,
+                )(
+                    fromDate = LocalDate(2026, 12, 2),
+                    monthsAhead = 3,
+                    variableBaselineCents = 300_000L,
+                )
+            val janSummary =
+                ComputeMonthlySummaryUseCase(budgetRepo, expenseRepo, scheduleRepo, incomeRepo)(
+                    yearMonth = YearMonth(2027, 1),
+                )
+
+            // Jan 2027 fixed forecast MUST include already-posted bill expenses (219_471 + 131_637 = 351_108),
+            // matching MonthlySummary.remainingTotalCents to the exact cent.
+            assertEquals(351_108L, forecast[1].expectedSpendCents)
+            assertEquals(898_892L, forecast[1].expectedFreeBalanceCents)
+            assertEquals(janSummary.remainingTotalCents, forecast[1].expectedFreeBalanceCents)
+            // Realistic forecast never drops below fixedSpend and preserves variable baseline cleanly
+            assertEquals(431_637L, forecast[1].realisticSpendCents)
+            // Feb 2027 (zero posted expenses) keeps pure commitments + variable baseline
+            assertEquals(193_849L, forecast[2].expectedSpendCents)
+            assertEquals(493_849L, forecast[2].realisticSpendCents)
+        }
 }
 
 private class FakeBudgetRepository : BudgetRepository {

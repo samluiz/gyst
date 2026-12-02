@@ -1289,6 +1289,30 @@ class DefaultOpenFinanceSyncService(
             }
         }
 
+        // 5. Repair legacy truncated synced income/refund titles (e.g. "Estorno de" -> "Estorno de pagamento")
+        val importedIncomeIds =
+            importedRecords
+                .filter { it.targetKind == "INCOME" }
+                .mapTo(mutableSetOf()) { it.targetId }
+        incomeRepository.listAll().forEach { inc ->
+            if (inc.id !in importedIncomeIds) return@forEach
+            val currentDesc = inc.description.trim()
+            if (!TRUNCATED_TRAILING_PREPOSITION_REGEX.containsMatchIn(currentDesc)) return@forEach
+            val meta = metadataByKey["${OpenFinanceEntityKind.INCOME.name}:${inc.id}"] ?: return@forEach
+            val rawDesc = meta.descriptionRaw?.takeIf(String::isNotBlank) ?: return@forEach
+            val repaired =
+                MerchantCleaner.cleanDisplayTitle(
+                    rawDescription = rawDesc,
+                    merchantName = meta.merchantName,
+                    counterpartyName = meta.counterpartyName,
+                    merchantBusinessName = meta.merchantBusinessName,
+                )
+            if (repaired.isNotBlank() && repaired != currentDesc && repaired.length > currentDesc.length) {
+                runCatching { incomeRepository.upsert(inc.copy(description = repaired)) }
+                changes++
+            }
+        }
+
         settingsRepository.setString(KEY_CLEANUP_VERSION, CURRENT_CLEANUP_VERSION)
         return changes
     }
@@ -2330,7 +2354,8 @@ class DefaultOpenFinanceSyncService(
         const val KEY_ITEM_OVERRIDES_JSON = "openfinance.item_overrides_json"
         const val KEY_IGNORED_RESERVES_JSON = "openfinance.ignored_reserves_json"
         const val KEY_CLEANUP_VERSION = "openfinance.cleanup_version"
-        const val CURRENT_CLEANUP_VERSION = "v341"
+        const val CURRENT_CLEANUP_VERSION = "v342"
+        val TRUNCATED_TRAILING_PREPOSITION_REGEX = Regex("\\b(de|da|do|das|dos|para|em)$", RegexOption.IGNORE_CASE)
         const val LOOKBACK_OVERLAP_DAYS = 10
         const val CREDIT_INSTALLMENT_LOOKBACK_DAYS = 45
         const val CREDIT_INSTALLMENT_LOOKAHEAD_DAYS = 45

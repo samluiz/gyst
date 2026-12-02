@@ -1872,6 +1872,112 @@ class OpenFinanceTest {
             assertEquals(0L, schedules.commitmentsForMonth(YearMonth(2027, 1)))
             assertEquals(33_300L, schedules.commitmentsForMonth(YearMonth(2027, 2)))
         }
+
+    @Test
+    fun v342CleanupRepairsLegacyTruncatedRefundIncomeTitle() =
+        runTest {
+            val clockEpoch = Instant.parse("2026-12-02T12:00:00Z")
+            val settings = InMemorySettingsRepository()
+            val secretStore = InMemorySecretStore()
+            val openFinanceRepo = InMemoryOpenFinanceRepository()
+            val categories = InMemoryCategoryRepository(listOf(Category("cat-other", "Outros", CategoryType.VARIABLE)))
+            val cards = InMemoryCreditCardRepository(emptyList())
+            val expenses = InMemoryExpenseRepository()
+            val incomes = InMemoryIncomeRepository()
+
+            settings.setString("openfinance.cleanup_version", "v341")
+            incomes.upsert(
+                IncomeEntry(
+                    id = "inc-estorno",
+                    receivedAt = LocalDate(2026, 12, 3),
+                    amountCents = 10_000L,
+                    description = "Estorno de",
+                    kind = IncomeKind.REFUND,
+                    createdAt = clockEpoch,
+                ),
+            )
+            openFinanceRepo.recordImportedTransaction(
+                externalId = "ext-estorno",
+                provider = OpenFinanceProviderId.PLUGGY,
+                accountId = "acc-card",
+                targetKind = "INCOME",
+                targetId = "inc-estorno",
+                importedAt = clockEpoch,
+            )
+            openFinanceRepo.upsertEntityMetadata(
+                OpenFinanceEntityMetadata(
+                    entityKind = OpenFinanceEntityKind.INCOME,
+                    entityId = "inc-estorno",
+                    externalId = "ext-estorno",
+                    institutionName = "Nubank",
+                    accountName = "gold",
+                    descriptionRaw = "Estorno de pagamento",
+                    syncedAtIso = clockEpoch.toString(),
+                ),
+            )
+
+            val provider =
+                object : OpenFinanceProvider {
+                    override val id = OpenFinanceProviderId.PLUGGY
+
+                    override suspend fun authenticate(
+                        clientId: String,
+                        clientSecret: String,
+                    ) = "key"
+
+                    override suspend fun fetchItem(
+                        apiKey: String,
+                        itemId: String,
+                    ) = OpenFinanceItemInfo(itemId, "Nubank", "UPDATED")
+
+                    override suspend fun fetchAccounts(
+                        apiKey: String,
+                        item: OpenFinanceItemInfo,
+                    ) = listOf(
+                        OpenFinanceAccount(
+                            id = "acc-card",
+                            itemId = item.itemId,
+                            institutionName = "Nubank",
+                            name = "gold",
+                            type = OpenFinanceAccountType.CREDIT,
+                        ),
+                    )
+
+                    override suspend fun fetchTransactions(
+                        apiKey: String,
+                        account: OpenFinanceAccount,
+                        fromDate: LocalDate?,
+                        toDate: LocalDate,
+                    ) = emptyList<OpenFinanceTransaction>()
+                }
+
+            var nextId = 1
+            val service =
+                DefaultOpenFinanceSyncService(
+                    provider = provider,
+                    secretStore = secretStore,
+                    settingsRepository = settings,
+                    openFinanceRepository = openFinanceRepo,
+                    categoryRepository = categories,
+                    creditCardRepository = cards,
+                    expenseRepository = expenses,
+                    incomeRepository = incomes,
+                    now = { clockEpoch },
+                    idFactory = { prefix -> "${prefix}_${nextId++}" },
+                )
+            assertTrue(
+                service.saveConfigAndDiscoverAccounts(
+                    "cid",
+                    "csec",
+                    listOf("item-nu"),
+                    autoImportWithoutReview = true,
+                    liveAutoSyncEnabled = false,
+                ),
+            )
+            assertTrue(service.syncNow())
+
+            assertEquals("Estorno de pagamento", incomes.getById("inc-estorno")?.description)
+        }
 }
 
 private class FakeOpenFinanceProvider : OpenFinanceProvider {
@@ -1981,6 +2087,7 @@ private class InMemorySettingsRepository : SettingsRepository {
 
 private class InMemoryOpenFinanceRepository : OpenFinanceRepository {
     private val records = linkedMapOf<String, OpenFinanceImportedRecord>()
+    private val metadata = linkedMapOf<String, OpenFinanceEntityMetadata>()
 
     override suspend fun listImportedExternalIds(provider: OpenFinanceProviderId): Set<String> = records.keys.toSet()
 
@@ -2012,6 +2119,17 @@ private class InMemoryOpenFinanceRepository : OpenFinanceRepository {
     ) {
         records[externalId] = OpenFinanceImportedRecord(externalId, accountId, targetKind, targetId)
     }
+
+    override suspend fun upsertEntityMetadata(metadata: OpenFinanceEntityMetadata) {
+        this.metadata["${metadata.entityKind.name}:${metadata.entityId}"] = metadata
+    }
+
+    override suspend fun listAllEntityMetadata(): List<OpenFinanceEntityMetadata> = metadata.values.toList()
+
+    override suspend fun findEntityMetadata(
+        kind: OpenFinanceEntityKind,
+        entityId: String,
+    ): OpenFinanceEntityMetadata? = metadata["${kind.name}:$entityId"]
 }
 
 private class InMemorySubscriptionRepository : SubscriptionRepository {

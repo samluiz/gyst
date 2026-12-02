@@ -867,9 +867,23 @@ private fun ExpensesSectionList(
             } else {
                 groupedExpenses.forEach { (date, dayItems) ->
                     val daySubtotal = dayItems.sumOf { it.amountCents }
+                    val allCreditItems = dayItems.isNotEmpty() && dayItems.all { it.paymentMethod == PaymentMethod.CREDIT }
+                    val hasDistinctPurchaseDate =
+                        allCreditItems &&
+                            dayItems.any { item ->
+                                val purchaseDate = metadataFor(item.id)?.purchaseDate
+                                purchaseDate != null && purchaseDate != date
+                            }
                     item(key = "day-$date") {
                         DateGroupHeaderRow(
-                            label = formatDateGroupHeader(date, s.languageCode),
+                            label =
+                                formatExpenseDateGroupHeader(
+                                    date = date,
+                                    languageCode = s.languageCode,
+                                    allCreditItems = allCreditItems,
+                                    hasDistinctPurchaseDate = hasDistinctPurchaseDate,
+                                    billDueSuffix = s.v32.billDueGroupSuffix,
+                                ),
                             subtotalText = formatBrl(daySubtotal),
                             subtotalColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1292,7 +1306,7 @@ private fun EditorialLedgerRow(
                 subtitle,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }

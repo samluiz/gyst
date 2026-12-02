@@ -234,15 +234,15 @@ class ComputeCashFlowForecastUseCase(
                 } else {
                     recurringIncomeForMonth
                 }
+            // Include already-logged expenses for every month in the horizon (not only offset == 0):
+            // under bill-due credit card accounting, next month's open bills already hold posted
+            // charges whose matching schedule items were reconciled to PAID, so omitting future
+            // actualSpent would understate next month's spend relative to MonthlySummary.
             val actualSpent =
-                if (offset == 0) {
-                    if (cycleConfig.isCustomCycle) {
-                        expenseRepository?.totalByDateRange(ymFrom, ymTo) ?: 0L
-                    } else {
-                        expenseRepository?.monthlyTotal(ym) ?: 0L
-                    }
+                if (cycleConfig.isCustomCycle) {
+                    expenseRepository?.totalByDateRange(ymFrom, ymTo) ?: 0L
                 } else {
-                    0L
+                    expenseRepository?.monthlyTotal(ym) ?: 0L
                 }
             val goalAllocation =
                 if (safeGoalBps > 0L && recurringIncomeForMonth > 0L) {
@@ -251,17 +251,13 @@ class ComputeCashFlowForecastUseCase(
                     0L
                 }
             val fixedSpend =
-                if (offset == 0 && actualSpent > 0L) {
+                if (actualSpent > 0L) {
                     maxOf(actualSpent, recurring) + commitments + goalAllocation
                 } else {
                     commitments + recurring + goalAllocation
                 }
             val realisticSpend =
-                if (offset == 0) {
-                    maxOf(actualSpent, recurring + safeVariableBaseline) + commitments + goalAllocation
-                } else {
-                    commitments + recurring + safeVariableBaseline + goalAllocation
-                }
+                maxOf(actualSpent, recurring + safeVariableBaseline) + commitments + goalAllocation
             ForecastMonth(
                 yearMonth = ym,
                 incomeCents = income,

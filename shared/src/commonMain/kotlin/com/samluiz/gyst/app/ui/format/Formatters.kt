@@ -89,6 +89,22 @@ internal fun formatDateGroupHeader(
     }
 }
 
+internal fun formatExpenseDateGroupHeader(
+    date: LocalDate,
+    languageCode: String,
+    allCreditItems: Boolean,
+    hasDistinctPurchaseDate: Boolean,
+    billDueSuffix: String,
+): String {
+    val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+    val isBillDueGroup = allCreditItems && (hasDistinctPurchaseDate || date > today)
+    if (isBillDueGroup) {
+        val concreteDate = formatLocalDateShort(date, languageCode, includeYear = date.year != today.year)
+        return "$concreteDate • $billDueSuffix"
+    }
+    return formatDateGroupHeader(date, languageCode)
+}
+
 internal fun formatInstantHuman(
     iso: String,
     languageCode: String,
