@@ -68,6 +68,7 @@ private val sharedModule =
                 subscriptionRepository = get(),
                 installmentRepository = get(),
                 savingsRepository = get(),
+                createInstallmentPlanUseCase = get(),
             )
         }
         single<AiProviderClient> { OpenAiCompatibleProviderClient() }
@@ -172,6 +173,7 @@ private val sharedModule =
                 computeCashFlowForecastUseCase = get(),
                 handleMonthRolloverUseCase = get(),
                 savingsRepository = get(),
+                openFinanceRepository = get(),
             )
         }
     }

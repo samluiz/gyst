@@ -60,6 +60,35 @@ internal fun formatLocalDateHuman(
     return locale.absoluteDate(date)
 }
 
+internal fun formatLocalDateShort(
+    date: LocalDate,
+    languageCode: String,
+    includeYear: Boolean = false,
+): String {
+    val month = monthShortName(date.month.ordinal + 1, languageCode)
+    val isPt = languageCode.lowercase().startsWith("pt")
+    return if (isPt) {
+        if (includeYear) "${pad2(date.day)} $month ${date.year}" else "${pad2(date.day)} $month"
+    } else {
+        if (includeYear) "$month ${date.day}, ${date.year}" else "$month ${date.day}"
+    }
+}
+
+internal fun formatDateGroupHeader(
+    date: LocalDate,
+    languageCode: String,
+): String {
+    val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+    val diff = date.toEpochDays() - today.toEpochDays()
+    val locale = dateLocale(languageCode)
+    return when (diff) {
+        0L -> locale.today
+        -1L -> locale.yesterday
+        1L -> locale.tomorrow
+        else -> formatLocalDateShort(date, languageCode, includeYear = date.year != today.year)
+    }
+}
+
 internal fun formatInstantHuman(
     iso: String,
     languageCode: String,

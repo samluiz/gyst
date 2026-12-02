@@ -299,10 +299,24 @@ class PluggyOpenFinanceClient(
                         ?: return@mapNotNull null
                 if (balanceCents <= 0L) return@mapNotNull null
                 val grossCents = obj["amount"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+                val profitCents = obj["amountProfit"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+                val taxesCents = obj["taxes"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
                 val dueDate =
                     obj["dueDate"]?.asPrimitiveOrNull()?.contentOrNull
                         ?.takeIf { it.length >= 10 }
                         ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
+                val rawRate = obj["rate"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+                val rawRateType = obj["rateType"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+                val rawFixedAnnual = obj["fixedAnnualRate"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+                val rawAnnual = obj["annualRate"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+                val rateDisplay =
+                    when {
+                        rawRate != null && rawRateType != null -> "$rawRate% $rawRateType"
+                        rawFixedAnnual != null -> "$rawFixedAnnual% a.a."
+                        rawRate != null -> "$rawRate%"
+                        rawAnnual != null -> "$rawAnnual% (12m)"
+                        else -> null
+                    }
                 OpenFinanceInvestment(
                     id = invId,
                     itemId = item.itemId,
@@ -312,8 +326,14 @@ class PluggyOpenFinanceClient(
                     subtype = obj["subtype"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank),
                     balanceCents = balanceCents,
                     grossAmountCents = grossCents,
+                    profitCents = profitCents,
+                    taxesCents = taxesCents,
                     currencyCode = obj["currencyCode"]?.asPrimitiveOrNull()?.contentOrNull ?: "BRL",
                     dueDate = dueDate,
+                    code = obj["code"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank),
+                    isin = obj["isin"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank),
+                    issuer = obj["issuer"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank),
+                    rateDisplay = rateDisplay,
                 )
             }
         }.getOrElse { error ->
@@ -396,17 +416,53 @@ class PluggyOpenFinanceClient(
             }
 
         val merchantObj = obj["merchant"]?.asObjectOrNull()
+        val merchantName = merchantObj?.get("name")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+        val merchantBusinessName = merchantObj?.get("businessName")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+        val merchantCnpj = merchantObj?.get("cnpj")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+        val merchantCnae = merchantObj?.get("cnae")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+        val descriptionRaw = obj["descriptionRaw"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
         val description =
             obj["description"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
-                ?: merchantObj?.get("name")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
-                ?: obj["descriptionRaw"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+                ?: merchantName
+                ?: descriptionRaw
                 ?: account.name
         val category =
             obj["category"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
                 ?: merchantObj?.get("category")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+        val operationType = obj["operationType"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+
+        val paymentData = obj["paymentData"]?.asObjectOrNull()
+        val partyObj =
+            if (direction == OpenFinanceDirection.DEBIT) {
+                paymentData?.get("receiver")?.asObjectOrNull() ?: paymentData?.get("payer")?.asObjectOrNull()
+            } else {
+                paymentData?.get("payer")?.asObjectOrNull() ?: paymentData?.get("receiver")?.asObjectOrNull()
+            }
+        val counterpartyName = partyObj?.get("name")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+        val docElement = partyObj?.get("documentNumber")
+        val counterpartyDocument =
+            docElement?.asObjectOrNull()?.get("value")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+                ?: docElement?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+        val counterpartyBank =
+            listOfNotNull(
+                partyObj?.get("routingNumber")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank),
+                partyObj?.get("branchNumber")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)?.let { "Ag $it" },
+                partyObj?.get("accountNumber")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)?.let { "Cc $it" },
+            ).joinToString(" • ").takeIf(String::isNotBlank)
+
         val creditMeta = obj["creditCardMetadata"]?.asObjectOrNull()
         val installmentNumber = creditMeta?.get("installmentNumber")?.asPrimitiveOrNull()?.intOrNull
         val totalInstallments = creditMeta?.get("totalInstallments")?.asPrimitiveOrNull()?.intOrNull
+        val cardLastDigits = creditMeta?.get("cardNumber")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+        val totalPurchaseCents =
+            creditMeta?.get("totalAmount")?.asPrimitiveOrNull()?.contentOrNull
+                ?.let(::parseExactJsonDecimalToCents)
+                ?.let(::abs)
+        val purchaseDate =
+            creditMeta?.get("purchaseDate")?.asPrimitiveOrNull()?.contentOrNull
+                ?.takeIf { it.length >= 10 }
+                ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
+        val billId = creditMeta?.get("billId")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
         val status = obj["status"]?.asPrimitiveOrNull()?.contentOrNull?.ifBlank { "POSTED" } ?: "POSTED"
 
         return OpenFinanceTransaction(
@@ -423,6 +479,19 @@ class PluggyOpenFinanceClient(
             providerCategory = category,
             installmentNumber = installmentNumber,
             totalInstallments = totalInstallments,
+            descriptionRaw = descriptionRaw ?: description,
+            operationType = operationType,
+            merchantName = merchantName,
+            merchantBusinessName = merchantBusinessName,
+            merchantCnpj = merchantCnpj,
+            merchantCnae = merchantCnae,
+            counterpartyName = counterpartyName,
+            counterpartyDocument = counterpartyDocument,
+            counterpartyBank = counterpartyBank,
+            cardLastDigits = cardLastDigits,
+            totalPurchaseCents = totalPurchaseCents,
+            purchaseDate = purchaseDate,
+            billId = billId,
         )
     }
 

@@ -1,7 +1,11 @@
 package com.samluiz.gyst.data.repository
 
+import com.samluiz.gyst.db.Open_finance_entity_metadata
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityMetadata
 import com.samluiz.gyst.domain.openfinance.OpenFinanceProviderId
 import com.samluiz.gyst.domain.openfinance.OpenFinanceRepository
+import kotlinx.datetime.LocalDate
 import kotlin.time.Instant
 
 class SqlOpenFinanceRepository(
@@ -13,6 +17,14 @@ class SqlOpenFinanceRepository(
                 .selectOpenFinanceImportedIdsByProvider(provider.wireId)
                 .executeAsList()
                 .toSet()
+        }
+
+    override suspend fun listImportedTargetsByProvider(provider: OpenFinanceProviderId): Map<String, Pair<String, String>> =
+        holder.withDatabase { db ->
+            db.financeQueries
+                .selectOpenFinanceImportedTargetsByProvider(provider.wireId)
+                .executeAsList()
+                .associate { row -> row.external_id to (row.target_kind to row.target_id) }
         }
 
     override suspend fun recordImportedTransaction(
@@ -35,11 +47,66 @@ class SqlOpenFinanceRepository(
         }
     }
 
+    override suspend fun upsertEntityMetadata(metadata: OpenFinanceEntityMetadata) {
+        holder.withDatabase { db ->
+            db.financeQueries.upsertOpenFinanceEntityMetadata(
+                entity_kind = metadata.entityKind.name,
+                entity_id = metadata.entityId,
+                external_id = metadata.externalId,
+                institution_name = metadata.institutionName,
+                account_name = metadata.accountName,
+                account_number = metadata.accountNumber,
+                operation_type = metadata.operationType,
+                description_raw = metadata.descriptionRaw,
+                provider_category = metadata.providerCategory,
+                merchant_name = metadata.merchantName,
+                merchant_business_name = metadata.merchantBusinessName,
+                merchant_cnpj = metadata.merchantCnpj,
+                merchant_cnae = metadata.merchantCnae,
+                counterparty_name = metadata.counterpartyName,
+                counterparty_document = metadata.counterpartyDocument,
+                counterparty_bank = metadata.counterpartyBank,
+                card_last_digits = metadata.cardLastDigits,
+                installment_number = metadata.installmentNumber?.toLong(),
+                total_installments = metadata.totalInstallments?.toLong(),
+                total_purchase_cents = metadata.totalPurchaseCents,
+                purchase_date = metadata.purchaseDate?.toString(),
+                bill_id = metadata.billId,
+                investment_code = metadata.investmentCode,
+                investment_isin = metadata.investmentIsin,
+                investment_issuer = metadata.investmentIssuer,
+                investment_rate = metadata.investmentRate,
+                investment_gross_cents = metadata.investmentGrossCents,
+                investment_profit_cents = metadata.investmentProfitCents,
+                investment_taxes_cents = metadata.investmentTaxesCents,
+                investment_due_date = metadata.investmentDueDate?.toString(),
+                synced_at = metadata.syncedAtIso,
+            )
+        }
+    }
+
+    override suspend fun listAllEntityMetadata(): List<OpenFinanceEntityMetadata> =
+        holder.withDatabase { db ->
+            db.financeQueries.selectAllOpenFinanceEntityMetadata().executeAsList().map(::mapMetadataRow)
+        }
+
+    override suspend fun findEntityMetadata(
+        kind: OpenFinanceEntityKind,
+        entityId: String,
+    ): OpenFinanceEntityMetadata? =
+        holder.withDatabase { db ->
+            db.financeQueries
+                .selectOpenFinanceEntityMetadata(kind.name, entityId)
+                .executeAsOneOrNull()
+                ?.let(::mapMetadataRow)
+        }
+
     override suspend fun clearLedgerForOpenFinanceRebuild() {
         holder.withDatabase { db ->
             val q = db.financeQueries
             db.transaction {
                 q.deleteAllOpenFinanceImportedTx()
+                q.deleteOpenFinanceEntityMetadataByKinds()
                 q.deleteAllExpenseOrigins()
                 q.deleteAllExpenses()
                 q.deleteAllIncomeEntries()
@@ -48,4 +115,39 @@ class SqlOpenFinanceRepository(
             }
         }
     }
+
+    private fun mapMetadataRow(row: Open_finance_entity_metadata): OpenFinanceEntityMetadata =
+        OpenFinanceEntityMetadata(
+            entityKind = runCatching { OpenFinanceEntityKind.valueOf(row.entity_kind) }.getOrDefault(OpenFinanceEntityKind.EXPENSE),
+            entityId = row.entity_id,
+            externalId = row.external_id,
+            institutionName = row.institution_name,
+            accountName = row.account_name,
+            accountNumber = row.account_number,
+            operationType = row.operation_type,
+            descriptionRaw = row.description_raw,
+            providerCategory = row.provider_category,
+            merchantName = row.merchant_name,
+            merchantBusinessName = row.merchant_business_name,
+            merchantCnpj = row.merchant_cnpj,
+            merchantCnae = row.merchant_cnae,
+            counterpartyName = row.counterparty_name,
+            counterpartyDocument = row.counterparty_document,
+            counterpartyBank = row.counterparty_bank,
+            cardLastDigits = row.card_last_digits,
+            installmentNumber = row.installment_number?.toInt(),
+            totalInstallments = row.total_installments?.toInt(),
+            totalPurchaseCents = row.total_purchase_cents,
+            purchaseDate = row.purchase_date?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+            billId = row.bill_id,
+            investmentCode = row.investment_code,
+            investmentIsin = row.investment_isin,
+            investmentIssuer = row.investment_issuer,
+            investmentRate = row.investment_rate,
+            investmentGrossCents = row.investment_gross_cents,
+            investmentProfitCents = row.investment_profit_cents,
+            investmentTaxesCents = row.investment_taxes_cents,
+            investmentDueDate = row.investment_due_date?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+            syncedAtIso = row.synced_at,
+        )
 }

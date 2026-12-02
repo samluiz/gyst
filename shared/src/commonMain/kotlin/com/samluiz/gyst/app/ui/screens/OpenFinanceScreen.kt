@@ -66,6 +66,7 @@ internal fun OpenFinanceRoute(
     onSyncNow: () -> Unit,
     onSyncFullHistory: () -> Unit,
     onRebuildFromOpenFinance: () -> Unit,
+    onReclassifyHistorical: () -> Unit = {},
     onSetItemBrand: (String, String?, String?) -> Unit = { _, _, _ -> },
     onImportCompleted: () -> Unit,
 ) {
@@ -103,6 +104,7 @@ internal fun OpenFinanceRoute(
         onSyncNow = onSyncNow,
         onSyncFullHistory = onSyncFullHistory,
         onRebuildFromOpenFinance = onRebuildFromOpenFinance,
+        onReclassifyHistorical = onReclassifyHistorical,
         onClearCredentials = { scope.launch { service.clearCredentials() } },
         onToggleReviewItem = service::toggleReviewItem,
         onSetAllReviewSelected = service::setAllReviewItemsSelected,
@@ -136,6 +138,7 @@ private fun OpenFinanceScreen(
     onSyncNow: () -> Unit,
     onSyncFullHistory: () -> Unit,
     onRebuildFromOpenFinance: () -> Unit,
+    onReclassifyHistorical: () -> Unit,
     onClearCredentials: () -> Unit,
     onToggleReviewItem: (String) -> Unit,
     onSetAllReviewSelected: (Boolean) -> Unit,
@@ -270,9 +273,10 @@ private fun OpenFinanceScreen(
                     )
                     if (config.isConfigured) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             CompactPrimaryButton(
                                 text = of.syncFullHistory,
@@ -280,8 +284,15 @@ private fun OpenFinanceScreen(
                                 compact = true,
                                 subtle = true,
                                 squared = true,
-                                modifier = Modifier.weight(1f),
                                 onClick = onSyncFullHistory,
+                            )
+                            CompactPrimaryButton(
+                                text = s.v32.reclassifyHistory,
+                                enabled = !state.isSyncing && !state.isConnecting,
+                                compact = true,
+                                subtle = true,
+                                squared = true,
+                                onClick = onReclassifyHistorical,
                             )
                         }
                         CompactPrimaryButton(

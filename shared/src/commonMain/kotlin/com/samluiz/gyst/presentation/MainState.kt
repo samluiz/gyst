@@ -2,6 +2,8 @@ package com.samluiz.gyst.presentation
 
 import com.samluiz.gyst.domain.model.*
 import com.samluiz.gyst.domain.openfinance.LedgerMode
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityMetadata
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncState
 import com.samluiz.gyst.domain.service.AdvisorState
 import com.samluiz.gyst.domain.service.AppUpdateState
@@ -58,7 +60,9 @@ data class MainState(
     val dailyBurnSeries: List<DailyBurnSample> = emptyList(),
     val detectedInstallments: List<DetectedOpenFinanceInstallment> = emptyList(),
     val detectedRecurringBills: List<DetectedRecurringBill> = emptyList(),
+    val predictedUpcomingBills: List<DetectedRecurringBill> = emptyList(),
     val openCardBills: List<OpenCardBillSummary> = emptyList(),
+    val entityMetadata: Map<String, OpenFinanceEntityMetadata> = emptyMap(),
     val recentHistorySummaries: List<MonthlySummary> = emptyList(),
     val bulkRecategorizePrompt: BulkRecategorizePrompt? = null,
     val expensesPage: Long = 0,
@@ -83,4 +87,9 @@ data class MainState(
     val infoMessage: String? = null,
     val errorMessage: String? = null,
     val isLoading: Boolean = true,
-)
+) {
+    fun metadataFor(
+        kind: OpenFinanceEntityKind,
+        entityId: String,
+    ): OpenFinanceEntityMetadata? = entityMetadata["${kind.name}:$entityId"]
+}

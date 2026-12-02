@@ -566,8 +566,10 @@ private fun FinancialCycleCard(
     val c = s.v31
     var customDayText by remember(cycleConfig.customDay) { mutableStateOf(cycleConfig.customDay.toString()) }
     val (cycleStart, cycleEnd) = remember(currentMonth, cycleConfig) { FinancialCycle.bounds(currentMonth, cycleConfig) }
+    val crossYear = cycleStart.year != cycleEnd.year
     val rangePreview =
-        "${formatLocalDateHuman(cycleStart, s.languageCode)} – ${formatLocalDateHuman(cycleEnd, s.languageCode)}"
+        "${formatLocalDateShort(cycleStart, s.languageCode, includeYear = crossYear)} – " +
+            formatLocalDateShort(cycleEnd, s.languageCode, includeYear = crossYear)
 
     PanelCard(
         title = c.cycleSectionTitle,

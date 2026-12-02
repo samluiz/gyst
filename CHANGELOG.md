@@ -2,6 +2,25 @@
 
 All notable changes are documented here. Versions follow Semantic Versioning.
 
+## [3.2.0] - 2026-12-01
+
+### Added
+
+- **Universal Open Finance Detail Inspector (`TransactionDetailSheet`):** tap any expense, income, installment, or investment/reserve to inspect full institution metadata returned by Pluggy Open Finance (`paymentData` counterparty name, masked CPF/CNPJ, bank; `merchant` trade name, Razão Social, CNPJ, CNAE; `creditCardMetadata` card last 4 digits, installment `k/N`, total purchase amount, purchase date; `operationType`, `providerCategory`, raw bank description; and investment `code`, `ISIN`, `issuer`, yield/rate, gross amount, profit, taxes, and maturity date), complete with 1-tap quick category switching and 1-tap goal linking.
+- **SQLDelight Schema v12 (`11.sqm`):** adds `open_finance_entity_metadata` and automatically backfills rich Pluggy details onto existing imported transactions during the next sync without requiring a ledger rebuild.
+- **Editorial Redesign of `Expenses` Tab:** removes the legacy outer card frame in favor of a canvas-first Swiss-Editorial layout with an equal-width 4-tab underline bar (`Despesas | Receitas | Fixos | Parcelas`), top cycle summary & inline search bar, color-coded category dots, date-grouped timeline (`Hoje`, `Ontem`, `29 nov`) with daily subtotals, installment progress bars, and a 1-tap **Reclassify history** (`Reclassificar histórico`) action.
+- **Zero-Manual Open Finance Intelligence:**
+  - Automatically cleans raw bank prefixes (`Compra no débito|`, `Transferência enviada pelo Pix|`, leading terminal numbers, repeated merchant tokens) and categorizes Brazilian merchants via `BrazilianMerchantBrain` with a safe `Outros` fallback.
+  - Auto-tracks detected active credit card installments during auto-import sync (zero manual clicks needed).
+  - Predictive `Upcoming bills` (`Próximas cobranças`) automatically surfaces expected recurring bills from trailing cycles alongside tracked commitments and bank-scheduled debits, and hides the manual `Paid` (`Pago`) button in Open Finance mode where bank sync reconciles payments automatically.
+
+### Fixed
+
+- Fixed header & profile financial cycle ranges showing relative phrases like `"Há 4 dias – 29 dez 2026"` by formatting exact short calendar dates (`"27 nov – 29 dez"`).
+- Fixed Android status bar and navigation bar icon contrast on light themes (`Paper Editorial` and `Matcha Sage`) when the device OS is in Dark Mode.
+- Fixed vertical 1-character wrapping in the detected installments banner on narrow phones by stacking actions cleanly below the text.
+- Automatically cleans up stale future-dated posted expenses (e.g. `Pagamento agendado — Amanhã`) imported prior to `v3.1.0`.
+
 ## [3.1.0] - 2026-12-01
 
 ### Added

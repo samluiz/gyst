@@ -74,8 +74,59 @@ data class OpenFinanceInvestment(
     val subtype: String? = null,
     val balanceCents: Long,
     val grossAmountCents: Long? = null,
+    val profitCents: Long? = null,
+    val taxesCents: Long? = null,
     val currencyCode: String = "BRL",
     val dueDate: LocalDate? = null,
+    val code: String? = null,
+    val isin: String? = null,
+    val issuer: String? = null,
+    val rateDisplay: String? = null,
+)
+
+enum class OpenFinanceEntityKind {
+    EXPENSE,
+    INCOME,
+    INSTALLMENT,
+    RESERVE,
+}
+
+/**
+ * Rich institution-provided Open Finance metadata attached to any expense, income, installment,
+ * or investment/reserve so the user can inspect full counterparty, merchant, card, and asset details.
+ */
+data class OpenFinanceEntityMetadata(
+    val entityKind: OpenFinanceEntityKind,
+    val entityId: String,
+    val externalId: String? = null,
+    val institutionName: String? = null,
+    val accountName: String? = null,
+    val accountNumber: String? = null,
+    val operationType: String? = null,
+    val descriptionRaw: String? = null,
+    val providerCategory: String? = null,
+    val merchantName: String? = null,
+    val merchantBusinessName: String? = null,
+    val merchantCnpj: String? = null,
+    val merchantCnae: String? = null,
+    val counterpartyName: String? = null,
+    val counterpartyDocument: String? = null,
+    val counterpartyBank: String? = null,
+    val cardLastDigits: String? = null,
+    val installmentNumber: Int? = null,
+    val totalInstallments: Int? = null,
+    val totalPurchaseCents: Long? = null,
+    val purchaseDate: LocalDate? = null,
+    val billId: String? = null,
+    val investmentCode: String? = null,
+    val investmentIsin: String? = null,
+    val investmentIssuer: String? = null,
+    val investmentRate: String? = null,
+    val investmentGrossCents: Long? = null,
+    val investmentProfitCents: Long? = null,
+    val investmentTaxesCents: Long? = null,
+    val investmentDueDate: LocalDate? = null,
+    val syncedAtIso: String = "",
 )
 
 data class OpenFinanceCreditBill(
@@ -110,6 +161,19 @@ data class OpenFinanceTransaction(
     val providerCategory: String? = null,
     val installmentNumber: Int? = null,
     val totalInstallments: Int? = null,
+    val descriptionRaw: String? = null,
+    val operationType: String? = null,
+    val merchantName: String? = null,
+    val merchantBusinessName: String? = null,
+    val merchantCnpj: String? = null,
+    val merchantCnae: String? = null,
+    val counterpartyName: String? = null,
+    val counterpartyDocument: String? = null,
+    val counterpartyBank: String? = null,
+    val cardLastDigits: String? = null,
+    val totalPurchaseCents: Long? = null,
+    val purchaseDate: LocalDate? = null,
+    val billId: String? = null,
 )
 
 data class OpenFinanceConfig(

@@ -5,6 +5,7 @@ import com.samluiz.gyst.domain.model.CreditCard
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.IncomeKind
+import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.RecurrenceType
 import com.samluiz.gyst.domain.model.ReserveKind
@@ -14,10 +15,13 @@ import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.normalizeTransactionText
 import com.samluiz.gyst.domain.openfinance.BrazilianBankBrand
+import com.samluiz.gyst.domain.openfinance.BrazilianMerchantBrain
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import com.samluiz.gyst.domain.openfinance.OpenFinanceConfig
 import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBill
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityMetadata
 import com.samluiz.gyst.domain.openfinance.OpenFinanceErrorCode
 import com.samluiz.gyst.domain.openfinance.OpenFinanceInvestment
 import com.samluiz.gyst.domain.openfinance.OpenFinanceItemInfo
@@ -28,6 +32,7 @@ import com.samluiz.gyst.domain.openfinance.OpenFinanceReviewItem
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncState
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncSummary
+import com.samluiz.gyst.domain.openfinance.OpenFinanceTransaction
 import com.samluiz.gyst.domain.openfinance.OpenFinanceTransactionMapper
 import com.samluiz.gyst.domain.openfinance.parseOpenFinanceItemIds
 import com.samluiz.gyst.domain.repository.CategoryRepository
@@ -40,6 +45,8 @@ import com.samluiz.gyst.domain.repository.ScheduleRepository
 import com.samluiz.gyst.domain.repository.SettingsRepository
 import com.samluiz.gyst.domain.repository.SubscriptionRepository
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
+import com.samluiz.gyst.domain.usecase.CreateInstallmentPlanUseCase
+import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
 import com.samluiz.gyst.domain.usecase.id
 import com.samluiz.gyst.domain.usecase.monthBounds
 import com.samluiz.gyst.logging.AppLogger
@@ -73,6 +80,7 @@ class DefaultOpenFinanceSyncService(
     private val subscriptionRepository: SubscriptionRepository? = null,
     private val installmentRepository: InstallmentRepository? = null,
     private val savingsRepository: SavingsRepository? = null,
+    private val createInstallmentPlanUseCase: CreateInstallmentPlanUseCase? = null,
     private val now: () -> Instant = { Clock.System.now() },
     private val idFactory: (String) -> String = ::id,
 ) : OpenFinanceSyncService {
@@ -513,6 +521,19 @@ class DefaultOpenFinanceSyncService(
                     }
 
                 val accountsById = enabledAccounts.associateBy { it.id }
+                val syncedAt = now()
+                val syncedAtIso = syncedAt.toString()
+
+                // Backfill rich Pluggy metadata for already-imported expenses/incomes & clean stale future debits
+                val importedTargets = openFinanceRepository.listImportedTargetsByProvider(provider.id)
+                backfillMetadataAndCleanFutureDebits(
+                    rawTransactions = rawTransactions,
+                    accountsById = accountsById,
+                    importedTargets = importedTargets,
+                    today = today,
+                    syncedAtIso = syncedAtIso,
+                )
+
                 val upcomingScheduled =
                     OpenFinanceTransactionMapper.extractUpcomingScheduledDebits(
                         transactions = rawTransactions,
@@ -524,7 +545,7 @@ class DefaultOpenFinanceSyncService(
                         transactions = rawTransactions,
                         existingPlans = existingInstallments,
                         accountsById = accountsById,
-                        fallbackCategoryId = categories.firstOrNull()?.id,
+                        fallbackCategoryId = BrazilianMerchantBrain.pickSafeFallbackCategoryId(categories),
                         currentMonth = YearMonth.fromDate(today),
                     )
                 val reviewItems =
@@ -541,12 +562,17 @@ class DefaultOpenFinanceSyncService(
                         today = today,
                     )
 
-                val syncedAt = now()
-                val syncedAtIso = syncedAt.toString()
                 settingsRepository.setString(KEY_LAST_SYNCED_AT, syncedAtIso)
 
                 if (config.autoImportWithoutReview) {
-                    val summary = persistReviewItems(reviewItems, syncedAt)
+                    val summary = persistReviewItems(reviewItems, syncedAt, accountsById)
+                    val autoTrackedInstallments =
+                        autoTrackDetectedInstallments(
+                            candidates = detectedInstallments,
+                            rawTransactions = rawTransactions,
+                            accountsById = accountsById,
+                            syncedAtIso = syncedAtIso,
+                        )
                     mutableState.update {
                         it.copy(
                             items = resolvedItems,
@@ -554,7 +580,7 @@ class DefaultOpenFinanceSyncService(
                             investments = refreshedInvestments,
                             creditBills = refreshedBills,
                             upcomingScheduledDebits = upcomingScheduled,
-                            detectedInstallments = detectedInstallments,
+                            detectedInstallments = if (autoTrackedInstallments > 0) emptyList() else detectedInstallments,
                             pendingReview = emptyList(),
                             isSyncing = false,
                             lastSyncedAtIso = syncedAtIso,
@@ -563,7 +589,11 @@ class DefaultOpenFinanceSyncService(
                             lastErrorDetail = null,
                         )
                     }
-                    if (summary.importedExpenses + summary.importedIncomes > 0 || refreshedInvestments.isNotEmpty()) {
+                    if (
+                        summary.importedExpenses + summary.importedIncomes > 0 ||
+                        refreshedInvestments.isNotEmpty() ||
+                        autoTrackedInstallments > 0
+                    ) {
                         mutableImportRevision.update { it + 1L }
                     }
                 } else {
@@ -669,7 +699,8 @@ class DefaultOpenFinanceSyncService(
             val items = mutableState.value.pendingReview
             if (items.isEmpty()) return@withLock false
             val importedAt = now()
-            val summary = persistReviewItems(items, importedAt)
+            val accountsById = mutableState.value.accounts.associateBy { it.id }
+            val summary = persistReviewItems(items, importedAt, accountsById)
             mutableState.update {
                 it.copy(
                     pendingReview = emptyList(),
@@ -691,8 +722,9 @@ class DefaultOpenFinanceSyncService(
     private suspend fun persistReviewItems(
         items: List<OpenFinanceReviewItem>,
         importedAt: Instant,
+        accountsById: Map<String, OpenFinanceAccount> = emptyMap(),
     ): OpenFinanceSyncSummary {
-        val fallbackCategoryId = categoryRepository.list().firstOrNull()?.id
+        val fallbackCategoryId = BrazilianMerchantBrain.pickSafeFallbackCategoryId(categoryRepository.list())
         var importedExpenses = 0
         var importedIncomes = 0
         var skippedDuplicates = 0
@@ -710,6 +742,7 @@ class DefaultOpenFinanceSyncService(
                 return@forEach
             }
             val tx = item.transaction
+            val account = accountsById[tx.accountId]
             when (item.kind) {
                 StatementRowKind.EXPENSE -> {
                     val categoryId = item.categoryId ?: fallbackCategoryId ?: return@forEach
@@ -722,7 +755,7 @@ class DefaultOpenFinanceSyncService(
                             amountCents = tx.amountCents,
                             categoryId = categoryId,
                             note = tx.description,
-                            merchant = tx.description,
+                            merchant = tx.merchantName ?: tx.description,
                             paymentMethod = item.paymentMethod,
                             recurrenceType = RecurrenceType.ONE_TIME,
                             createdAt = importedAt,
@@ -741,6 +774,14 @@ class DefaultOpenFinanceSyncService(
                         targetKind = "EXPENSE",
                         targetId = expenseId,
                         importedAt = importedAt,
+                    )
+                    openFinanceRepository.upsertEntityMetadata(
+                        tx.toEntityMetadata(
+                            kind = OpenFinanceEntityKind.EXPENSE,
+                            entityId = expenseId,
+                            account = account,
+                            syncedAtIso = importedAt.toString(),
+                        ),
                     )
                     importedExpenses++
                 }
@@ -764,6 +805,14 @@ class DefaultOpenFinanceSyncService(
                         targetId = incomeId,
                         importedAt = importedAt,
                     )
+                    openFinanceRepository.upsertEntityMetadata(
+                        tx.toEntityMetadata(
+                            kind = OpenFinanceEntityKind.INCOME,
+                            entityId = incomeId,
+                            account = account,
+                            syncedAtIso = importedAt.toString(),
+                        ),
+                    )
                     importedIncomes++
                 }
             }
@@ -779,6 +828,123 @@ class DefaultOpenFinanceSyncService(
             syncedAtIso = importedAt.toString(),
         )
     }
+
+    private suspend fun backfillMetadataAndCleanFutureDebits(
+        rawTransactions: List<OpenFinanceTransaction>,
+        accountsById: Map<String, OpenFinanceAccount>,
+        importedTargets: Map<String, Pair<String, String>>,
+        today: LocalDate,
+        syncedAtIso: String,
+    ) {
+        if (importedTargets.isEmpty()) return
+        rawTransactions.forEach { tx ->
+            val target = importedTargets[tx.externalId] ?: return@forEach
+            val (targetKind, targetId) = target
+            if (tx.date > today && targetKind == "EXPENSE") {
+                // Clean stale future-dated scheduled debits imported in earlier versions
+                runCatching { expenseRepository.delete(targetId) }
+                return@forEach
+            }
+            val kind =
+                when (targetKind) {
+                    "INCOME" -> OpenFinanceEntityKind.INCOME
+                    else -> OpenFinanceEntityKind.EXPENSE
+                }
+            runCatching {
+                openFinanceRepository.upsertEntityMetadata(
+                    tx.toEntityMetadata(
+                        kind = kind,
+                        entityId = targetId,
+                        account = accountsById[tx.accountId],
+                        syncedAtIso = syncedAtIso,
+                    ),
+                )
+            }
+        }
+    }
+
+    private suspend fun autoTrackDetectedInstallments(
+        candidates: List<DetectedOpenFinanceInstallment>,
+        rawTransactions: List<OpenFinanceTransaction>,
+        accountsById: Map<String, OpenFinanceAccount>,
+        syncedAtIso: String,
+    ): Int {
+        val useCase = createInstallmentPlanUseCase ?: return 0
+        if (candidates.isEmpty()) return 0
+        var added = 0
+        candidates.forEach { candidate ->
+            runCatching {
+                val planId = idFactory("inst")
+                val totalCents = candidate.monthlyAmountCents * candidate.totalInstallments.toLong()
+                useCase(
+                    InstallmentPlan(
+                        id = planId,
+                        name = candidate.name.take(80),
+                        totalInstallments = candidate.totalInstallments,
+                        totalAmountCents = totalCents,
+                        monthlyAmountCents = candidate.monthlyAmountCents,
+                        startYearMonth = candidate.startYearMonth,
+                        endYearMonth = candidate.endYearMonth,
+                        categoryId = candidate.categoryId,
+                        active = true,
+                    ),
+                )
+                val matchingTx =
+                    rawTransactions.firstOrNull { tx ->
+                        tx.accountType == OpenFinanceAccountType.CREDIT &&
+                            tx.amountCents == candidate.monthlyAmountCents &&
+                            (
+                                tx.totalInstallments == candidate.totalInstallments ||
+                                    normalizeTransactionText(tx.description).contains(normalizeTransactionText(candidate.name))
+                            )
+                    }
+                if (matchingTx != null) {
+                    openFinanceRepository.upsertEntityMetadata(
+                        matchingTx.toEntityMetadata(
+                            kind = OpenFinanceEntityKind.INSTALLMENT,
+                            entityId = planId,
+                            account = accountsById[matchingTx.accountId],
+                            syncedAtIso = syncedAtIso,
+                        ),
+                    )
+                }
+                added++
+            }
+        }
+        return added
+    }
+
+    private fun OpenFinanceTransaction.toEntityMetadata(
+        kind: OpenFinanceEntityKind,
+        entityId: String,
+        account: OpenFinanceAccount?,
+        syncedAtIso: String,
+    ): OpenFinanceEntityMetadata =
+        OpenFinanceEntityMetadata(
+            entityKind = kind,
+            entityId = entityId,
+            externalId = externalId,
+            institutionName = institutionName,
+            accountName = account?.name,
+            accountNumber = account?.number,
+            operationType = operationType,
+            descriptionRaw = descriptionRaw ?: description,
+            providerCategory = providerCategory,
+            merchantName = merchantName,
+            merchantBusinessName = merchantBusinessName,
+            merchantCnpj = merchantCnpj,
+            merchantCnae = merchantCnae,
+            counterpartyName = counterpartyName,
+            counterpartyDocument = counterpartyDocument,
+            counterpartyBank = counterpartyBank,
+            cardLastDigits = cardLastDigits,
+            installmentNumber = installmentNumber,
+            totalInstallments = totalInstallments,
+            totalPurchaseCents = totalPurchaseCents,
+            purchaseDate = purchaseDate,
+            billId = billId,
+            syncedAtIso = syncedAtIso,
+        )
 
     private suspend fun obtainApiKey(
         clientId: String,
@@ -900,9 +1066,10 @@ class DefaultOpenFinanceSyncService(
                     "FIXED_INCOME", "MUTUAL_FUND", "EQUITY", "ETF", "COE", "SECURITY" -> ReserveKind.INVESTMENT
                     else -> ReserveKind.PIGGY_BANK
                 }
+            val reserveId = existing?.id ?: idFactory("res")
             repo.upsertReserve(
                 SavingsReserve(
-                    id = existing?.id ?: idFactory("res"),
+                    id = reserveId,
                     name = inv.name,
                     kind = existing?.kind ?: kind,
                     source = ReserveSource.OPEN_FINANCE_INVESTMENT,
@@ -910,20 +1077,42 @@ class DefaultOpenFinanceSyncService(
                     institutionName = inv.institutionName,
                     externalId = extId,
                     linkedGoalId = existing?.linkedGoalId,
-                    note = inv.subtype ?: inv.type,
+                    note = inv.rateDisplay ?: inv.subtype ?: inv.type,
                     updatedAt = syncedAt,
                     active = true,
                 ),
             )
+            runCatching {
+                openFinanceRepository.upsertEntityMetadata(
+                    OpenFinanceEntityMetadata(
+                        entityKind = OpenFinanceEntityKind.RESERVE,
+                        entityId = reserveId,
+                        externalId = inv.id,
+                        institutionName = inv.institutionName,
+                        operationType = inv.subtype ?: inv.type,
+                        providerCategory = inv.type,
+                        investmentCode = inv.code,
+                        investmentIsin = inv.isin,
+                        investmentIssuer = inv.issuer,
+                        investmentRate = inv.rateDisplay,
+                        investmentGrossCents = inv.grossAmountCents,
+                        investmentProfitCents = inv.profitCents,
+                        investmentTaxesCents = inv.taxesCents,
+                        investmentDueDate = inv.dueDate,
+                        syncedAtIso = syncedAt.toString(),
+                    ),
+                )
+            }
         }
         accounts.filter { it.enabled && it.type == OpenFinanceAccountType.BANK }.forEach { acc ->
             val isSavingsSubtype = acc.subtype.equals("SAVINGS_ACCOUNT", ignoreCase = true)
             if (isSavingsSubtype && (acc.balanceCents ?: 0L) > 0L) {
                 val extId = "pluggy:sav:${acc.id}"
                 val existing = repo.findReserveByExternalId(extId)
+                val reserveId = existing?.id ?: idFactory("res")
                 repo.upsertReserve(
                     SavingsReserve(
-                        id = existing?.id ?: idFactory("res"),
+                        id = reserveId,
                         name = "${acc.institutionName} • ${acc.name}",
                         kind = existing?.kind ?: ReserveKind.PIGGY_BANK,
                         source = ReserveSource.OPEN_FINANCE_ACCOUNT,
@@ -936,14 +1125,29 @@ class DefaultOpenFinanceSyncService(
                         active = true,
                     ),
                 )
+                runCatching {
+                    openFinanceRepository.upsertEntityMetadata(
+                        OpenFinanceEntityMetadata(
+                            entityKind = OpenFinanceEntityKind.RESERVE,
+                            entityId = reserveId,
+                            externalId = acc.id,
+                            institutionName = acc.institutionName,
+                            accountName = acc.name,
+                            accountNumber = acc.number,
+                            operationType = acc.subtype,
+                            syncedAtIso = syncedAt.toString(),
+                        ),
+                    )
+                }
             }
             val autoInvested = acc.autoInvestedBalanceCents ?: 0L
             if (autoInvested > 0L) {
                 val extId = "pluggy:autoinv:${acc.id}"
                 val existing = repo.findReserveByExternalId(extId)
+                val reserveId = existing?.id ?: idFactory("res")
                 repo.upsertReserve(
                     SavingsReserve(
-                        id = existing?.id ?: idFactory("res"),
+                        id = reserveId,
                         name = "${acc.institutionName} • Reserva automática",
                         kind = existing?.kind ?: ReserveKind.PIGGY_BANK,
                         source = ReserveSource.OPEN_FINANCE_ACCOUNT,
@@ -956,6 +1160,20 @@ class DefaultOpenFinanceSyncService(
                         active = true,
                     ),
                 )
+                runCatching {
+                    openFinanceRepository.upsertEntityMetadata(
+                        OpenFinanceEntityMetadata(
+                            entityKind = OpenFinanceEntityKind.RESERVE,
+                            entityId = reserveId,
+                            externalId = acc.id,
+                            institutionName = acc.institutionName,
+                            accountName = acc.name,
+                            accountNumber = acc.number,
+                            operationType = "RDB / Caixinha",
+                            syncedAtIso = syncedAt.toString(),
+                        ),
+                    )
+                }
             }
         }
     }

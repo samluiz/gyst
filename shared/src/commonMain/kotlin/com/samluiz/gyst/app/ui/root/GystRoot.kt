@@ -279,6 +279,9 @@ fun GystRoot() {
                                                 onRebuildFromOpenFinance = {
                                                     store.rebuildLedgerFromOpenFinance(s.openFinance.rebuildDoneInfo)
                                                 },
+                                                onReclassifyHistorical = {
+                                                    store.reclassifyHistoricalExpenses(s.v32.reclassifyDone)
+                                                },
                                                 onSetItemBrand = store::setOpenFinanceItemBrand,
                                                 onImportCompleted = store::refresh,
                                             )
@@ -325,7 +328,9 @@ fun GystRoot() {
                                                     state.currentMonth,
                                                     state.cycleConfig,
                                                 )
-                                            "${formatLocalDateHuman(start, s.languageCode)} – ${formatLocalDateHuman(end, s.languageCode)}"
+                                            val crossYear = start.year != end.year
+                                            "${formatLocalDateShort(start, s.languageCode, includeYear = crossYear)} – " +
+                                                formatLocalDateShort(end, s.languageCode, includeYear = crossYear)
                                         } else {
                                             null
                                         }
@@ -438,6 +443,10 @@ fun GystRoot() {
                                                         onDismissDetectedInstallment = store::dismissDetectedInstallment,
                                                         onIgnoreExpense = { expenseId ->
                                                             store.ignoreExpense(expenseId, s.v3.ignoreTransactionDone)
+                                                        },
+                                                        onQuickChangeExpenseCategory = store::quickChangeExpenseCategory,
+                                                        onReclassifyHistorical = {
+                                                            store.reclassifyHistoricalExpenses(s.v32.reclassifyDone)
                                                         },
                                                     )
                                                 MainTab.PLANNING ->

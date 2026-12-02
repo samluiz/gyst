@@ -22,6 +22,17 @@ interface OpenFinanceRepository {
      * can rebuild the ledger as the single source of truth.
      */
     suspend fun clearLedgerForOpenFinanceRebuild() = Unit
+
+    suspend fun listImportedTargetsByProvider(provider: OpenFinanceProviderId): Map<String, Pair<String, String>> = emptyMap()
+
+    suspend fun upsertEntityMetadata(metadata: OpenFinanceEntityMetadata) = Unit
+
+    suspend fun listAllEntityMetadata(): List<OpenFinanceEntityMetadata> = emptyList()
+
+    suspend fun findEntityMetadata(
+        kind: OpenFinanceEntityKind,
+        entityId: String,
+    ): OpenFinanceEntityMetadata? = null
 }
 
 interface OpenFinanceSyncService {

@@ -52,6 +52,7 @@ import com.samluiz.gyst.domain.model.ReserveSource
 import com.samluiz.gyst.domain.model.SavingsGoal
 import com.samluiz.gyst.domain.model.SavingsReserve
 import com.samluiz.gyst.domain.model.YearMonth
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
 import com.samluiz.gyst.domain.usecase.GoalProgressSummary
 import com.samluiz.gyst.presentation.MainState
 
@@ -74,6 +75,7 @@ internal fun SavingsGoalsTab(
     var showReserveDialog by remember { mutableStateOf(false) }
     var depositGoal by remember { mutableStateOf<SavingsGoal?>(null) }
     var linkingReserve by remember { mutableStateOf<SavingsReserve?>(null) }
+    var inspectingReserve by remember { mutableStateOf<SavingsReserve?>(null) }
 
     val syncedTotal =
         remember(state.savingsReserves) {
@@ -255,6 +257,8 @@ internal fun SavingsGoalsTab(
                         s = s,
                         reserve = reserve,
                         linkedGoalName = reserve.linkedGoalId?.let { goalsById[it]?.name },
+                        rateDisplay = state.metadataFor(OpenFinanceEntityKind.RESERVE, reserve.id)?.investmentRate,
+                        onInspect = { inspectingReserve = reserve },
                         onLinkGoal = { linkingReserve = reserve },
                         onEdit = {
                             editingReserve = reserve
@@ -355,6 +359,22 @@ internal fun SavingsGoalsTab(
                 onLinkReserveToGoal(reserve.id, goalId)
                 linkingReserve = null
             },
+        )
+    }
+
+    inspectingReserve?.let { reserve ->
+        ReserveDetailDialog(
+            s = s,
+            reserve = reserve,
+            linkedGoalName = reserve.linkedGoalId?.let { goalsById[it]?.name },
+            metadata = state.metadataFor(OpenFinanceEntityKind.RESERVE, reserve.id),
+            onLinkGoal = { linkingReserve = reserve },
+            onEdit = {
+                editingReserve = reserve
+                showReserveDialog = true
+            },
+            onDelete = { onDeleteReserve(reserve.id) },
+            onDismiss = { inspectingReserve = null },
         )
     }
 }
@@ -496,6 +516,8 @@ private fun ReserveRowItem(
     s: AppStrings,
     reserve: SavingsReserve,
     linkedGoalName: String?,
+    rateDisplay: String?,
+    onInspect: () -> Unit,
     onLinkGoal: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -503,7 +525,11 @@ private fun ReserveRowItem(
     val g = s.v31
     val isSynced = reserve.source != ReserveSource.MANUAL
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onInspect)
+                .padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -528,9 +554,10 @@ private fun ReserveRowItem(
                 )
                 val sourceTag = if (isSynced) g.reserveSourceSynced else g.reserveSourceManual
                 val kindTag = reserveKindLabel(reserve.kind, s)
+                val rateTag = rateDisplay?.takeIf(String::isNotBlank)?.let { " • $it" }.orEmpty()
                 val goalTag = linkedGoalName?.let { " • $it" }.orEmpty()
                 Text(
-                    text = "$kindTag • $sourceTag$goalTag",
+                    text = "$kindTag • $sourceTag$rateTag$goalTag",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

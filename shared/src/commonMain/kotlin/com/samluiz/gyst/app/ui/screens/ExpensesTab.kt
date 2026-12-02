@@ -1,14 +1,18 @@
 package com.samluiz.gyst.app
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -16,17 +20,22 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,10 +47,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.CreditCard
 import com.samluiz.gyst.domain.model.Expense
@@ -50,8 +62,12 @@ import com.samluiz.gyst.domain.model.IncomeKind
 import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.Subscription
+import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.openfinance.LedgerMode
+import com.samluiz.gyst.domain.openfinance.MerchantCleaner
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityMetadata
 import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
 import com.samluiz.gyst.presentation.BulkRecategorizePrompt
 import com.samluiz.gyst.presentation.MainState
@@ -99,9 +115,12 @@ internal fun DespesasTab(
     onAcceptAllDetectedInstallments: () -> Unit = {},
     onDismissDetectedInstallment: (String) -> Unit = {},
     onIgnoreExpense: (String) -> Unit = {},
+    onQuickChangeExpenseCategory: (String, String) -> Unit = { _, _ -> },
+    onReclassifyHistorical: () -> Unit = {},
 ) {
     val dialogs = remember { ExpenseDialogState() }
     val categoryById = remember(state.categories) { state.categories.associateBy { it.id } }
+    val categoryIndexById = remember(state.categories) { state.categories.mapIndexed { idx, cat -> cat.id to idx }.toMap() }
     val cardById = remember(state.creditCards) { state.creditCards.associateBy { it.id } }
     val visibleSubscriptions = remember(state.subscriptions) { state.subscriptions.filter { it.active } }
     val visibleInstallments =
@@ -115,10 +134,17 @@ internal fun DespesasTab(
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { sections.size })
     val pagerScope = rememberCoroutineScope()
     val section = sections[pagerState.currentPage]
+    val isOpenFinanceMode = state.ledgerMode == LedgerMode.OPEN_FINANCE
+
     var rowMenuId by remember { mutableStateOf<String?>(null) }
     var addExpenseMenuExpanded by remember { mutableStateOf(false) }
     var selectedCategoryFilter by remember { mutableStateOf<String?>(null) }
     var selectedCardFilter by remember { mutableStateOf<String?>(null) }
+    var searchExpanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var inspectingExpenseId by remember { mutableStateOf<String?>(null) }
+    var inspectingIncomeId by remember { mutableStateOf<String?>(null) }
+    var inspectingInstallmentId by remember { mutableStateOf<String?>(null) }
     var subscriptionsVisibleCount by remember { mutableStateOf(30) }
     var installmentsVisibleCount by remember { mutableStateOf(30) }
     val expensesListState = rememberLazyListState()
@@ -133,21 +159,54 @@ internal fun DespesasTab(
         }
     }
 
+    val normalizedQuery = searchQuery.trim().lowercase()
     val filteredExpenses =
-        remember(state.expenses, selectedCategoryFilter, selectedCardFilter) {
+        remember(state.expenses, selectedCategoryFilter, selectedCardFilter, normalizedQuery, categoryById, state.entityMetadata) {
             state.expenses.filter { exp ->
-                (selectedCategoryFilter == null || exp.categoryId == selectedCategoryFilter) &&
-                    (selectedCardFilter == null || exp.creditCardId == selectedCardFilter)
+                val catOk = selectedCategoryFilter == null || exp.categoryId == selectedCategoryFilter
+                val cardOk = selectedCardFilter == null || exp.creditCardId == selectedCardFilter
+                if (!catOk || !cardOk) return@filter false
+                if (normalizedQuery.isEmpty()) return@filter true
+                val meta = state.metadataFor(OpenFinanceEntityKind.EXPENSE, exp.id)
+                val searchable =
+                    listOfNotNull(
+                        exp.displayDescription(),
+                        categoryById[exp.categoryId]?.name,
+                        meta?.merchantName,
+                        meta?.merchantBusinessName,
+                        meta?.counterpartyName,
+                        meta?.institutionName,
+                        meta?.descriptionRaw,
+                    ).joinToString(" ").lowercase()
+                searchable.contains(normalizedQuery)
             }
         }
 
+    val filteredIncomes =
+        remember(state.incomes, normalizedQuery, state.entityMetadata) {
+            if (normalizedQuery.isEmpty()) {
+                state.incomes
+            } else {
+                state.incomes.filter { inc ->
+                    val meta = state.metadataFor(OpenFinanceEntityKind.INCOME, inc.id)
+                    listOfNotNull(
+                        inc.description,
+                        meta?.counterpartyName,
+                        meta?.institutionName,
+                        meta?.descriptionRaw,
+                    ).joinToString(" ").lowercase().contains(normalizedQuery)
+                }
+            }
+        }
+
+    val hasActiveExpenseFilter = selectedCategoryFilter != null || selectedCardFilter != null || normalizedQuery.isNotEmpty()
     val expensesTotal =
-        if (selectedCategoryFilter != null || selectedCardFilter != null) {
+        if (hasActiveExpenseFilter) {
             filteredExpenses.sumOf { it.amountCents }
         } else {
             state.summary?.spentTotalCents ?: state.expenses.sumOf { it.amountCents }
         }
-    val incomesTotal = state.incomes.sumOf { it.amountCents }
+    val incomesTotal = filteredIncomes.sumOf { it.amountCents }
     val subscriptionsTotal = visibleSubscriptions.sumOf { it.amountCents }
     val installmentsTotal = visibleInstallments.sumOf { it.monthlyAmountCents }
     val activeSectionTotal =
@@ -157,6 +216,13 @@ internal fun DespesasTab(
             ExpensesSection.ASSINATURAS -> subscriptionsTotal
             ExpensesSection.PARCELAMENTOS -> installmentsTotal
         }
+    val activeSectionCount =
+        when (section) {
+            ExpensesSection.DESPESAS -> filteredExpenses.size
+            ExpensesSection.RECEITAS -> filteredIncomes.size
+            ExpensesSection.ASSINATURAS -> visibleSubscriptions.size
+            ExpensesSection.PARCELAMENTOS -> visibleInstallments.size
+        }
 
     LaunchedEffect(pagerState.currentPage) {
         if (pagerState.currentPage != selectedSectionIndex) {
@@ -164,208 +230,229 @@ internal fun DespesasTab(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        PanelCard(
-            title = "",
-            icon = null,
-            truncateTitle = false,
-            autoShrinkTitle = true,
-            modifier = Modifier.weight(1f),
-            headerCenter = {
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    sections.forEachIndexed { index, current ->
-                        val label =
-                            when (current) {
-                                ExpensesSection.DESPESAS -> s.expenses
-                                ExpensesSection.RECEITAS -> s.ledger.inflows
-                                ExpensesSection.ASSINATURAS -> s.subscriptions
-                                ExpensesSection.PARCELAMENTOS -> s.v31.installmentsShortTab
-                            }
-                        AppToggleChip(
-                            selected = index == pagerState.currentPage,
-                            onClick = { pagerScope.launch { pagerState.animateScrollToPage(index) } },
-                            text = label,
-                        )
-                    }
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        EditorialSectionTabStrip(
+            sections = sections,
+            selectedIndex = pagerState.currentPage,
+            labelFor = { current ->
+                when (current) {
+                    ExpensesSection.DESPESAS -> s.expenses
+                    ExpensesSection.RECEITAS -> s.ledger.inflows
+                    ExpensesSection.ASSINATURAS -> s.v32.fixedShortTab
+                    ExpensesSection.PARCELAMENTOS -> s.v31.installmentsShortTab
                 }
             },
-        ) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxWidth().weight(1f),
-            ) { page ->
-                when (sections[page]) {
+            onSelect = { idx -> pagerScope.launch { pagerState.animateScrollToPage(idx) } },
+        )
+
+        EditorialLedgerToolbar(
+            s = s,
+            section = section,
+            totalCents = activeSectionTotal,
+            itemCount = activeSectionCount,
+            isPositiveTotal = section == ExpensesSection.RECEITAS,
+            isOpenFinanceMode = isOpenFinanceMode,
+            isSyncing = state.openFinance.isSyncing || state.openFinance.isConnecting,
+            canReclassify = section == ExpensesSection.DESPESAS && state.expenses.isNotEmpty(),
+            searchExpanded = searchExpanded,
+            onToggleSearch = {
+                searchExpanded = !searchExpanded
+                if (!searchExpanded) searchQuery = ""
+            },
+            onReclassify = onReclassifyHistorical,
+            onSync = onOpenOpenFinance,
+            addExpenseMenuExpanded = addExpenseMenuExpanded,
+            onDismissAddMenu = { addExpenseMenuExpanded = false },
+            canImportFromImages = canImportFromImages,
+            canImportStatements = canImportStatements,
+            isOpenFinanceConfigured = state.openFinance.config.isConfigured,
+            onAddPrimary = {
+                when (section) {
                     ExpensesSection.DESPESAS ->
-                        ExpensesSectionList(
-                            s = s,
-                            isOpenFinanceMode = state.ledgerMode == LedgerMode.OPEN_FINANCE,
-                            allExpenses = state.expenses,
-                            filteredExpenses = filteredExpenses,
-                            categoryById = categoryById,
-                            cardById = cardById,
-                            creditCards = state.creditCards,
-                            selectedCategoryFilter = selectedCategoryFilter,
-                            onSelectCategoryFilter = { selectedCategoryFilter = it },
-                            selectedCardFilter = selectedCardFilter,
-                            onSelectCardFilter = { selectedCardFilter = it },
-                            bulkPrompt = state.bulkRecategorizePrompt,
-                            onApplyBulkRecategorization = onApplyBulkRecategorization,
-                            onDismissBulkRecategorization = onDismissBulkRecategorization,
-                            detectedInstallments = state.detectedInstallments,
-                            onAcceptDetectedInstallment = onAcceptDetectedInstallment,
-                            onAcceptAllDetectedInstallments = onAcceptAllDetectedInstallments,
-                            onDismissDetectedInstallment = onDismissDetectedInstallment,
-                            hasMoreExpenses = state.hasMoreExpenses,
-                            isLoadingMoreExpenses = state.isLoadingMoreExpenses,
-                            onLoadMoreExpenses = onLoadMoreExpenses,
-                            listState = expensesListState,
-                            rowMenuId = rowMenuId,
-                            onRowMenuChange = { rowMenuId = it },
-                            onEdit = { dialogs.editingExpenseId = it },
-                            onDuplicate = onDuplicateExpense,
-                            onDelete = onDeleteExpense,
-                            onIgnore = onIgnoreExpense,
-                        )
-                    ExpensesSection.RECEITAS ->
-                        IncomesSectionList(
-                            s = s,
-                            incomes = state.incomes,
-                            listState = incomesListState,
-                            rowMenuId = rowMenuId,
-                            onRowMenuChange = { rowMenuId = it },
-                            onEdit = { dialogs.editingIncomeId = it },
-                            onDelete = onDeleteIncomeEntry,
-                        )
-                    ExpensesSection.ASSINATURAS ->
-                        SubscriptionsSectionList(
-                            s = s,
-                            visibleSubscriptions = visibleSubscriptions,
-                            visibleCount = subscriptionsVisibleCount,
-                            onLoadMore = { subscriptionsVisibleCount += 30 },
-                            listState = subscriptionsListState,
-                            rowMenuId = rowMenuId,
-                            onRowMenuChange = { rowMenuId = it },
-                            onEdit = { dialogs.editingSubscriptionId = it },
-                            onDuplicate = onDuplicateSubscription,
-                            onDelete = onDeleteSubscription,
-                        )
-                    ExpensesSection.PARCELAMENTOS ->
-                        InstallmentsSectionList(
-                            s = s,
-                            visibleInstallments = visibleInstallments,
-                            visibleCount = installmentsVisibleCount,
-                            onLoadMore = { installmentsVisibleCount += 30 },
-                            listState = installmentsListState,
-                            rowMenuId = rowMenuId,
-                            onRowMenuChange = { rowMenuId = it },
-                            onEdit = { dialogs.editingInstallmentId = it },
-                            onDuplicate = onDuplicateInstallment,
-                            onDelete = onDeleteInstallment,
-                        )
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "${s.total}: ${formatBrl(activeSectionTotal)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                val isOpenFinanceMode = state.ledgerMode == LedgerMode.OPEN_FINANCE
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (isOpenFinanceMode && (section == ExpensesSection.DESPESAS || section == ExpensesSection.RECEITAS)) {
-                        IconCompactButton(
-                            icon = Icons.Default.Sync,
-                            contentDescription = s.openFinance.syncNow,
-                            compact = true,
-                            subtle = true,
-                            enabled = !state.openFinance.isSyncing && !state.openFinance.isConnecting,
-                            onClick = onOpenOpenFinance,
-                        )
-                    }
-                    Box {
-                        IconCompactButton(
-                            icon = Icons.Default.Add,
-                            contentDescription = s.add,
-                            compact = true,
-                            subtle = true,
-                            onClick = {
-                                when (section) {
-                                    ExpensesSection.DESPESAS ->
-                                        if (!isOpenFinanceMode && (canImportFromImages || canImportStatements)) {
-                                            addExpenseMenuExpanded = true
-                                        } else {
-                                            dialogs.showAddExpenseDialog = true
-                                        }
-                                    ExpensesSection.RECEITAS -> dialogs.showAddIncomeDialog = true
-                                    ExpensesSection.ASSINATURAS -> dialogs.showAddSubscriptionDialog = true
-                                    ExpensesSection.PARCELAMENTOS -> dialogs.showAddInstallmentDialog = true
-                                }
-                            },
-                        )
-                        DropdownMenu(
-                            expanded = addExpenseMenuExpanded && section == ExpensesSection.DESPESAS && !isOpenFinanceMode,
-                            onDismissRequest = { addExpenseMenuExpanded = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(s.imageImportManualEntry) },
-                                leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
-                                onClick = {
-                                    addExpenseMenuExpanded = false
-                                    dialogs.showAddExpenseDialog = true
-                                },
-                            )
-                            if (state.openFinance.config.isConfigured) {
-                                DropdownMenuItem(
-                                    text = { Text(s.openFinance.menuEntry) },
-                                    leadingIcon = { Icon(Icons.Default.AccountBalance, contentDescription = null) },
-                                    onClick = {
-                                        addExpenseMenuExpanded = false
-                                        onOpenOpenFinance()
-                                    },
-                                )
-                            }
-                            if (canImportStatements) {
-                                DropdownMenuItem(
-                                    text = { Text(s.statementImport.menuEntry) },
-                                    leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
-                                    onClick = {
-                                        addExpenseMenuExpanded = false
-                                        onOpenStatementImport()
-                                    },
-                                )
-                            }
-                            if (canImportFromImages) {
-                                DropdownMenuItem(
-                                    text = { Text(s.imageImportEntry) },
-                                    leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, contentDescription = null) },
-                                    onClick = {
-                                        addExpenseMenuExpanded = false
-                                        onOpenImageImport()
-                                    },
-                                )
-                            }
+                        if (!isOpenFinanceMode && (canImportFromImages || canImportStatements)) {
+                            addExpenseMenuExpanded = true
+                        } else {
+                            dialogs.showAddExpenseDialog = true
                         }
-                    }
+                    ExpensesSection.RECEITAS -> dialogs.showAddIncomeDialog = true
+                    ExpensesSection.ASSINATURAS -> dialogs.showAddSubscriptionDialog = true
+                    ExpensesSection.PARCELAMENTOS -> dialogs.showAddInstallmentDialog = true
                 }
-                Spacer(modifier = Modifier.weight(1f))
+            },
+            onAddManualExpense = {
+                addExpenseMenuExpanded = false
+                dialogs.showAddExpenseDialog = true
+            },
+            onOpenOpenFinance = {
+                addExpenseMenuExpanded = false
+                onOpenOpenFinance()
+            },
+            onOpenStatementImport = {
+                addExpenseMenuExpanded = false
+                onOpenStatementImport()
+            },
+            onOpenImageImport = {
+                addExpenseMenuExpanded = false
+                onOpenImageImport()
+            },
+        )
+
+        if (searchExpanded && (section == ExpensesSection.DESPESAS || section == ExpensesSection.RECEITAS)) {
+            CompactInput(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                label = s.v32.searchPlaceholder,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+        ) { page ->
+            when (sections[page]) {
+                ExpensesSection.DESPESAS ->
+                    ExpensesSectionList(
+                        s = s,
+                        isOpenFinanceMode = isOpenFinanceMode,
+                        allExpenses = state.expenses,
+                        filteredExpenses = filteredExpenses,
+                        categoryById = categoryById,
+                        categoryIndexById = categoryIndexById,
+                        cardById = cardById,
+                        creditCards = state.creditCards,
+                        metadataFor = { id -> state.metadataFor(OpenFinanceEntityKind.EXPENSE, id) },
+                        selectedCategoryFilter = selectedCategoryFilter,
+                        onSelectCategoryFilter = { selectedCategoryFilter = it },
+                        selectedCardFilter = selectedCardFilter,
+                        onSelectCardFilter = { selectedCardFilter = it },
+                        bulkPrompt = state.bulkRecategorizePrompt,
+                        onApplyBulkRecategorization = onApplyBulkRecategorization,
+                        onDismissBulkRecategorization = onDismissBulkRecategorization,
+                        detectedInstallments = state.detectedInstallments,
+                        onAcceptDetectedInstallment = onAcceptDetectedInstallment,
+                        onAcceptAllDetectedInstallments = onAcceptAllDetectedInstallments,
+                        onDismissDetectedInstallment = onDismissDetectedInstallment,
+                        hasMoreExpenses = state.hasMoreExpenses && !hasActiveExpenseFilter,
+                        isLoadingMoreExpenses = state.isLoadingMoreExpenses,
+                        onLoadMoreExpenses = onLoadMoreExpenses,
+                        listState = expensesListState,
+                        rowMenuId = rowMenuId,
+                        onRowMenuChange = { rowMenuId = it },
+                        onInspect = { inspectingExpenseId = it },
+                        onEdit = { dialogs.editingExpenseId = it },
+                        onDuplicate = onDuplicateExpense,
+                        onDelete = onDeleteExpense,
+                        onIgnore = onIgnoreExpense,
+                    )
+                ExpensesSection.RECEITAS ->
+                    IncomesSectionList(
+                        s = s,
+                        incomes = filteredIncomes,
+                        metadataFor = { id -> state.metadataFor(OpenFinanceEntityKind.INCOME, id) },
+                        listState = incomesListState,
+                        rowMenuId = rowMenuId,
+                        onRowMenuChange = { rowMenuId = it },
+                        onInspect = { inspectingIncomeId = it },
+                        onEdit = { dialogs.editingIncomeId = it },
+                        onDelete = onDeleteIncomeEntry,
+                    )
+                ExpensesSection.ASSINATURAS ->
+                    SubscriptionsSectionList(
+                        s = s,
+                        visibleSubscriptions = visibleSubscriptions,
+                        categoryById = categoryById,
+                        categoryIndexById = categoryIndexById,
+                        visibleCount = subscriptionsVisibleCount,
+                        onLoadMore = { subscriptionsVisibleCount += 30 },
+                        listState = subscriptionsListState,
+                        rowMenuId = rowMenuId,
+                        onRowMenuChange = { rowMenuId = it },
+                        onEdit = { dialogs.editingSubscriptionId = it },
+                        onDuplicate = onDuplicateSubscription,
+                        onDelete = onDeleteSubscription,
+                    )
+                ExpensesSection.PARCELAMENTOS ->
+                    InstallmentsSectionList(
+                        s = s,
+                        visibleInstallments = visibleInstallments,
+                        currentMonth = state.currentMonth,
+                        categoryById = categoryById,
+                        categoryIndexById = categoryIndexById,
+                        metadataFor = { id -> state.metadataFor(OpenFinanceEntityKind.INSTALLMENT, id) },
+                        visibleCount = installmentsVisibleCount,
+                        onLoadMore = { installmentsVisibleCount += 30 },
+                        listState = installmentsListState,
+                        rowMenuId = rowMenuId,
+                        onRowMenuChange = { rowMenuId = it },
+                        onInspect = { inspectingInstallmentId = it },
+                        onEdit = { dialogs.editingInstallmentId = it },
+                        onDuplicate = onDuplicateInstallment,
+                        onDelete = onDeleteInstallment,
+                    )
             }
+        }
+    }
+
+    inspectingExpenseId?.let { targetId ->
+        val expense = state.expenses.firstOrNull { it.id == targetId }
+        if (expense != null) {
+            ExpenseDetailDialog(
+                s = s,
+                expense = expense,
+                category = categoryById[expense.categoryId],
+                categories = state.categories,
+                card = expense.creditCardId?.let { cardById[it] },
+                metadata = state.metadataFor(OpenFinanceEntityKind.EXPENSE, expense.id),
+                isOpenFinanceMode = isOpenFinanceMode,
+                onQuickChangeCategory = { newCatId -> onQuickChangeExpenseCategory(expense.id, newCatId) },
+                onEdit = { dialogs.editingExpenseId = expense.id },
+                onDuplicate = { onDuplicateExpense(expense.id) },
+                onIgnore = if (isOpenFinanceMode) ({ onIgnoreExpense(expense.id) }) else null,
+                onDelete = { onDeleteExpense(expense.id) },
+                onDismiss = { inspectingExpenseId = null },
+            )
+        } else {
+            inspectingExpenseId = null
+        }
+    }
+
+    inspectingIncomeId?.let { targetId ->
+        val income = state.incomes.firstOrNull { it.id == targetId }
+        if (income != null) {
+            IncomeDetailDialog(
+                s = s,
+                income = income,
+                metadata = state.metadataFor(OpenFinanceEntityKind.INCOME, income.id),
+                isOpenFinanceMode = isOpenFinanceMode,
+                onEdit = { dialogs.editingIncomeId = income.id },
+                onDelete = { onDeleteIncomeEntry(income.id) },
+                onDismiss = { inspectingIncomeId = null },
+            )
+        } else {
+            inspectingIncomeId = null
+        }
+    }
+
+    inspectingInstallmentId?.let { targetId ->
+        val plan = state.installments.firstOrNull { it.id == targetId }
+        if (plan != null) {
+            InstallmentDetailDialog(
+                s = s,
+                plan = plan,
+                category = categoryById[plan.categoryId],
+                currentMonth = state.currentMonth,
+                metadata = state.metadataFor(OpenFinanceEntityKind.INSTALLMENT, plan.id),
+                onEdit = { dialogs.editingInstallmentId = plan.id },
+                onDuplicate = { onDuplicateInstallment(plan.id) },
+                onDelete = { onDeleteInstallment(plan.id) },
+                onDismiss = { inspectingInstallmentId = null },
+            )
+        } else {
+            inspectingInstallmentId = null
         }
     }
 
@@ -389,14 +476,187 @@ internal fun DespesasTab(
 }
 
 @Composable
+private fun EditorialSectionTabStrip(
+    sections: List<ExpensesSection>,
+    selectedIndex: Int,
+    labelFor: (ExpensesSection) -> String,
+    onSelect: (Int) -> Unit,
+) {
+    val palette = LocalGystPalette.current
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            sections.forEachIndexed { index, current ->
+                val selected = index == selectedIndex
+                Column(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                            .clickable { onSelect(index) }
+                            .padding(top = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = labelFor(current),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth(0.75f)
+                                .height(2.dp)
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    RoundedCornerShape(1.dp),
+                                ),
+                    )
+                }
+            }
+        }
+        HairlineDivider(color = palette.hairline)
+    }
+}
+
+@Composable
+private fun EditorialLedgerToolbar(
+    s: AppStrings,
+    section: ExpensesSection,
+    totalCents: Long,
+    itemCount: Int,
+    isPositiveTotal: Boolean,
+    isOpenFinanceMode: Boolean,
+    isSyncing: Boolean,
+    canReclassify: Boolean,
+    searchExpanded: Boolean,
+    onToggleSearch: () -> Unit,
+    onReclassify: () -> Unit,
+    onSync: () -> Unit,
+    addExpenseMenuExpanded: Boolean,
+    onDismissAddMenu: () -> Unit,
+    canImportFromImages: Boolean,
+    canImportStatements: Boolean,
+    isOpenFinanceConfigured: Boolean,
+    onAddPrimary: () -> Unit,
+    onAddManualExpense: () -> Unit,
+    onOpenOpenFinance: () -> Unit,
+    onOpenStatementImport: () -> Unit,
+    onOpenImageImport: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = if (isPositiveTotal) "+ ${formatBrl(totalCents)}" else formatBrl(totalCents),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = if (isPositiveTotal) gystPositiveColor() else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = s.v32.itemsCountLabel.replace("{count}", itemCount.toString()),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (section == ExpensesSection.DESPESAS || section == ExpensesSection.RECEITAS) {
+                IconCompactButton(
+                    icon = if (searchExpanded) Icons.Default.Close else Icons.Default.Search,
+                    contentDescription = s.ledger.searchExpenses,
+                    compact = true,
+                    subtle = true,
+                    onClick = onToggleSearch,
+                )
+            }
+            if (canReclassify) {
+                IconCompactButton(
+                    icon = Icons.Default.AutoFixHigh,
+                    contentDescription = s.v32.reclassifyHistory,
+                    compact = true,
+                    subtle = true,
+                    onClick = onReclassify,
+                )
+            }
+            if (isOpenFinanceMode && (section == ExpensesSection.DESPESAS || section == ExpensesSection.RECEITAS)) {
+                IconCompactButton(
+                    icon = Icons.Default.Sync,
+                    contentDescription = s.openFinance.syncNow,
+                    compact = true,
+                    subtle = true,
+                    enabled = !isSyncing,
+                    onClick = onSync,
+                )
+            }
+            Box {
+                IconCompactButton(
+                    icon = Icons.Default.Add,
+                    contentDescription = s.add,
+                    compact = true,
+                    subtle = true,
+                    onClick = onAddPrimary,
+                )
+                DropdownMenu(
+                    expanded = addExpenseMenuExpanded && section == ExpensesSection.DESPESAS && !isOpenFinanceMode,
+                    onDismissRequest = onDismissAddMenu,
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(s.imageImportManualEntry) },
+                        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                        onClick = onAddManualExpense,
+                    )
+                    if (isOpenFinanceConfigured) {
+                        DropdownMenuItem(
+                            text = { Text(s.openFinance.menuEntry) },
+                            leadingIcon = { Icon(Icons.Default.AccountBalance, contentDescription = null) },
+                            onClick = onOpenOpenFinance,
+                        )
+                    }
+                    if (canImportStatements) {
+                        DropdownMenuItem(
+                            text = { Text(s.statementImport.menuEntry) },
+                            leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
+                            onClick = onOpenStatementImport,
+                        )
+                    }
+                    if (canImportFromImages) {
+                        DropdownMenuItem(
+                            text = { Text(s.imageImportEntry) },
+                            leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, contentDescription = null) },
+                            onClick = onOpenImageImport,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ExpensesSectionList(
     s: AppStrings,
     isOpenFinanceMode: Boolean,
     allExpenses: List<Expense>,
     filteredExpenses: List<Expense>,
     categoryById: Map<String, Category>,
+    categoryIndexById: Map<String, Int>,
     cardById: Map<String, CreditCard>,
     creditCards: List<CreditCard>,
+    metadataFor: (String) -> OpenFinanceEntityMetadata?,
     selectedCategoryFilter: String?,
     onSelectCategoryFilter: (String?) -> Unit,
     selectedCardFilter: String?,
@@ -414,13 +674,22 @@ private fun ExpensesSectionList(
     listState: LazyListState,
     rowMenuId: String?,
     onRowMenuChange: (String?) -> Unit,
+    onInspect: (String) -> Unit,
     onEdit: (String) -> Unit,
     onDuplicate: (String) -> Unit,
     onDelete: (String) -> Unit,
     onIgnore: (String) -> Unit,
 ) {
+    val palette = LocalGystPalette.current
     val activeCategoryIds = remember(allExpenses) { allExpenses.map { it.categoryId }.distinct() }
     val activeCardIds = remember(allExpenses) { allExpenses.mapNotNull { it.creditCardId }.distinct() }
+    val groupedExpenses =
+        remember(filteredExpenses) {
+            filteredExpenses
+                .groupBy { it.occurredAt }
+                .entries
+                .sortedByDescending { it.key }
+        }
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         bulkPrompt?.let { prompt ->
@@ -434,7 +703,10 @@ private fun ExpensesSectionList(
                             .replace("{merchant}", prompt.merchantDisplay),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     CompactPrimaryButton(
                         text = s.v3.applyToAll,
                         compact = true,
@@ -455,58 +727,55 @@ private fun ExpensesSectionList(
             val topDetected = detectedInstallments.first()
             PanelCard(
                 title = s.v3.detectedInstallmentsTitle,
-                borderColor = LocalGystPalette.current.warning.copy(alpha = 0.45f),
+                borderColor = palette.warning.copy(alpha = 0.45f),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "${topDetected.name} • ${formatBrl(topDetected.monthlyAmountCents)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text =
+                            s.v3.detectedInstallmentMeta
+                                .replace("{cur}", topDetected.currentInstallment.toString())
+                                .replace("{tot}", topDetected.totalInstallments.toString())
+                                .replace("{rem}", topDetected.remainingInstallments.toString()),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "${topDetected.name} • ${formatBrl(topDetected.monthlyAmountCents)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
+                    CompactPrimaryButton(
+                        text = s.v3.addToForecast,
+                        compact = true,
+                        squared = true,
+                        onClick = { onAcceptDetectedInstallment(topDetected) },
+                    )
+                    if (detectedInstallments.size > 1) {
+                        CompactPrimaryButton(
                             text =
-                                s.v3.detectedInstallmentMeta
-                                    .replace("{cur}", topDetected.currentInstallment.toString())
-                                    .replace("{tot}", topDetected.totalInstallments.toString())
-                                    .replace("{rem}", topDetected.remainingInstallments.toString()),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (detectedInstallments.size > 1) {
-                            CompactPrimaryButton(
-                                text =
-                                    s.v31.trackAllInstallments.replace(
-                                        "{count}",
-                                        detectedInstallments.size.toString(),
-                                    ),
-                                compact = true,
-                                subtle = true,
-                                squared = true,
-                                onClick = onAcceptAllDetectedInstallments,
-                            )
-                        }
-                        CompactPrimaryButton(
-                            text = s.v3.addToForecast,
-                            compact = true,
-                            squared = true,
-                            onClick = { onAcceptDetectedInstallment(topDetected) },
-                        )
-                        CompactPrimaryButton(
-                            text = s.close,
+                                s.v31.trackAllInstallments.replace(
+                                    "{count}",
+                                    detectedInstallments.size.toString(),
+                                ),
                             compact = true,
                             subtle = true,
-                            onClick = { onDismissDetectedInstallment(topDetected.key) },
+                            squared = true,
+                            onClick = onAcceptAllDetectedInstallments,
                         )
                     }
+                    CompactPrimaryButton(
+                        text = s.close,
+                        compact = true,
+                        subtle = true,
+                        onClick = { onDismissDetectedInstallment(topDetected.key) },
+                    )
                 }
             }
         }
@@ -527,9 +796,7 @@ private fun ExpensesSectionList(
                 creditCards.filter { it.id in activeCardIds || it.id == selectedCardFilter }.forEach { card ->
                     AppToggleChip(
                         selected = selectedCardFilter == card.id,
-                        onClick = {
-                            onSelectCardFilter(if (selectedCardFilter == card.id) null else card.id)
-                        },
+                        onClick = { onSelectCardFilter(if (selectedCardFilter == card.id) null else card.id) },
                         text = card.name,
                     )
                 }
@@ -537,9 +804,7 @@ private fun ExpensesSectionList(
                     val name = categoryById[categoryId]?.name ?: return@forEach
                     AppToggleChip(
                         selected = selectedCategoryFilter == categoryId,
-                        onClick = {
-                            onSelectCategoryFilter(if (selectedCategoryFilter == categoryId) null else categoryId)
-                        },
+                        onClick = { onSelectCategoryFilter(if (selectedCategoryFilter == categoryId) null else categoryId) },
                         text = name,
                     )
                 }
@@ -550,54 +815,84 @@ private fun ExpensesSectionList(
             if (filteredExpenses.isEmpty()) {
                 item { EmptyListPlaceholder(s.noRecords) }
             } else {
-                itemsIndexed(filteredExpenses, key = { _, item -> item.id }) { index, item ->
-                    val methodLabel = paymentMethodLabel(item.paymentMethod, s)
-                    val cardSuffix =
-                        item.creditCardId
-                            ?.takeIf { item.paymentMethod == PaymentMethod.CREDIT }
-                            ?.let { cardById[it]?.name }
-                            ?.let { " ($it)" }
-                            .orEmpty()
-                    val subtitle =
-                        "${formatLocalDateHuman(item.occurredAt, s.languageCode)} • " +
-                            "${categoryById[item.categoryId]?.name ?: s.category} • $methodLabel$cardSuffix"
-                    LedgerRow(
-                        title = item.displayDescription() ?: s.noDescription,
-                        subtitle = subtitle,
-                        amountText = formatBrl(item.amountCents),
-                        s = s,
-                        menuExpanded = rowMenuId == item.id,
-                        onToggleMenu = { onRowMenuChange(if (rowMenuId == item.id) null else item.id) },
-                        onDismissMenu = { onRowMenuChange(null) },
-                        onEdit = {
-                            onRowMenuChange(null)
-                            onEdit(item.id)
-                        },
-                        onDuplicate = {
-                            onRowMenuChange(null)
-                            onDuplicate(item.id)
-                        },
-                        onIgnore =
-                            if (isOpenFinanceMode) {
-                                {
-                                    onRowMenuChange(null)
-                                    onIgnore(item.id)
-                                }
-                            } else {
-                                null
+                groupedExpenses.forEach { (date, dayItems) ->
+                    val daySubtotal = dayItems.sumOf { it.amountCents }
+                    item(key = "day-$date") {
+                        DateGroupHeaderRow(
+                            label = formatDateGroupHeader(date, s.languageCode),
+                            subtotalText = formatBrl(daySubtotal),
+                            subtotalColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    itemsIndexed(dayItems, key = { _, item -> item.id }) { index, item ->
+                        val meta = metadataFor(item.id)
+                        val rawDesc = item.displayDescription().orEmpty()
+                        val cleanTitle =
+                            MerchantCleaner.cleanDisplayTitle(
+                                rawDescription = rawDesc,
+                                merchantName = meta?.merchantName,
+                                counterpartyName = meta?.counterpartyName,
+                            ).ifBlank { rawDesc.ifBlank { s.noDescription } }
+                        val methodLabel = paymentMethodLabel(item.paymentMethod, s)
+                        val cardSuffix =
+                            item.creditCardId
+                                ?.takeIf { item.paymentMethod == PaymentMethod.CREDIT }
+                                ?.let { cardById[it]?.name }
+                                ?.let { " ($it)" }
+                                .orEmpty()
+                        val bankSuffix =
+                            meta?.institutionName
+                                ?.takeIf { it.isNotBlank() && cardSuffix.isBlank() }
+                                ?.let { " • $it" }
+                                .orEmpty()
+                        val subtitle = "${categoryById[item.categoryId]?.name ?: s.category} • $methodLabel$cardSuffix$bankSuffix"
+                        val catIndex = categoryIndexById[item.categoryId] ?: 0
+                        val dotColor = palette.chartSeries[catIndex % palette.chartSeries.size]
+
+                        EditorialLedgerRow(
+                            title = cleanTitle,
+                            subtitle = subtitle,
+                            amountText = formatBrl(item.amountCents),
+                            amountColor = MaterialTheme.colorScheme.onSurface,
+                            dotColor = dotColor,
+                            s = s,
+                            menuExpanded = rowMenuId == item.id,
+                            onRowClick = { onInspect(item.id) },
+                            onToggleMenu = { onRowMenuChange(if (rowMenuId == item.id) null else item.id) },
+                            onDismissMenu = { onRowMenuChange(null) },
+                            onEdit = {
+                                onRowMenuChange(null)
+                                onEdit(item.id)
                             },
-                        onDelete = {
-                            onRowMenuChange(null)
-                            onDelete(item.id)
-                        },
-                    )
-                    if (index < filteredExpenses.lastIndex) {
-                        HairlineDivider()
+                            onDuplicate = {
+                                onRowMenuChange(null)
+                                onDuplicate(item.id)
+                            },
+                            onIgnore =
+                                if (isOpenFinanceMode) {
+                                    {
+                                        onRowMenuChange(null)
+                                        onIgnore(item.id)
+                                    }
+                                } else {
+                                    null
+                                },
+                            onDelete = {
+                                onRowMenuChange(null)
+                                onDelete(item.id)
+                            },
+                        )
+                        if (index < dayItems.lastIndex) {
+                            HairlineDivider(color = palette.hairline.copy(alpha = 0.55f))
+                        }
                     }
                 }
-                if (hasMoreExpenses && selectedCategoryFilter == null && selectedCardFilter == null) {
-                    item {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                if (hasMoreExpenses) {
+                    item(key = "load-more-expenses") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
                             CompactPrimaryButton(
                                 text = s.loadMore,
                                 compact = true,
@@ -619,39 +914,66 @@ private fun ExpensesSectionList(
 private fun IncomesSectionList(
     s: AppStrings,
     incomes: List<IncomeEntry>,
+    metadataFor: (String) -> OpenFinanceEntityMetadata?,
     listState: LazyListState,
     rowMenuId: String?,
     onRowMenuChange: (String?) -> Unit,
+    onInspect: (String) -> Unit,
     onEdit: (String) -> Unit,
     onDelete: (String) -> Unit,
 ) {
+    val palette = LocalGystPalette.current
+    val grouped =
+        remember(incomes) {
+            incomes.groupBy { it.receivedAt }.entries.sortedByDescending { it.key }
+        }
     LazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
         if (incomes.isEmpty()) {
             item { EmptyListPlaceholder(s.noRecords) }
         } else {
-            itemsIndexed(incomes, key = { _, item -> item.id }) { index, item ->
-                val subtitle =
-                    "${formatLocalDateHuman(item.receivedAt, s.languageCode)} • ${incomeKindLabel(item.kind, s)}"
-                LedgerRow(
-                    title = item.description,
-                    subtitle = subtitle,
-                    amountText = "+ ${formatBrl(item.amountCents)}",
-                    s = s,
-                    menuExpanded = rowMenuId == item.id,
-                    onToggleMenu = { onRowMenuChange(if (rowMenuId == item.id) null else item.id) },
-                    onDismissMenu = { onRowMenuChange(null) },
-                    onEdit = {
-                        onRowMenuChange(null)
-                        onEdit(item.id)
-                    },
-                    onDuplicate = null,
-                    onDelete = {
-                        onRowMenuChange(null)
-                        onDelete(item.id)
-                    },
-                )
-                if (index < incomes.lastIndex) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            grouped.forEach { (date, dayItems) ->
+                val daySubtotal = dayItems.sumOf { it.amountCents }
+                item(key = "inc-day-$date") {
+                    DateGroupHeaderRow(
+                        label = formatDateGroupHeader(date, s.languageCode),
+                        subtotalText = "+ ${formatBrl(daySubtotal)}",
+                        subtotalColor = palette.positive,
+                    )
+                }
+                itemsIndexed(dayItems, key = { _, item -> item.id }) { index, item ->
+                    val meta = metadataFor(item.id)
+                    val cleanTitle =
+                        MerchantCleaner.cleanDisplayTitle(
+                            rawDescription = item.description,
+                            merchantName = meta?.merchantName,
+                            counterpartyName = meta?.counterpartyName,
+                        ).ifBlank { item.description }
+                    val bankSuffix = meta?.institutionName?.takeIf(String::isNotBlank)?.let { " • $it" }.orEmpty()
+                    val subtitle = "${incomeKindLabel(item.kind, s)}$bankSuffix"
+                    EditorialLedgerRow(
+                        title = cleanTitle,
+                        subtitle = subtitle,
+                        amountText = "+ ${formatBrl(item.amountCents)}",
+                        amountColor = palette.positive,
+                        dotColor = palette.positive,
+                        s = s,
+                        menuExpanded = rowMenuId == item.id,
+                        onRowClick = { onInspect(item.id) },
+                        onToggleMenu = { onRowMenuChange(if (rowMenuId == item.id) null else item.id) },
+                        onDismissMenu = { onRowMenuChange(null) },
+                        onEdit = {
+                            onRowMenuChange(null)
+                            onEdit(item.id)
+                        },
+                        onDuplicate = null,
+                        onDelete = {
+                            onRowMenuChange(null)
+                            onDelete(item.id)
+                        },
+                    )
+                    if (index < dayItems.lastIndex) {
+                        HairlineDivider(color = palette.hairline.copy(alpha = 0.55f))
+                    }
                 }
             }
         }
@@ -662,6 +984,8 @@ private fun IncomesSectionList(
 private fun SubscriptionsSectionList(
     s: AppStrings,
     visibleSubscriptions: List<Subscription>,
+    categoryById: Map<String, Category>,
+    categoryIndexById: Map<String, Int>,
     visibleCount: Int,
     onLoadMore: () -> Unit,
     listState: LazyListState,
@@ -671,18 +995,25 @@ private fun SubscriptionsSectionList(
     onDuplicate: (String) -> Unit,
     onDelete: (String) -> Unit,
 ) {
+    val palette = LocalGystPalette.current
     val items = visibleSubscriptions.take(visibleCount)
     LazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
         if (items.isEmpty()) {
             item { EmptyListPlaceholder(s.noRecords) }
         } else {
             itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
-                LedgerRow(
+                val catName = categoryById[item.categoryId]?.name ?: s.category
+                val catIndex = categoryIndexById[item.categoryId] ?: 0
+                val dotColor = palette.chartSeries[catIndex % palette.chartSeries.size]
+                EditorialLedgerRow(
                     title = item.name,
-                    subtitle = "${s.ledger.billingDay} ${item.billingDay}",
+                    subtitle = "$catName • ${s.ledger.billingDay} ${item.billingDay}",
                     amountText = formatBrl(item.amountCents),
+                    amountColor = MaterialTheme.colorScheme.onSurface,
+                    dotColor = dotColor,
                     s = s,
                     menuExpanded = rowMenuId == item.id,
+                    onRowClick = { onEdit(item.id) },
                     onToggleMenu = { onRowMenuChange(if (rowMenuId == item.id) null else item.id) },
                     onDismissMenu = { onRowMenuChange(null) },
                     onEdit = {
@@ -699,12 +1030,15 @@ private fun SubscriptionsSectionList(
                     },
                 )
                 if (index < items.lastIndex) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    HairlineDivider(color = palette.hairline.copy(alpha = 0.55f))
                 }
             }
             if (visibleSubscriptions.size > visibleCount) {
                 item {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
                         CompactPrimaryButton(
                             text = s.loadMore,
                             compact = true,
@@ -723,52 +1057,91 @@ private fun SubscriptionsSectionList(
 private fun InstallmentsSectionList(
     s: AppStrings,
     visibleInstallments: List<InstallmentPlan>,
+    currentMonth: YearMonth,
+    categoryById: Map<String, Category>,
+    categoryIndexById: Map<String, Int>,
+    metadataFor: (String) -> OpenFinanceEntityMetadata?,
     visibleCount: Int,
     onLoadMore: () -> Unit,
     listState: LazyListState,
     rowMenuId: String?,
     onRowMenuChange: (String?) -> Unit,
+    onInspect: (String) -> Unit,
     onEdit: (String) -> Unit,
     onDuplicate: (String) -> Unit,
     onDelete: (String) -> Unit,
 ) {
+    val palette = LocalGystPalette.current
     val items = visibleInstallments.take(visibleCount)
     LazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
         if (items.isEmpty()) {
             item { EmptyListPlaceholder(s.noRecords) }
         } else {
             itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+                val meta = metadataFor(item.id)
+                val totalMonths =
+                    ((item.endYearMonth.year - item.startYearMonth.year) * 12 + (item.endYearMonth.month - item.startYearMonth.month) + 1)
+                        .coerceAtLeast(1)
+                val elapsedMonths =
+                    ((currentMonth.year - item.startYearMonth.year) * 12 + (currentMonth.month - item.startYearMonth.month) + 1)
+                        .coerceIn(1, totalMonths)
+                val progress = (elapsedMonths.toFloat() / totalMonths.toFloat()).coerceIn(0f, 1f)
                 val range =
-                    "${formatYearMonthHuman(item.startYearMonth, s.languageCode)} -> " +
+                    "${formatYearMonthHuman(item.startYearMonth, s.languageCode)} → " +
                         formatYearMonthHuman(item.endYearMonth, s.languageCode)
-                LedgerRow(
-                    title = item.name,
-                    subtitle = range,
-                    amountText = formatBrl(item.monthlyAmountCents),
-                    s = s,
-                    menuExpanded = rowMenuId == item.id,
-                    onToggleMenu = { onRowMenuChange(if (rowMenuId == item.id) null else item.id) },
-                    onDismissMenu = { onRowMenuChange(null) },
-                    onEdit = {
-                        onRowMenuChange(null)
-                        onEdit(item.id)
-                    },
-                    onDuplicate = {
-                        onRowMenuChange(null)
-                        onDuplicate(item.id)
-                    },
-                    onDelete = {
-                        onRowMenuChange(null)
-                        onDelete(item.id)
-                    },
-                )
+                val bankSuffix = meta?.institutionName?.takeIf(String::isNotBlank)?.let { " • $it" }.orEmpty()
+                val catIndex = categoryIndexById[item.categoryId] ?: 0
+                val dotColor = palette.chartSeries[catIndex % palette.chartSeries.size]
+
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { onInspect(item.id) }
+                            .padding(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    EditorialLedgerRow(
+                        title = item.name,
+                        subtitle = "$elapsedMonths/$totalMonths • $range$bankSuffix",
+                        amountText = formatBrl(item.monthlyAmountCents),
+                        amountColor = MaterialTheme.colorScheme.onSurface,
+                        dotColor = dotColor,
+                        s = s,
+                        menuExpanded = rowMenuId == item.id,
+                        onRowClick = { onInspect(item.id) },
+                        onToggleMenu = { onRowMenuChange(if (rowMenuId == item.id) null else item.id) },
+                        onDismissMenu = { onRowMenuChange(null) },
+                        onEdit = {
+                            onRowMenuChange(null)
+                            onEdit(item.id)
+                        },
+                        onDuplicate = {
+                            onRowMenuChange(null)
+                            onDuplicate(item.id)
+                        },
+                        onDelete = {
+                            onRowMenuChange(null)
+                            onDelete(item.id)
+                        },
+                    )
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 40.dp).height(3.dp).clip(RoundedCornerShape(2.dp)),
+                        color = dotColor,
+                        trackColor = palette.hairline,
+                    )
+                }
                 if (index < items.lastIndex) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    HairlineDivider(color = palette.hairline.copy(alpha = 0.55f))
                 }
             }
             if (visibleInstallments.size > visibleCount) {
                 item {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
                         CompactPrimaryButton(
                             text = s.loadMore,
                             compact = true,
@@ -784,12 +1157,45 @@ private fun InstallmentsSectionList(
 }
 
 @Composable
-private fun LedgerRow(
+private fun DateGroupHeaderRow(
+    label: String,
+    subtotalText: String,
+    subtotalColor: Color,
+) {
+    val palette = LocalGystPalette.current
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label.uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = subtotalText,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = subtotalColor,
+            )
+        }
+        HairlineDivider(modifier = Modifier.padding(top = 4.dp), color = palette.hairline)
+    }
+}
+
+@Composable
+private fun EditorialLedgerRow(
     title: String,
     subtitle: String,
     amountText: String,
+    amountColor: Color,
+    dotColor: Color,
     s: AppStrings,
     menuExpanded: Boolean,
+    onRowClick: () -> Unit,
     onToggleMenu: () -> Unit,
     onDismissMenu: () -> Unit,
     onEdit: () -> Unit,
@@ -798,14 +1204,27 @@ private fun LedgerRow(
     onIgnore: (() -> Unit)? = null,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onRowClick)
+                .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Box(
+            modifier =
+                Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 title,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -819,8 +1238,9 @@ private fun LedgerRow(
         }
         Text(
             amountText,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
+            color = amountColor,
         )
         Box {
             IconCompactButton(

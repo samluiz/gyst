@@ -2,7 +2,10 @@ package com.samluiz.gyst.presentation
 
 import com.samluiz.gyst.domain.export.LedgerCsvExporter
 import com.samluiz.gyst.domain.model.*
+import com.samluiz.gyst.domain.openfinance.BrazilianMerchantBrain
 import com.samluiz.gyst.domain.openfinance.LedgerMode
+import com.samluiz.gyst.domain.openfinance.MerchantCleaner
+import com.samluiz.gyst.domain.openfinance.OpenFinanceRepository
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.repository.*
 import com.samluiz.gyst.domain.service.AdvisorConfig
@@ -79,6 +82,7 @@ class MainStore(
     private val computeCashFlowForecastUseCase: ComputeCashFlowForecastUseCase,
     private val handleMonthRolloverUseCase: HandleMonthRolloverUseCase,
     private val savingsRepository: SavingsRepository? = null,
+    private val openFinanceRepository: OpenFinanceRepository? = null,
 ) {
     private companion object {
         const val TAG = "MainStore"
@@ -453,6 +457,97 @@ class MainStore(
     ) {
         scope.launchSafely {
             savingsActions.setItemBrandOverride(itemId = itemId, label = label, brandId = brandId)
+        }
+    }
+
+    fun quickChangeExpenseCategory(
+        expenseId: String,
+        newCategoryId: String,
+    ) {
+        scope.launchSafely {
+            val existing = expenseRepository.getById(expenseId) ?: return@launchSafely
+            if (existing.categoryId == newCategoryId) return@launchSafely
+            expenseRepository.upsert(existing.copy(categoryId = newCategoryId))
+            val display = existing.displayDescription().orEmpty()
+            val normalized = normalizeTransactionText(display)
+            if (normalized.isNotBlank()) {
+                val otherCount = expenseRepository.countByNormalizedMerchant(normalized, excludingExpenseId = expenseId)
+                if (otherCount > 0) {
+                    _state.update {
+                        it.copy(
+                            bulkRecategorizePrompt =
+                                BulkRecategorizePrompt(
+                                    merchantDisplay = MerchantCleaner.cleanDisplayTitle(display).ifBlank { display },
+                                    normalizedMerchant = normalized,
+                                    newCategoryId = newCategoryId,
+                                    matchingCount = otherCount,
+                                ),
+                        )
+                    }
+                }
+            }
+            refreshInternal(showSkeleton = false)
+        }
+    }
+
+    fun reclassifyHistoricalExpenses(doneMessageTemplate: String) {
+        scope.launchSafely {
+            val categories = categoryRepository.list()
+            if (categories.isEmpty()) return@launchSafely
+            val allExpenses = expenseRepository.listAll()
+            val allMeta =
+                openFinanceRepository?.listAllEntityMetadata().orEmpty()
+                    .associateBy { "${it.entityKind.name}:${it.entityId}" }
+            val fallbackCatId = BrazilianMerchantBrain.pickSafeFallbackCategoryId(categories)
+            val firstCatId = categories.firstOrNull()?.id
+            var updatedCount = 0
+            allExpenses.forEach { expense ->
+                val meta = allMeta["EXPENSE:${expense.id}"]
+                val rawDesc = meta?.descriptionRaw ?: expense.displayDescription().orEmpty()
+                val cleanedTitle =
+                    MerchantCleaner.cleanDisplayTitle(
+                        rawDescription = rawDesc,
+                        merchantName = meta?.merchantName,
+                        counterpartyName = meta?.counterpartyName,
+                    ).ifBlank { expense.displayDescription().orEmpty() }
+                val suggestedCat =
+                    BrazilianMerchantBrain.suggestCategoryId(
+                        description = "$rawDesc $cleanedTitle",
+                        merchantName = meta?.merchantName ?: meta?.merchantBusinessName ?: expense.merchant,
+                        categories = categories,
+                    )
+                val targetCatId =
+                    when {
+                        suggestedCat != null -> suggestedCat
+                        // Move uncategorized items that were dumped into an arbitrary first category (e.g. Ajuda)
+                        firstCatId != null &&
+                            fallbackCatId != null &&
+                            firstCatId != fallbackCatId &&
+                            expense.categoryId == firstCatId &&
+                            (
+                                rawDesc.contains("pix", ignoreCase = true) ||
+                                    rawDesc.contains("compra", ignoreCase = true) ||
+                                    rawDesc.contains("|")
+                            ) -> fallbackCatId
+                        else -> expense.categoryId
+                    }
+                val titleChanged = cleanedTitle.isNotBlank() && cleanedTitle != expense.note
+                val catChanged = targetCatId != expense.categoryId
+                if (titleChanged || catChanged) {
+                    expenseRepository.upsert(
+                        expense.copy(
+                            categoryId = targetCatId,
+                            note = cleanedTitle.ifBlank { expense.note },
+                            merchant = cleanedTitle.ifBlank { expense.merchant },
+                        ),
+                    )
+                    updatedCount++
+                }
+            }
+            _state.update {
+                it.copy(infoMessage = doneMessageTemplate.replace("{count}", updatedCount.toString()))
+            }
+            refreshInternal(showSkeleton = false)
         }
     }
 
@@ -1299,6 +1394,20 @@ class MainStore(
                 existingSubscriptions = subs,
                 existingInstallments = installments,
             ).filterNot { it.key in dismissedRecurringKeys }
+        val currentCycleMerchantNorms =
+            currentMonthAllExpenses
+                .map { normalizeTransactionText(it.displayDescription().orEmpty()) }
+                .filter(String::isNotBlank)
+                .toSet()
+        val predictedUpcomingBills =
+            detectedRecurringBills.filter { bill ->
+                val normBill = normalizeTransactionText(bill.name)
+                normBill.isNotBlank() &&
+                    currentCycleMerchantNorms.none { cur -> cur == normBill || cur.contains(normBill) || normBill.contains(cur) }
+            }
+        val entityMetadataMap =
+            openFinanceRepository?.listAllEntityMetadata().orEmpty()
+                .associateBy { "${it.entityKind.name}:${it.entityId}" }
         val goalProgress =
             FinancialAnalytics.computeGoalProgress(
                 goals = savingsGoals,
@@ -1349,7 +1458,9 @@ class MainStore(
                 dailyBurnSeries = dailyBurnSeries,
                 detectedInstallments = detectedInstallments,
                 detectedRecurringBills = detectedRecurringBills,
+                predictedUpcomingBills = predictedUpcomingBills,
                 openCardBills = openCardBills,
+                entityMetadata = entityMetadataMap,
                 recentHistorySummaries = trailingSummariesList.reversed(),
                 bulkRecategorizePrompt = previous.bulkRecategorizePrompt,
                 expensesPage = 0,

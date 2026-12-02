@@ -40,6 +40,7 @@ import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.openfinance.LedgerMode
+import com.samluiz.gyst.domain.openfinance.MerchantCleaner
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import com.samluiz.gyst.domain.openfinance.OpenFinanceItemInfo
 import com.samluiz.gyst.domain.usecase.GoalProgressSummary
@@ -230,7 +231,11 @@ internal fun ResumoTab(
                             )
                         }
                     }
-                    if (dueSchedules.isNotEmpty() || state.openFinance.upcomingScheduledDebits.isNotEmpty()) {
+                    if (
+                        dueSchedules.isNotEmpty() ||
+                        state.openFinance.upcomingScheduledDebits.isNotEmpty() ||
+                        state.predictedUpcomingBills.isNotEmpty()
+                    ) {
                         item {
                             UpcomingBillsSection(
                                 s = s,
@@ -328,7 +333,11 @@ internal fun ResumoTab(
                         }
                     }
                 }
-                if (dueSchedules.isNotEmpty() || state.openFinance.upcomingScheduledDebits.isNotEmpty()) {
+                if (
+                    dueSchedules.isNotEmpty() ||
+                    state.openFinance.upcomingScheduledDebits.isNotEmpty() ||
+                    state.predictedUpcomingBills.isNotEmpty()
+                ) {
                     item {
                         UpcomingBillsSection(
                             s = s,
@@ -742,15 +751,19 @@ private fun UpcomingBillsSection(
 ) {
     val subById = remember(state.subscriptions) { state.subscriptions.associateBy { it.id } }
     val instById = remember(state.installments) { state.installments.associateBy { it.id } }
+    val isOpenFinanceMode = state.ledgerMode == LedgerMode.OPEN_FINANCE
+    val shownDues = dueSchedules.take(5)
     val bankScheduled = state.openFinance.upcomingScheduledDebits.take(4)
+    val predicted = state.predictedUpcomingBills.take(4)
 
     PanelCard(title = s.ledger.upcomingBills, icon = Icons.Default.Event) {
-        dueSchedules.take(5).forEachIndexed { index, item ->
-            val label =
+        shownDues.forEachIndexed { index, item ->
+            val rawLabel =
                 when (item.kind) {
                     ScheduleKind.SUBSCRIPTION -> subById[item.refId]?.name ?: s.subscriptions
                     ScheduleKind.INSTALLMENT -> instById[item.refId]?.name ?: s.installments
                 }
+            val label = MerchantCleaner.cleanDisplayTitle(rawLabel).ifBlank { rawLabel }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -778,20 +791,29 @@ private fun UpcomingBillsSection(
                         text = formatBrl(item.amountCents),
                         style = MaterialTheme.typography.labelLarge,
                     )
-                    CompactPrimaryButton(
-                        text = s.ledger.markPaid,
-                        compact = true,
-                        subtle = true,
-                        squared = true,
-                        onClick = { onMarkSchedulePaid(item.id) },
-                    )
+                    if (isOpenFinanceMode) {
+                        StatusPill(
+                            label = s.v32.autoReconciledBadge,
+                            accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            showDot = false,
+                        )
+                    } else {
+                        CompactPrimaryButton(
+                            text = s.ledger.markPaid,
+                            compact = true,
+                            subtle = true,
+                            squared = true,
+                            onClick = { onMarkSchedulePaid(item.id) },
+                        )
+                    }
                 }
             }
-            if (index < minOf(dueSchedules.size, 5) - 1 || bankScheduled.isNotEmpty()) {
+            if (index < shownDues.lastIndex || bankScheduled.isNotEmpty() || predicted.isNotEmpty()) {
                 HairlineDivider()
             }
         }
         bankScheduled.forEachIndexed { index, debit ->
+            val label = MerchantCleaner.cleanDisplayTitle(debit.description).ifBlank { debit.description }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -799,7 +821,7 @@ private fun UpcomingBillsSection(
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        text = debit.description,
+                        text = label,
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -817,7 +839,38 @@ private fun UpcomingBillsSection(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            if (index < bankScheduled.lastIndex) {
+            if (index < bankScheduled.lastIndex || predicted.isNotEmpty()) {
+                HairlineDivider()
+            }
+        }
+        predicted.forEachIndexed { index, bill ->
+            val label = MerchantCleaner.cleanDisplayTitle(bill.name).ifBlank { bill.name }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = s.v32.predictedRecurringBadge.replace("{day}", bill.typicalDay.toString()),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = formatBrl(bill.averageAmountCents),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (index < predicted.lastIndex) {
                 HairlineDivider()
             }
         }

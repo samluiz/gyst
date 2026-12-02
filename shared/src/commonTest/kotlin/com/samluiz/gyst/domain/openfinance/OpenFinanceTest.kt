@@ -463,6 +463,120 @@ class OpenFinanceTest {
             assertEquals(2, txs[0].totalInstallments)
             assertEquals(9_990L, txs[1].amountCents)
         }
+
+    @Test
+    fun pluggyClientParsesRichTransactionAndInvestmentMetadata() =
+        runTest {
+            val mockEngine =
+                MockEngine { request ->
+                    val jsonHeaders = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    when (request.url.encodedPath) {
+                        "/v2/transactions" ->
+                            respond(
+                                """
+                                {
+                                  "results": [
+                                    {
+                                      "id": "tx-rich-1",
+                                      "accountId": "acc-1",
+                                      "date": "2026-12-01T10:00:00.000Z",
+                                      "description": "Compra no débito|PAGUE MENOS",
+                                      "descriptionRaw": "Compra no débito|PAGUE MENOS FILIAL 42",
+                                      "operationType": "CARTAO_DEBITO",
+                                      "amount": 49.90,
+                                      "type": "DEBIT",
+                                      "status": "POSTED",
+                                      "category": "Healthcare",
+                                      "merchant": {
+                                        "name": "Pague Menos",
+                                        "businessName": "Empreendimentos Pague Menos S/A",
+                                        "cnpj": "06626253000151",
+                                        "cnae": "4771701"
+                                      },
+                                      "paymentData": {
+                                        "receiver": {
+                                          "name": "Pague Menos SA",
+                                          "documentNumber": {"value": "06.626.253/0001-51"},
+                                          "routingNumber": "341"
+                                        }
+                                      },
+                                      "creditCardMetadata": {
+                                        "installmentNumber": 2,
+                                        "totalInstallments": 4,
+                                        "totalAmount": 199.60,
+                                        "cardNumber": "4821",
+                                        "purchaseDate": "2026-11-01T12:00:00.000Z",
+                                        "billId": "bill-dec"
+                                      }
+                                    }
+                                  ],
+                                  "next": null
+                                }
+                                """.trimIndent(),
+                                HttpStatusCode.OK,
+                                jsonHeaders,
+                            )
+                        "/investments" ->
+                            respond(
+                                """
+                                {
+                                  "results": [
+                                    {
+                                      "id": "inv-1",
+                                      "itemId": "item-1",
+                                      "name": "CDB Liquidez Diária",
+                                      "type": "FIXED_INCOME",
+                                      "subtype": "CDB",
+                                      "balance": 15250.40,
+                                      "amount": 15000.00,
+                                      "amountProfit": 250.40,
+                                      "taxes": 37.56,
+                                      "code": "CDB123",
+                                      "isin": "BRCDB00001",
+                                      "issuer": "Banco Inter",
+                                      "rate": 102,
+                                      "rateType": "CDI",
+                                      "dueDate": "2028-06-15T00:00:00.000Z"
+                                    }
+                                  ]
+                                }
+                                """.trimIndent(),
+                                HttpStatusCode.OK,
+                                jsonHeaders,
+                            )
+                        else -> respond("""{"results":[]}""", HttpStatusCode.OK, jsonHeaders)
+                    }
+                }
+            val client = PluggyOpenFinanceClient(httpClient = HttpClient(mockEngine))
+            val account = OpenFinanceAccount("acc-1", "item-1", "Nubank", "Cartão", type = OpenFinanceAccountType.CREDIT)
+            val txs = client.fetchTransactions("api-key", account, LocalDate(2026, 11, 1), LocalDate(2026, 12, 1))
+            assertEquals(1, txs.size)
+            val tx = txs.first()
+            assertEquals("Compra no débito|PAGUE MENOS FILIAL 42", tx.descriptionRaw)
+            assertEquals("CARTAO_DEBITO", tx.operationType)
+            assertEquals("Pague Menos", tx.merchantName)
+            assertEquals("Empreendimentos Pague Menos S/A", tx.merchantBusinessName)
+            assertEquals("06626253000151", tx.merchantCnpj)
+            assertEquals("4771701", tx.merchantCnae)
+            assertEquals("Pague Menos SA", tx.counterpartyName)
+            assertEquals("06.626.253/0001-51", tx.counterpartyDocument)
+            assertEquals("4821", tx.cardLastDigits)
+            assertEquals(19_960L, tx.totalPurchaseCents)
+            assertEquals(LocalDate(2026, 11, 1), tx.purchaseDate)
+            assertEquals("bill-dec", tx.billId)
+
+            val investments = client.fetchInvestments("api-key", OpenFinanceItemInfo("item-1", "Inter", "UPDATED"))
+            assertEquals(1, investments.size)
+            val inv = investments.first()
+            assertEquals(1_525_040L, inv.balanceCents)
+            assertEquals(25_040L, inv.profitCents)
+            assertEquals(3_756L, inv.taxesCents)
+            assertEquals("CDB123", inv.code)
+            assertEquals("BRCDB00001", inv.isin)
+            assertEquals("Banco Inter", inv.issuer)
+            assertEquals("102% CDI", inv.rateDisplay)
+            assertEquals(LocalDate(2028, 6, 15), inv.dueDate)
+        }
 }
 
 private class FakeOpenFinanceProvider : OpenFinanceProvider {

@@ -37,7 +37,7 @@ object OpenFinanceTransactionMapper {
         today: LocalDate? = null,
     ): List<OpenFinanceReviewItem> {
         val matcher = MerchantCategoryMatcher(existingExpenses, categories)
-        val fallbackCategoryId = categories.firstOrNull()?.id
+        val fallbackCategoryId = BrazilianMerchantBrain.pickSafeFallbackCategoryId(categories)
         val seenExternalIds = alreadyImportedExternalIds.toMutableSet()
 
         // Ignore PENDING authorizations and future-dated scheduled debits so neither pre-auths
@@ -92,6 +92,11 @@ object OpenFinanceTransactionMapper {
                 if (kind == StatementRowKind.EXPENSE) {
                     matchedSchedule?.categoryId
                         ?: matcher.matchCategoryId(description = displayDescription)
+                        ?: BrazilianMerchantBrain.suggestCategoryId(
+                            description = "${tx.descriptionRaw ?: tx.description} $displayDescription",
+                            merchantName = tx.merchantName ?: tx.merchantBusinessName,
+                            categories = categories,
+                        )
                         ?: matchProviderCategory(tx.providerCategory, categories)
                         ?: fallbackCategoryId
                 } else {
@@ -292,7 +297,14 @@ object OpenFinanceTransactionMapper {
     }
 
     internal fun formatDisplayDescription(tx: OpenFinanceTransaction): String {
-        val base = tx.description.trim().ifBlank { tx.institutionName }
+        val raw = tx.description.trim().ifBlank { tx.institutionName }
+        val base =
+            MerchantCleaner.cleanDisplayTitle(
+                rawDescription = raw,
+                merchantName = tx.merchantName,
+                counterpartyName = tx.counterpartyName,
+                isPixIncome = tx.direction == OpenFinanceDirection.CREDIT && tx.operationType.equals("PIX", ignoreCase = true),
+            ).ifBlank { raw }
         val num = tx.installmentNumber
         val total = tx.totalInstallments
         if (num == null || total == null || total <= 1) return base

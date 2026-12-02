@@ -10,15 +10,20 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.samluiz.gyst.android.detection.TransactionSuggestionDeepLink
 import com.samluiz.gyst.app.GystRoot
+import com.samluiz.gyst.app.GystThemePreset
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
 import com.samluiz.gyst.domain.service.ImageImportService
 import com.samluiz.gyst.presentation.AppNavigator
+import com.samluiz.gyst.presentation.MainStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
 
@@ -56,6 +61,18 @@ class MainActivity : ComponentActivity() {
         koin.getOrNull<AndroidStatementFilePickerService>()?.bind(this)
         automaticDetectionService = koin.getOrNull()
         openFinanceSyncService = koin.getOrNull()
+        val mainStore = koin.get<MainStore>()
+        lifecycleScope.launch {
+            mainStore.state
+                .map { GystThemePreset.fromId(it.themeMode).isDark }
+                .distinctUntilChanged()
+                .collect { isDark ->
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !isDark
+                        isAppearanceLightNavigationBars = !isDark
+                    }
+                }
+        }
         handleLaunchIntent(intent)
         setContent {
             GystRoot()

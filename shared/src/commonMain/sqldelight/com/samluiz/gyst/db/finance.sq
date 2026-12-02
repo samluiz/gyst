@@ -373,6 +373,43 @@ CREATE TABLE savings_reserve (
 CREATE INDEX IF NOT EXISTS idx_savings_reserve_goal ON savings_reserve(linked_goal_id);
 CREATE INDEX IF NOT EXISTS idx_savings_reserve_source ON savings_reserve(source);
 
+CREATE TABLE open_finance_entity_metadata (
+    entity_kind TEXT NOT NULL CHECK(entity_kind IN ('EXPENSE', 'INCOME', 'INSTALLMENT', 'RESERVE')),
+    entity_id TEXT NOT NULL,
+    external_id TEXT,
+    institution_name TEXT,
+    account_name TEXT,
+    account_number TEXT,
+    operation_type TEXT,
+    description_raw TEXT,
+    provider_category TEXT,
+    merchant_name TEXT,
+    merchant_business_name TEXT,
+    merchant_cnpj TEXT,
+    merchant_cnae TEXT,
+    counterparty_name TEXT,
+    counterparty_document TEXT,
+    counterparty_bank TEXT,
+    card_last_digits TEXT,
+    installment_number INTEGER,
+    total_installments INTEGER,
+    total_purchase_cents INTEGER,
+    purchase_date TEXT,
+    bill_id TEXT,
+    investment_code TEXT,
+    investment_isin TEXT,
+    investment_issuer TEXT,
+    investment_rate TEXT,
+    investment_gross_cents INTEGER,
+    investment_profit_cents INTEGER,
+    investment_taxes_cents INTEGER,
+    investment_due_date TEXT,
+    synced_at TEXT NOT NULL,
+    PRIMARY KEY (entity_kind, entity_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_of_metadata_external ON open_finance_entity_metadata(external_id);
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_budget_month_year_month_unique
 ON budget_month(year_month);
 
@@ -1412,3 +1449,29 @@ DELETE FROM savings_goal WHERE id = ?;
 
 deleteAllSavingsGoals:
 DELETE FROM savings_goal;
+
+selectOpenFinanceImportedTargetsByProvider:
+SELECT external_id, target_kind, target_id FROM open_finance_imported_tx WHERE provider_id = ?;
+
+upsertOpenFinanceEntityMetadata:
+INSERT OR REPLACE INTO open_finance_entity_metadata(
+    entity_kind, entity_id, external_id, institution_name, account_name, account_number,
+    operation_type, description_raw, provider_category, merchant_name, merchant_business_name,
+    merchant_cnpj, merchant_cnae, counterparty_name, counterparty_document, counterparty_bank,
+    card_last_digits, installment_number, total_installments, total_purchase_cents, purchase_date,
+    bill_id, investment_code, investment_isin, investment_issuer, investment_rate,
+    investment_gross_cents, investment_profit_cents, investment_taxes_cents, investment_due_date, synced_at
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectAllOpenFinanceEntityMetadata:
+SELECT * FROM open_finance_entity_metadata;
+
+selectOpenFinanceEntityMetadata:
+SELECT * FROM open_finance_entity_metadata WHERE entity_kind = ? AND entity_id = ? LIMIT 1;
+
+deleteAllOpenFinanceEntityMetadata:
+DELETE FROM open_finance_entity_metadata;
+
+deleteOpenFinanceEntityMetadataByKinds:
+DELETE FROM open_finance_entity_metadata WHERE entity_kind IN ('EXPENSE', 'INCOME');

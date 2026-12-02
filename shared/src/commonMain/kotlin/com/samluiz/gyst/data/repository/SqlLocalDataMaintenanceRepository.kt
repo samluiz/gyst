@@ -11,6 +11,7 @@ class SqlLocalDataMaintenanceRepository(private val holder: DatabaseHolder) : Lo
                 q.deleteAllNotificationIngestions()
                 q.deleteAllExpenseOrigins()
                 q.deleteAllOpenFinanceImportedTx()
+                q.deleteAllOpenFinanceEntityMetadata()
                 q.deleteAllTransactionCandidates()
                 q.deleteAllTransactionImportSessions()
                 q.deleteAllAdvisorConversations()
