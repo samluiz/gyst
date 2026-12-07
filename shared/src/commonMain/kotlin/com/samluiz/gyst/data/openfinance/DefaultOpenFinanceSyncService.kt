@@ -2706,6 +2706,7 @@ class DefaultOpenFinanceSyncService(
         val notifiedIds = loadNotifiedEventIds()
         val notifiedSet = notifiedIds.toMutableSet()
         val recentCutoff = today.minus(DatePeriod(days = ACTIVITY_RECENT_LOOKBACK_DAYS))
+        val importedTargetsByExternalId = openFinanceRepository.listImportedTargetsByProvider(provider.id)
         val events = mutableListOf<OpenFinanceActivityEvent>()
         val accountsWithBalanceExplained = mutableSetOf<String>()
 
@@ -2750,6 +2751,22 @@ class DefaultOpenFinanceSyncService(
                         } else {
                             null
                         }
+                    val importedTarget = importedTargetsByExternalId[tx.externalId]
+                    val resolvedTargetKind =
+                        when (importedTarget?.first) {
+                            "EXPENSE" -> OpenFinanceEntityKind.EXPENSE
+                            "INCOME" -> OpenFinanceEntityKind.INCOME
+                            else -> null
+                        }
+                    val resolvedTargetId = importedTarget?.second
+                    val storedDate =
+                        when (resolvedTargetKind) {
+                            OpenFinanceEntityKind.EXPENSE ->
+                                resolvedTargetId?.let { expenseRepository.getById(it)?.occurredAt }
+                            OpenFinanceEntityKind.INCOME ->
+                                resolvedTargetId?.let { incomeRepository.getById(it)?.receivedAt }
+                            else -> null
+                        }
                     events +=
                         OpenFinanceActivityEvent(
                             id = eventId,
@@ -2758,8 +2775,10 @@ class DefaultOpenFinanceSyncService(
                             institutionName = institution,
                             amountCents = tx.amountCents,
                             paymentMethod = item.paymentMethod,
-                            occurredAt = effectiveActivityDate,
+                            occurredAt = storedDate ?: effectiveActivityDate,
                             newBalanceCents = attachBalance,
+                            targetKind = resolvedTargetKind,
+                            targetId = resolvedTargetId,
                         )
                     notifiedSet += eventId
                     notifiedIds += eventId

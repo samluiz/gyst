@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material3.Icon
@@ -23,6 +24,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -592,6 +594,17 @@ private fun DetailHeroHeader(
     institutionName: String?,
     pills: List<String>,
 ) {
+    val bankAppLauncher = rememberBankAppLauncher()
+    val bankBrand =
+        remember(institutionName) {
+            institutionName?.takeIf(String::isNotBlank)?.let {
+                BrazilianBankBrand.resolveFromHints(listOf(it))
+            }
+        }
+    val canOpenBankApp =
+        remember(bankBrand, bankAppLauncher) {
+            bankBrand != null && bankAppLauncher.canLaunch(bankBrand.androidPackageNames)
+        }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -615,6 +628,15 @@ private fun DetailHeroHeader(
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = amountColor,
+                )
+            }
+            if (canOpenBankApp && bankBrand != null) {
+                IconCompactButton(
+                    icon = Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = bankBrand.displayName,
+                    compact = true,
+                    subtle = true,
+                    onClick = { bankAppLauncher.launch(bankBrand.androidPackageNames) },
                 )
             }
         }

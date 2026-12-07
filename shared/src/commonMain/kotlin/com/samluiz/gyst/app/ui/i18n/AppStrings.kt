@@ -298,6 +298,7 @@ data class UiV38Strings(
     // Refunds in income toggle
     val includeRefundsTitle: String,
     val includeRefundsHint: String,
+    val openBankApp: String,
 )
 
 @Immutable
@@ -1931,6 +1932,7 @@ private val ptBr =
                 includeRefundsHint =
                     "Quando ativado, reembolsos e cashback entram na receita realizada do mês para compensar compras estornadas. " +
                         "Nunca altera a previsão de meses futuros.",
+                openBankApp = "Abrir app do banco",
             ),
     )
 
@@ -2849,6 +2851,7 @@ private val enUs =
                 includeRefundsHint =
                     "When enabled, refunds and cashback count toward actual monthly income to offset refunded purchases. " +
                         "Never inflates future months.",
+                openBankApp = "Open bank app",
             ),
     )
 

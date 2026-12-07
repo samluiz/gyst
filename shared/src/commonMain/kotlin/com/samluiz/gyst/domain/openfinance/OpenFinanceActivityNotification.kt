@@ -26,6 +26,8 @@ data class OpenFinanceActivityEvent(
     val paymentMethod: PaymentMethod? = null,
     val occurredAt: LocalDate? = null,
     val newBalanceCents: Long? = null,
+    val targetKind: OpenFinanceEntityKind? = null,
+    val targetId: String? = null,
 )
 
 /**

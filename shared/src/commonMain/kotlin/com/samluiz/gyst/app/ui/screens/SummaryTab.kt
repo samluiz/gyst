@@ -22,10 +22,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -740,6 +742,16 @@ private fun BankAccountBalanceRow(
     account: BankAccountBalanceSummary,
 ) {
     val palette = LocalGystPalette.current
+    val bankAppLauncher = rememberBankAppLauncher()
+    val brand =
+        remember(account.brandId, account.displayLabel, account.institutionName) {
+            BrazilianBankBrand.fromId(account.brandId)
+                ?: BrazilianBankBrand.resolveFromHints(listOf(account.displayLabel, account.institutionName))
+        }
+    val canOpenBankApp =
+        remember(brand, bankAppLauncher) {
+            brand != null && bankAppLauncher.canLaunch(brand.androidPackageNames)
+        }
     val (statusColor, statusWarning) =
         when (account.status.uppercase()) {
             "CONSENT_EXPIRED" -> gystWarningColor() to s.v3.bankStatusRenew
@@ -763,36 +775,49 @@ private fun BankAccountBalanceRow(
             institutionName = account.displayLabel,
             size = 20.dp,
         )
-        Row(
+        Column(
             modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
-            Text(
-                text = account.displayName,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = if (hasBalance) FontWeight.Medium else FontWeight.Normal,
-                color =
-                    if (hasBalance) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Box(
-                modifier =
-                    Modifier
-                        .size(6.dp)
-                        .background(statusColor, CircleShape),
-            )
-            if (statusWarning != null) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = statusWarning,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = statusColor,
+                    text = account.displayName,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = if (hasBalance) FontWeight.Medium else FontWeight.Normal,
+                    color =
+                        if (hasBalance) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Box(
+                    modifier =
+                        Modifier
+                            .size(6.dp)
+                            .background(statusColor, CircleShape),
+                )
+                if (statusWarning != null) {
+                    Text(
+                        text = statusWarning,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor,
+                        maxLines = 1,
+                    )
+                }
+            }
+            account.lastUpdatedAtIso?.let { updatedIso ->
+                Text(
+                    text = formatInstantHuman(updatedIso, s.languageCode),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -803,6 +828,18 @@ private fun BankAccountBalanceRow(
             color = amountColor,
             maxLines = 1,
         )
+        if (canOpenBankApp && brand != null) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                contentDescription = s.v38.openBankApp,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
+                modifier =
+                    Modifier
+                        .size(16.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { bankAppLauncher.launch(brand.androidPackageNames) },
+            )
+        }
     }
 }
 

@@ -116,6 +116,8 @@ internal fun DespesasTab(
     canImportStatements: Boolean = true,
     initialCardFilter: String? = null,
     onConsumeInitialCardFilter: () -> Unit = {},
+    pendingTransactionDetail: com.samluiz.gyst.presentation.PendingTransactionDetail? = null,
+    onConsumePendingTransactionDetail: () -> Unit = {},
     onOpenImageImport: () -> Unit,
     onOpenStatementImport: () -> Unit,
     onOpenOpenFinance: () -> Unit = {},
@@ -168,6 +170,35 @@ internal fun DespesasTab(
         if (initialCardFilter != null) {
             selectedCardFilter = initialCardFilter
             onConsumeInitialCardFilter()
+        }
+    }
+
+    LaunchedEffect(pendingTransactionDetail, state.expenses, state.incomes) {
+        val pending = pendingTransactionDetail ?: return@LaunchedEffect
+        when (pending.kind) {
+            OpenFinanceEntityKind.EXPENSE -> {
+                if (state.expenses.any { it.id == pending.targetId }) {
+                    selectedCategoryFilter = null
+                    selectedCardFilter = null
+                    searchQuery = ""
+                    if (pagerState.currentPage != ExpensesSection.DESPESAS.ordinal) {
+                        pagerState.scrollToPage(ExpensesSection.DESPESAS.ordinal)
+                    }
+                    inspectingExpenseId = pending.targetId
+                    onConsumePendingTransactionDetail()
+                }
+            }
+            OpenFinanceEntityKind.INCOME -> {
+                if (state.incomes.any { it.id == pending.targetId }) {
+                    searchQuery = ""
+                    if (pagerState.currentPage != ExpensesSection.RECEITAS.ordinal) {
+                        pagerState.scrollToPage(ExpensesSection.RECEITAS.ordinal)
+                    }
+                    inspectingIncomeId = pending.targetId
+                    onConsumePendingTransactionDetail()
+                }
+            }
+            else -> onConsumePendingTransactionDetail()
         }
     }
 

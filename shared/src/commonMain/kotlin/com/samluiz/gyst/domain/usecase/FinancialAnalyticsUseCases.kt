@@ -137,6 +137,7 @@ data class BankAccountBalanceSummary(
     val balanceCents: Long,
     val positiveShareBps: Int,
     val status: String,
+    val lastUpdatedAtIso: String? = null,
 ) {
     val displayName: String
         get() =
@@ -1310,6 +1311,7 @@ object FinancialAnalytics {
                     balanceCents = balance,
                     positiveShareBps = shareBps,
                     status = item?.status ?: "UPDATED",
+                    lastUpdatedAtIso = item?.lastUpdatedAtIso,
                 )
             }
             .sortedWith(

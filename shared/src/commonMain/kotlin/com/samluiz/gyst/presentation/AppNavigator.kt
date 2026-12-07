@@ -1,9 +1,11 @@
 package com.samluiz.gyst.presentation
 
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.datetime.LocalDate
 
 enum class MainTab {
     SUMMARY,
@@ -32,10 +34,17 @@ sealed interface AppDestination {
     data class SuggestionReview(val suggestionId: String) : AppDestination
 }
 
+data class PendingTransactionDetail(
+    val kind: OpenFinanceEntityKind,
+    val targetId: String,
+    val occurredAt: LocalDate? = null,
+)
+
 data class AppNavigationState(
     val selectedTab: MainTab = MainTab.SUMMARY,
     val planningSection: PlanningSection = PlanningSection.FUTURE,
     val destination: AppDestination? = null,
+    val pendingTransactionDetail: PendingTransactionDetail? = null,
 )
 
 class AppNavigator {
@@ -76,6 +85,30 @@ class AppNavigator {
                 destination = AppDestination.SuggestionReview(suggestionId),
             )
         }
+    }
+
+    fun openTransactionDetail(
+        kind: OpenFinanceEntityKind,
+        targetId: String,
+        occurredAt: LocalDate? = null,
+    ) {
+        if (targetId.isBlank()) return
+        mutableState.update { current ->
+            current.copy(
+                selectedTab = MainTab.EXPENSES,
+                destination = null,
+                pendingTransactionDetail =
+                    PendingTransactionDetail(
+                        kind = kind,
+                        targetId = targetId,
+                        occurredAt = occurredAt,
+                    ),
+            )
+        }
+    }
+
+    fun consumePendingTransactionDetail() {
+        mutableState.update { current -> current.copy(pendingTransactionDetail = null) }
     }
 
     fun back(): Boolean {

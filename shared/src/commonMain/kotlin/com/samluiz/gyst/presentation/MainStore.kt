@@ -337,6 +337,15 @@ class MainStore(
         }
     }
 
+    fun selectMonth(targetMonth: YearMonth) {
+        scope.launchSafely {
+            if (_state.value.currentMonth != targetMonth) {
+                _state.update { it.copy(currentMonth = targetMonth) }
+                refreshInternal(showSkeleton = false)
+            }
+        }
+    }
+
     fun loadMoreExpenses() {
         scope.launchSafely {
             val snapshot = _state.value

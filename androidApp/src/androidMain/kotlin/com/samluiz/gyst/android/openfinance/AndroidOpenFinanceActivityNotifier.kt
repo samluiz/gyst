@@ -18,15 +18,49 @@ import com.samluiz.gyst.android.detection.NotificationDisplaySafety
 import com.samluiz.gyst.domain.openfinance.OpenFinanceActivityEvent
 import com.samluiz.gyst.domain.openfinance.OpenFinanceActivityEventKind
 import com.samluiz.gyst.domain.openfinance.OpenFinanceActivityNotifier
+import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
 import com.samluiz.gyst.logging.AppLogger
+import kotlinx.datetime.LocalDate
 import java.security.MessageDigest
 import kotlin.math.abs
+
+data class OpenFinanceTransactionDeepLink(
+    val kind: OpenFinanceEntityKind,
+    val targetId: String,
+    val occurredAt: LocalDate? = null,
+)
+
+object OpenFinanceActivityDeepLink {
+    const val EXTRA_TARGET_KIND = "gyst.open_finance.target_kind"
+    const val EXTRA_TARGET_ID = "gyst.open_finance.target_id"
+    const val EXTRA_OCCURRED_AT = "gyst.open_finance.occurred_at"
+
+    fun parse(intent: Intent?): OpenFinanceTransactionDeepLink? {
+        val rawKind = intent?.getStringExtra(EXTRA_TARGET_KIND)?.trim()?.takeIf(String::isNotBlank) ?: return null
+        val targetId = intent.getStringExtra(EXTRA_TARGET_ID)?.trim()?.takeIf(String::isNotBlank) ?: return null
+        val kind = runCatching { OpenFinanceEntityKind.valueOf(rawKind) }.getOrNull() ?: return null
+        if (kind != OpenFinanceEntityKind.EXPENSE && kind != OpenFinanceEntityKind.INCOME) return null
+        val occurredAt =
+            intent.getStringExtra(EXTRA_OCCURRED_AT)
+                ?.trim()
+                ?.takeIf(String::isNotBlank)
+                ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        return OpenFinanceTransactionDeepLink(
+            kind = kind,
+            targetId = targetId,
+            occurredAt = occurredAt,
+        )
+    }
+}
 
 data class OpenFinanceNotificationMessage(
     val stableKey: String,
     val title: String,
     val body: String,
     val expandedLines: List<String> = emptyList(),
+    val targetKind: OpenFinanceEntityKind? = null,
+    val targetId: String? = null,
+    val occurredAtIso: String? = null,
 )
 
 data class OpenFinanceNotificationStrings(
@@ -67,12 +101,16 @@ object OpenFinanceActivityFormatter {
         val extra = events.size - previewLines.size
         val allLines = if (extra > 0) previewLines + strings.batchMore(extra) else previewLines
         val batchKey = "batch:${events.joinToString("|") { it.id }}"
+        val leadTarget = events.firstOrNull { it.targetKind != null && !it.targetId.isNullOrBlank() }
         return listOf(
             OpenFinanceNotificationMessage(
                 stableKey = batchKey,
                 title = strings.batchTitle(events.size),
                 body = previewLines.first(),
                 expandedLines = allLines,
+                targetKind = leadTarget?.targetKind,
+                targetId = leadTarget?.targetId,
+                occurredAtIso = leadTarget?.occurredAt?.toString(),
             ),
         )
     }
@@ -115,6 +153,9 @@ object OpenFinanceActivityFormatter {
             stableKey = event.id,
             title = title,
             body = body,
+            targetKind = event.targetKind,
+            targetId = event.targetId,
+            occurredAtIso = event.occurredAt?.toString(),
         )
     }
 
@@ -171,6 +212,11 @@ class AndroidOpenFinanceActivityNotifier(
         val launchIntent =
             Intent(appContext, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                if (message.targetKind != null && !message.targetId.isNullOrBlank()) {
+                    putExtra(OpenFinanceActivityDeepLink.EXTRA_TARGET_KIND, message.targetKind.name)
+                    putExtra(OpenFinanceActivityDeepLink.EXTRA_TARGET_ID, message.targetId)
+                    message.occurredAtIso?.let { putExtra(OpenFinanceActivityDeepLink.EXTRA_OCCURRED_AT, it) }
+                }
             }
         val pendingIntent =
             PendingIntent.getActivity(

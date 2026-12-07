@@ -12,6 +12,7 @@ enum class BrazilianBankBrand(
     val monogram: String,
     val accentHex: Long,
     val keywords: List<String>,
+    val androidPackageNames: List<String> = emptyList(),
 ) {
     NUBANK(
         id = "nubank",
@@ -19,6 +20,7 @@ enum class BrazilianBankBrand(
         monogram = "Nu",
         accentHex = 0xFF820AD1,
         keywords = listOf("nubank", "nu pagamentos", "nu financeira", "ultravioleta", "roxinho", "caixinha nu"),
+        androidPackageNames = listOf("com.nu.production"),
     ),
     ITAU(
         id = "itau",
@@ -26,6 +28,7 @@ enum class BrazilianBankBrand(
         monogram = "it",
         accentHex = 0xFFEC7000,
         keywords = listOf("itau", "itaucard", "uniclass", "personnalite", "iti ", "itaubanco", "latam pass itau", "azul itau"),
+        androidPackageNames = listOf("com.itau", "com.itau.personnalite", "com.itau.iti", "com.itau.empresas"),
     ),
     CAIXA(
         id = "caixa",
@@ -33,6 +36,7 @@ enum class BrazilianBankBrand(
         monogram = "CX",
         accentHex = 0xFF005CA9,
         keywords = listOf("caixa", "cef", "cartoes caixa", "caixa economica", "caixa tem", "elo caixa", "sim caixa"),
+        androidPackageNames = listOf("br.com.gabba.Caixa", "br.gov.caixa.tem", "br.gov.caixa.cartoes"),
     ),
     MERCADO_PAGO(
         id = "mercado_pago",
@@ -40,6 +44,7 @@ enum class BrazilianBankBrand(
         monogram = "MP",
         accentHex = 0xFF009EE3,
         keywords = listOf("mercado pago", "mercadopago", "meli", "mercado livre"),
+        androidPackageNames = listOf("com.mercadopago.wallet"),
     ),
     INTER(
         id = "inter",
@@ -47,6 +52,7 @@ enum class BrazilianBankBrand(
         monogram = "in",
         accentHex = 0xFFFF7A00,
         keywords = listOf("banco inter", "intermedium", "inter black", "inter gold", "inter win", "inter "),
+        androidPackageNames = listOf("br.com.intermedium"),
     ),
     BRADESCO(
         id = "bradesco",
@@ -54,6 +60,7 @@ enum class BrazilianBankBrand(
         monogram = "Br",
         accentHex = 0xFFCC092F,
         keywords = listOf("bradesco", "bradescard", "next ", "prime bradesco", "elo nanquim bradesco"),
+        androidPackageNames = listOf("com.bradesco", "br.com.bradesco.next"),
     ),
     SANTANDER(
         id = "santander",
@@ -61,6 +68,7 @@ enum class BrazilianBankBrand(
         monogram = "St",
         accentHex = 0xFFEC0000,
         keywords = listOf("santander", "sx ", "unique santander", "unlimited santander", "way santander", "van gogh"),
+        androidPackageNames = listOf("com.santander.app", "br.com.santander.way"),
     ),
     BANCO_DO_BRASIL(
         id = "banco_do_brasil",
@@ -68,6 +76,7 @@ enum class BrazilianBankBrand(
         monogram = "BB",
         accentHex = 0xFFD4A800,
         keywords = listOf("banco do brasil", "ourocard", "bb ", "estilo bb"),
+        androidPackageNames = listOf("br.com.bb.android"),
     ),
     C6_BANK(
         id = "c6_bank",
@@ -75,6 +84,7 @@ enum class BrazilianBankBrand(
         monogram = "C6",
         accentHex = 0xFF4A4D52,
         keywords = listOf("c6 bank", "c6bank", "c6 carbon", "c6 "),
+        androidPackageNames = listOf("com.c6bank.app"),
     ),
     BTG(
         id = "btg",
@@ -82,6 +92,7 @@ enum class BrazilianBankBrand(
         monogram = "BTG",
         accentHex = 0xFF1F5FA6,
         keywords = listOf("btg", "pactual"),
+        androidPackageNames = listOf("com.btg.pactual.banking"),
     ),
     PICPAY(
         id = "picpay",
@@ -89,6 +100,7 @@ enum class BrazilianBankBrand(
         monogram = "PP",
         accentHex = 0xFF11C76F,
         keywords = listOf("picpay", "pic pay"),
+        androidPackageNames = listOf("com.picpay"),
     ),
     XP(
         id = "xp",
@@ -96,6 +108,7 @@ enum class BrazilianBankBrand(
         monogram = "XP",
         accentHex = 0xFFC8A951,
         keywords = listOf("xp investimentos", "xp visa", "banco xp", "rico "),
+        androidPackageNames = listOf("br.com.xp.carteira"),
     ),
     PAGBANK(
         id = "pagbank",
@@ -103,6 +116,7 @@ enum class BrazilianBankBrand(
         monogram = "PB",
         accentHex = 0xFF00A859,
         keywords = listOf("pagbank", "pagseguro"),
+        androidPackageNames = listOf("br.com.uol.ps.myaccount"),
     ),
     SICREDI(
         id = "sicredi",
@@ -110,6 +124,7 @@ enum class BrazilianBankBrand(
         monogram = "Si",
         accentHex = 0xFF3FA110,
         keywords = listOf("sicredi"),
+        androidPackageNames = listOf("br.com.sicredi.app"),
     ),
     SICOOB(
         id = "sicoob",
@@ -117,6 +132,7 @@ enum class BrazilianBankBrand(
         monogram = "Sc",
         accentHex = 0xFF00AE9D,
         keywords = listOf("sicoob"),
+        androidPackageNames = listOf("br.com.sicoobnet"),
     ),
     NEON(
         id = "neon",

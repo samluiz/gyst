@@ -13,6 +13,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.samluiz.gyst.android.detection.TransactionSuggestionDeepLink
+import com.samluiz.gyst.android.openfinance.OpenFinanceActivityDeepLink
 import com.samluiz.gyst.app.GystRoot
 import com.samluiz.gyst.app.GystThemePreset
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
@@ -131,5 +132,12 @@ class MainActivity : ComponentActivity() {
 
     private fun handleLaunchIntent(intent: Intent?) {
         TransactionSuggestionDeepLink.parse(intent)?.let(appNavigator::reviewSuggestion)
+        OpenFinanceActivityDeepLink.parse(intent)?.let { link ->
+            appNavigator.openTransactionDetail(
+                kind = link.kind,
+                targetId = link.targetId,
+                occurredAt = link.occurredAt,
+            )
+        }
     }
 }

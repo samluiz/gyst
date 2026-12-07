@@ -72,6 +72,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.service.AppUpdateState
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
@@ -130,6 +131,15 @@ fun GystRoot() {
             color = MaterialTheme.colorScheme.background,
         ) {
             LaunchedEffect(Unit) { store.bootstrap() }
+            LaunchedEffect(navigation.pendingTransactionDetail, state.cycleConfig) {
+                val pending = navigation.pendingTransactionDetail ?: return@LaunchedEffect
+                pending.occurredAt?.let { date ->
+                    val targetMonth = FinancialCycle.cycleMonthForDate(date, state.cycleConfig)
+                    if (targetMonth != state.currentMonth) {
+                        store.selectMonth(targetMonth)
+                    }
+                }
+            }
 
             if (state.showOnboarding && !state.isLoading) {
                 OnboardingScreen(
@@ -426,6 +436,8 @@ fun GystRoot() {
                                                         canImportStatements = statementImportState.isAvailable,
                                                         initialCardFilter = pendingExpensesCardFilter,
                                                         onConsumeInitialCardFilter = { pendingExpensesCardFilter = null },
+                                                        pendingTransactionDetail = navigation.pendingTransactionDetail,
+                                                        onConsumePendingTransactionDetail = navigator::consumePendingTransactionDetail,
                                                         onOpenImageImport = {
                                                             navigator.navigate(AppDestination.ImageImport())
                                                         },
