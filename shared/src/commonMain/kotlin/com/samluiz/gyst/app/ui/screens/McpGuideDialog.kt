@@ -38,21 +38,42 @@ internal fun ConnectAiMcpGuideDialog(
     val palette = LocalGystPalette.current
     val clipboard = LocalClipboardManager.current
     var readOnly by remember { mutableStateOf(false) }
+    var httpMode by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
 
     val configSnippet =
-        remember(readOnly) {
-            val argsJson = if (readOnly) """["--read-only"]""" else "[]"
-            """
-            {
-              "mcpServers": {
-                "gyst": {
-                  "command": "/path/to/gyst-mcp/bin/mcpServer",
-                  "args": $argsJson
+        remember(readOnly, httpMode) {
+            if (httpMode) {
+                val roFlag = if (readOnly) " --read-only" else ""
+                """
+                # 1. Start Streamable HTTP server:
+                ./gyst-mcp/bin/mcpServer --http --port=8787 --token=YOUR_SECRET$roFlag
+
+                # 2. Client MCP config (via Tailscale/Cloudflare/Railway):
+                {
+                  "mcpServers": {
+                    "gyst": {
+                      "url": "https://your-host/mcp",
+                      "headers": {
+                        "Authorization": "Bearer YOUR_SECRET"
+                      }
+                    }
+                  }
                 }
-              }
+                """.trimIndent()
+            } else {
+                val argsJson = if (readOnly) """["--read-only"]""" else "[]"
+                """
+                {
+                  "mcpServers": {
+                    "gyst": {
+                      "command": "/path/to/gyst-mcp/bin/mcpServer",
+                      "args": $argsJson
+                    }
+                  }
+                }
+                """.trimIndent()
             }
-            """.trimIndent()
         }
 
     AlertDialog(
@@ -81,6 +102,32 @@ internal fun ConnectAiMcpGuideDialog(
 
                 McpGuideStep(title = mcp.step1Title, body = mcp.step1Body)
                 McpGuideStep(title = mcp.step2Title, body = mcp.step2Body)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CompactPrimaryButton(
+                        text = "Stdio (Local)",
+                        compact = true,
+                        subtle = httpMode,
+                        squared = true,
+                        onClick = {
+                            httpMode = false
+                            copied = false
+                        },
+                    )
+                    CompactPrimaryButton(
+                        text = "Streamable HTTP",
+                        compact = true,
+                        subtle = !httpMode,
+                        squared = true,
+                        onClick = {
+                            httpMode = true
+                            copied = false
+                        },
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
