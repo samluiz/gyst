@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.BasicAlertDialog
@@ -70,6 +71,8 @@ internal fun EditorialSection(
     eyebrow: String,
     subtitle: String? = null,
     modifier: Modifier = Modifier,
+    onHelpClick: (() -> Unit)? = null,
+    helpContentDescription: String? = null,
     trailing: (@Composable () -> Unit)? = null,
     showBottomRule: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
@@ -85,13 +88,25 @@ internal fun EditorialSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = eyebrow.uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = eyebrow.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    onHelpClick?.let { onHelp ->
+                        SectionHelpBadge(
+                            onClick = onHelp,
+                            contentDescription = helpContentDescription,
+                        )
+                    }
+                }
                 subtitle?.let {
                     Text(
                         text = it,
@@ -108,6 +123,28 @@ internal fun EditorialSection(
         if (showBottomRule) {
             HairlineDivider(modifier = Modifier.padding(top = 6.dp), color = palette.hairline)
         }
+    }
+}
+
+@Composable
+private fun SectionHelpBadge(
+    onClick: () -> Unit,
+    contentDescription: String?,
+) {
+    Box(
+        modifier =
+            Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+            contentDescription = contentDescription,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+            modifier = Modifier.size(14.dp),
+        )
     }
 }
 
@@ -244,6 +281,8 @@ internal fun PanelCard(
     accentColor: Color = MaterialTheme.colorScheme.primary,
     borderColor: Color = LocalGystPalette.current.hairline,
     modifier: Modifier = Modifier,
+    onHelpClick: (() -> Unit)? = null,
+    helpContentDescription: String? = null,
     headerCenter: (@Composable () -> Unit)? = null,
     headerTrailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -287,6 +326,13 @@ internal fun PanelCard(
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = if (truncateTitle) TextOverflow.Ellipsis else TextOverflow.Visible,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                            }
+                            onHelpClick?.let { onHelp ->
+                                SectionHelpBadge(
+                                    onClick = onHelp,
+                                    contentDescription = helpContentDescription,
                                 )
                             }
                         }

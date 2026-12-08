@@ -2,8 +2,6 @@ package com.samluiz.gyst.app
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +26,6 @@ import androidx.compose.material.icons.filled.CreditCardOff
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
@@ -57,7 +54,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.domain.model.GoalCategory
@@ -168,7 +164,7 @@ private fun FuturePlanningTab(
     onDismissDetectedRecurringBill: (String) -> Unit,
     onSetVariableBudgetTarget: (Long?) -> Unit,
 ) {
-    var showFreedCashDialog by remember { mutableStateOf(false) }
+    var activeConceptHelp by remember { mutableStateOf<Pair<FinancialConcept, String?>?>(null) }
     var showVariableCapDialog by remember { mutableStateOf(false) }
     var replanExpanded by remember { mutableStateOf(false) }
     val hasCustomVariableCap = (state.variableBudgetTargetCents ?: 0L) > 0L
@@ -302,6 +298,34 @@ private fun FuturePlanningTab(
         PanelCard(
             title = s.longTermForecast,
             icon = Icons.Default.AutoGraph,
+            onHelpClick = {
+                val isPt = s.languageCode.equals("pt", ignoreCase = true)
+                val live =
+                    buildString {
+                        if (state.variableSpendBaselineCents > 0L) {
+                            append(
+                                if (isPt) {
+                                    "Média variável 3M: ${formatBrl(state.variableSpendBaselineCents)}."
+                                } else {
+                                    "3M variable avg: ${formatBrl(state.variableSpendBaselineCents)}."
+                                },
+                            )
+                        }
+                        val cap = state.variableBudgetTargetCents?.takeIf { it > 0L }
+                        if (cap != null) {
+                            if (isNotEmpty()) append(" ")
+                            append(
+                                if (isPt) {
+                                    "Seu teto variável ativo: ${formatBrl(cap)}."
+                                } else {
+                                    "Your active variable cap: ${formatBrl(cap)}."
+                                },
+                            )
+                        }
+                    }.ifBlank { null }
+                activeConceptHelp = FinancialConcept.VARIABLE_BASELINE to live
+            },
+            helpContentDescription = s.help.howItWorksA11y,
             headerTrailing = {
                 CompactPrimaryButton(
                     text = s.v32.variableCapAction,
@@ -490,15 +514,21 @@ private fun FuturePlanningTab(
         PanelCard(
             title = s.freedCashEvents,
             icon = Icons.Default.CreditCardOff,
-            headerTrailing = {
-                IconCompactButton(
-                    onClick = { showFreedCashDialog = true },
-                    icon = Icons.Default.Info,
-                    contentDescription = s.freedCashHowItWorks,
-                    compact = true,
-                    subtle = true,
-                )
+            onHelpClick = {
+                val nextEvent = installmentEndEvents.firstOrNull()
+                val isPt = s.languageCode.equals("pt", ignoreCase = true)
+                val live =
+                    nextEvent?.let { ev ->
+                        val monthLabel = formatYearMonthHuman(ev.month, s.languageCode)
+                        if (isPt) {
+                            "Próximo alívio: +${formatBrl(ev.freedCents)}/mês em $monthLabel."
+                        } else {
+                            "Next cash relief: +${formatBrl(ev.freedCents)}/month in $monthLabel."
+                        }
+                    }
+                activeConceptHelp = FinancialConcept.FREED_CASH to live
             },
+            helpContentDescription = s.help.howItWorksA11y,
         ) {
             if (commitmentStepPoints.any { it.commitmentsCents > 0L }) {
                 CommitmentStepDownChart(points = commitmentStepPoints)
@@ -522,7 +552,28 @@ private fun FuturePlanningTab(
         LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize()) {
             if (cashFlowPoints.size >= 2) {
                 item {
-                    EditorialSection(eyebrow = s.v3.cashFlowTitle) {
+                    EditorialSection(
+                        eyebrow = s.v3.cashFlowTitle,
+                        onHelpClick = {
+                            val nextMonth = effectiveForecast.getOrNull(1) ?: effectiveForecast.firstOrNull()
+                            val isPt = s.languageCode.equals("pt", ignoreCase = true)
+                            val live =
+                                nextMonth?.let { m ->
+                                    val label = formatYearMonthHuman(m.yearMonth, s.languageCode)
+                                    if (isPt) {
+                                        "$label: receita ${formatBrl(
+                                            m.incomeCents,
+                                        )}, saídas ${formatBrl(m.expectedSpendCents)}, livre ${formatBrl(m.expectedFreeBalanceCents)}."
+                                    } else {
+                                        "$label: income ${formatBrl(
+                                            m.incomeCents,
+                                        )}, outflow ${formatBrl(m.expectedSpendCents)}, free ${formatBrl(m.expectedFreeBalanceCents)}."
+                                    }
+                                }
+                            activeConceptHelp = FinancialConcept.CASH_FLOW_FORECAST to live
+                        },
+                        helpContentDescription = s.help.howItWorksA11y,
+                    ) {
                         CashFlowTimelineChart(
                             points = cashFlowPoints,
                             incomeLabel = s.v3.chartIncome,
@@ -621,35 +672,13 @@ private fun FuturePlanningTab(
         }
     }
 
-    if (showFreedCashDialog) {
-        AppDialog(
-            title = s.freedCashHowItWorks,
-            onClose = { showFreedCashDialog = false },
-            closeLabel = s.close,
-            onDismissRequest = { showFreedCashDialog = false },
-            maxWidth = 460.dp,
-        ) {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .background(
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                            RoundedCornerShape(12.dp),
-                        )
-                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    s.freedCashExplanation,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
+    activeConceptHelp?.let { (concept, liveCalculation) ->
+        ConceptHelpDialog(
+            s = s,
+            concept = concept,
+            liveCalculation = liveCalculation,
+            onDismiss = { activeConceptHelp = null },
+        )
     }
 }
 

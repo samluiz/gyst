@@ -320,6 +320,68 @@ data class UiV38Strings(
 )
 
 @Immutable
+data class ConceptHelpStrings(
+    val howItWorksA11y: String,
+    val liveNumbersHeading: String,
+    val guideButton: String,
+    val guideTitle: String,
+    val guideSubtitle: String,
+    // Projected balance
+    val balanceTitle: String,
+    val balanceSummary: String,
+    val balanceIncomeBullet: String,
+    val balanceExpensesBullet: String,
+    val balanceCommitmentsBullet: String,
+    val balanceDailyBullet: String,
+    val balanceTip: String,
+    // Spending pace (Ritmo de gastos)
+    val paceTitle: String,
+    val paceSummary: String,
+    val paceActualBullet: String,
+    val paceIdealBullet: String,
+    val paceAvgBullet: String,
+    val paceTip: String,
+    // Monthly card bills + Limit radar
+    val billsTitle: String,
+    val billsSummary: String,
+    val billsDueDateBullet: String,
+    val billsRadarBullet: String,
+    val billsPartialBullet: String,
+    val billsTip: String,
+    // Month comparison
+    val comparisonTitle: String,
+    val comparisonSummary: String,
+    val comparisonFairBullet: String,
+    val comparisonDeltaBullet: String,
+    val comparisonTip: String,
+    // Planned expenses
+    val plannedTitle: String,
+    val plannedSummary: String,
+    val plannedNoDupBullet: String,
+    val plannedCardBullet: String,
+    val plannedTip: String,
+    // Cash flow 12M
+    val cashFlowTitle: String,
+    val cashFlowSummary: String,
+    val cashFlowIncomeBullet: String,
+    val cashFlowOutflowBullet: String,
+    val cashFlowFreeBullet: String,
+    val cashFlowTip: String,
+    // Variable baseline / 12M forecast modes
+    val forecastTitle: String,
+    val forecastSummary: String,
+    val forecastFixedBullet: String,
+    val forecastAvgBullet: String,
+    val forecastCapBullet: String,
+    val forecastTip: String,
+    // Freed cash
+    val freedCashTitle: String,
+    val freedCashSummary: String,
+    val freedCashBullet: String,
+    val freedCashTip: String,
+)
+
+@Immutable
 data class OpenFinanceStrings(
     val title: String,
     val subtitle: String,
@@ -1030,6 +1092,7 @@ data class AppStrings(
     val v31: UiV31Strings,
     val v32: UiV32Strings,
     val v38: UiV38Strings,
+    val help: ConceptHelpStrings,
 ) : ImageImportStringValues by imageImportStrings
 
 private val ptBr =
@@ -1651,7 +1714,7 @@ private val ptBr =
                 themeOledPitch = "OLED Pitch",
                 burnPaceTitle = "Ritmo de gastos do mês",
                 burnActual = "Real acumulado",
-                burnIdeal = "Ritmo ideal",
+                burnIdeal = "Meta até hoje",
                 burnAverage = "Média 3M",
                 burnUnderPace = "{amount} abaixo do ritmo",
                 burnOverPace = "{amount} acima do ritmo",
@@ -1970,6 +2033,88 @@ private val ptBr =
                 cardPartialMustExceedAccounted = "Informe um valor acima do já contabilizado ({amount}).",
                 plannedExpenseCardLabel = "Cartão (opcional)",
                 plannedExpenseNoCard = "Conta / Pix",
+            ),
+        help =
+            ConceptHelpStrings(
+                howItWorksA11y = "Como funciona",
+                liveNumbersHeading = "Sua conta agora",
+                guideButton = "Como o Gyst calcula",
+                guideTitle = "Como o Gyst calcula",
+                guideSubtitle = "Entenda em segundos cada indicador, gráfico e previsão do app.",
+                balanceTitle = "Saldo previsto e Livre por dia",
+                balanceSummary =
+                    "Mostra quanto ainda deve sobrar no fim do ciclo atual depois de pagar todas as despesas e compromissos.",
+                balanceIncomeBullet = "Receita: soma o que já entrou no ciclo (ou sua receita planejada, o que for maior).",
+                balanceExpensesBullet = "Despesas: tudo que já caiu na conta ou nas faturas deste ciclo.",
+                balanceCommitmentsBullet =
+                    "Cobranças: contas fixas, parcelas e previstas que ainda vão vencer neste ciclo (não significa atraso).",
+                balanceDailyBullet = "Livre por dia: divide o saldo restante pelos dias que faltam até o próximo ciclo.",
+                balanceTip = "Toque no ícone de lápis para ajustar sua receita planejada caso ela varie no mês.",
+                paceTitle = "Ritmo de gastos do mês",
+                paceSummary =
+                    "Compara o quanto você já gastou até hoje com a velocidade ideal para o dinheiro durar até o fim do ciclo.",
+                paceActualBullet = "Real acumulado: soma dos seus gastos dia a dia desde o início do ciclo até hoje.",
+                paceIdealBullet = "Meta até hoje: linha reta dividindo o valor disponível igualmente por cada dia do ciclo.",
+                paceAvgBullet = "Média 3M: como seus gastos evoluíram nos últimos 3 ciclos até o mesmo dia.",
+                paceTip =
+                    "Se uma conta grande (como aluguel) caiu hoje, o ritmo sobe momentaneamente — " +
+                        "observe se a linha volta para baixo da meta nos dias seguintes.",
+                billsTitle = "Faturas do mês e Radar de limite",
+                billsSummary =
+                    "Agrupa suas compras no crédito no mês em que a fatura realmente vence, " +
+                        "para o planejamento bater com o dia do pagamento.",
+                billsDueDateBullet =
+                    "Por vencimento: uma compra feita em novembro cuja fatura vence em janeiro entra no ciclo de janeiro.",
+                billsRadarBullet =
+                    "Radar de limite: a barrinha mostra o limite total comprometido no banco " +
+                        "(incluindo parcelas de meses futuros).",
+                billsPartialBullet =
+                    "Parcial: se algum banco não envia compras abertas antes do fechamento, " +
+                        "informe a parcial — ela some sozinha quando a fatura fechar.",
+                billsTip = "Toque em qualquer cartão em Despesas para filtrar só os lançamentos daquela fatura.",
+                comparisonTitle = "Comparação mensal",
+                comparisonSummary = "Compara seu gasto do ciclo atual com o ciclo anterior até o mesmo dia do mês.",
+                comparisonFairBullet =
+                    "Comparação justa: no dia 11 do ciclo, comparamos apenas os 11 primeiros dias do mês passado — " +
+                        "nunca mês parcial contra mês cheio.",
+                comparisonDeltaBullet =
+                    "Sinal + ou −: indica quanto você está gastando a mais (vermelho) ou economizando (verde) " +
+                        "no mesmo ponto do ciclo.",
+                comparisonTip = "Use junto com o Ritmo de gastos para perceber rápido quando uma categoria fugiu do padrão.",
+                plannedTitle = "Despesas previstas",
+                plannedSummary =
+                    "Permite reservar compras ou contas pontuais que ainda não aconteceram no banco " +
+                        "para o saldo livre não enganar você.",
+                plannedNoDupBullet =
+                    "Zero duplicidade: entra em Cobranças e é marcada como paga automaticamente " +
+                        "quando o lançamento real cair pelo Open Finance.",
+                plannedCardBullet =
+                    "Vínculo com cartão: ao escolher um cartão, o valor já aparece somado na fatura prevista daquele mês.",
+                plannedTip = "Ideal para IPVA, viagens, presentes ou compras grandes planejadas para este ou o próximo ciclo.",
+                cashFlowTitle = "Fluxo de caixa (Histórico + 12M)",
+                cashFlowSummary = "Mostra sua trajetória financeira passada e os próximos 12 meses em um só gráfico.",
+                cashFlowIncomeBullet = "Receita: sua renda realizada nos meses passados e projetada nos meses futuros.",
+                cashFlowOutflowBullet = "Saídas: soma de despesas, fixos, parcelas, previstas e aportes de metas.",
+                cashFlowFreeBullet = "Saldo livre: quanto sobra (ou falta) ao final de cada ciclo.",
+                cashFlowTip =
+                    "Use o simulador de ajuste abaixo para ver na hora o impacto de uma nova parcela ou corte no gráfico.",
+                forecastTitle = "Previsão 12M • Fixos vs. Variáveis",
+                forecastSummary =
+                    "Alterna entre ver apenas seus compromissos certos e uma visão realista incluindo gastos do dia a dia.",
+                forecastFixedBullet = "Só fixos: considera apenas contas fixas, parcelas, previstas e metas já cadastradas.",
+                forecastAvgBullet =
+                    "Média 3M: estima gastos variáveis (mercado, lazer, entregas) pela mediana dos últimos 3 ciclos — " +
+                        "ignorando compras atípicas fora da curva.",
+                forecastCapBullet =
+                    "Teto variável: se preferir, defina um limite próprio em R$ para substituir a Média 3M na previsão.",
+                forecastTip = "O saldo livre em \"Só fixos\" mostra quanto você pode gastar no mês sem ficar no vermelho.",
+                freedCashTitle = "Alívio de caixa",
+                freedCashSummary =
+                    "Mostra em quais meses seus parcelamentos ativos terminam e quanto dinheiro volta a ficar livre por mês.",
+                freedCashBullet =
+                    "Degraus para baixo: cada queda na linha representa uma parcela que acaba, " +
+                        "liberando fôlego permanente no orçamento.",
+                freedCashTip = "Ótimo para decidir o melhor mês para assumir um novo compromisso ou reforçar uma meta.",
             ),
     )
 
@@ -2592,7 +2737,7 @@ private val enUs =
                 themeOledPitch = "OLED Pitch",
                 burnPaceTitle = "Monthly burn pace",
                 burnActual = "Actual cumulative",
-                burnIdeal = "Ideal pace",
+                burnIdeal = "Target to date",
                 burnAverage = "3M avg",
                 burnUnderPace = "{amount} under pace",
                 burnOverPace = "{amount} over pace",
@@ -2908,6 +3053,81 @@ private val enUs =
                 cardPartialMustExceedAccounted = "Enter an amount above what is already counted ({amount}).",
                 plannedExpenseCardLabel = "Credit card (optional)",
                 plannedExpenseNoCard = "Account / Pix",
+            ),
+        help =
+            ConceptHelpStrings(
+                howItWorksA11y = "How it works",
+                liveNumbersHeading = "Your numbers right now",
+                guideButton = "How Gyst calculates",
+                guideTitle = "How Gyst calculates",
+                guideSubtitle = "Understand every metric, chart, and forecast in seconds.",
+                balanceTitle = "Projected balance & Safe daily spend",
+                balanceSummary =
+                    "Shows how much should remain at the end of this cycle after all recorded expenses and upcoming commitments.",
+                balanceIncomeBullet = "Income: counts what has arrived in this cycle (or your planned income, whichever is higher).",
+                balanceExpensesBullet = "Expenses: everything already posted to your bank accounts or card bills in this cycle.",
+                balanceCommitmentsBullet =
+                    "Upcoming bills: recurring bills, installments, and planned expenses still due this cycle (not overdue).",
+                balanceDailyBullet = "Free per day: divides your remaining balance by the days left until the next cycle.",
+                balanceTip = "Tap the pencil icon to adjust planned income whenever a month differs from usual.",
+                paceTitle = "Monthly spending pace",
+                paceSummary =
+                    "Compares how much you have spent so far against the steady daily pace needed to last the full cycle.",
+                paceActualBullet = "Actual cumulative: your running total of expenses day by day from cycle start until today.",
+                paceIdealBullet = "Target to date: straight line spreading your available budget evenly across every day of the cycle.",
+                paceAvgBullet = "3M avg: how your spending typically progressed by this same day over the last 3 cycles.",
+                paceTip =
+                    "A big bill (like rent) creates a temporary jump — " +
+                        "watch whether the line settles back below target over the next few days.",
+                billsTitle = "Monthly card bills & Limit radar",
+                billsSummary =
+                    "Places credit card purchases in the cycle when the statement is actually due, " +
+                        "keeping cash flow aligned with payday.",
+                billsDueDateBullet = "Bill-due accounting: a November purchase due on your January statement counts in January's cycle.",
+                billsRadarBullet =
+                    "Limit radar: the thin bar shows total used credit limit at your bank " +
+                        "(including future installment months).",
+                billsPartialBullet =
+                    "Partial: when a bank hides open-bill transactions before closing, " +
+                        "enter a partial — it clears automatically once the bill closes.",
+                billsTip = "Tap any card in Expenses to filter transactions for that specific statement.",
+                comparisonTitle = "Monthly comparison",
+                comparisonSummary = "Compares this cycle's spending against the previous cycle up to the exact same day.",
+                comparisonFairBullet =
+                    "Apples-to-apples: on day 11 of your cycle, we compare only the first 11 days of last cycle — " +
+                        "never partial vs. full month.",
+                comparisonDeltaBullet =
+                    "+ or − delta: shows how much more (red) or less (green) you spent at the same point in the cycle.",
+                comparisonTip = "Pair this with Spending pace to spot category drifts early.",
+                plannedTitle = "Planned expenses",
+                plannedSummary =
+                    "Reserves one-off upcoming purchases or bills before they hit your bank so your free balance stays honest.",
+                plannedNoDupBullet =
+                    "Zero duplicates: counts as upcoming and reconciles automatically " +
+                        "once the real transaction arrives via Open Finance.",
+                plannedCardBullet =
+                    "Card link: selecting a credit card adds the amount straight into that card's projected monthly bill.",
+                plannedTip = "Great for taxes, travel, gifts, or large purchases planned for this or next cycle.",
+                cashFlowTitle = "Cash flow (History + 12M)",
+                cashFlowSummary = "Shows your past cycles and the next 12 months together in a single timeline.",
+                cashFlowIncomeBullet = "Income: actual income in past cycles and projected recurring income ahead.",
+                cashFlowOutflowBullet = "Outflows: combined expenses, fixed bills, installments, planned items, and goal allocations.",
+                cashFlowFreeBullet = "Free balance: what remains (or falls short) at the end of each cycle.",
+                cashFlowTip = "Use the replanning simulator below to preview a new installment or monthly cut right on the chart.",
+                forecastTitle = "12M Forecast • Fixed vs. Variable",
+                forecastSummary =
+                    "Switch between committed-only cash flow and a realistic view including everyday variable spending.",
+                forecastFixedBullet = "Fixed only: counts only fixed bills, installments, planned expenses, and goal allocations.",
+                forecastAvgBullet =
+                    "3M avg: estimates everyday variable spending (groceries, dining, shopping) using the last 3 cycles' median — " +
+                        "ignoring one-off outliers.",
+                forecastCapBullet =
+                    "Variable cap: optionally set your own monthly R$ target to override the 3M avg in the forecast.",
+                forecastTip = "Free balance under \"Fixed only\" tells you the maximum variable budget before going negative.",
+                freedCashTitle = "Cash flow relief",
+                freedCashSummary = "Shows the exact months when active installment plans finish and how much monthly cash frees up.",
+                freedCashBullet = "Step-downs: each drop marks an installment ending, permanently easing your monthly budget.",
+                freedCashTip = "Helpful for timing a new commitment or boosting a savings goal.",
             ),
     )
 

@@ -84,6 +84,7 @@ internal fun ResumoTab(
     var editingIncome by remember(state.currentMonth) { mutableStateOf(false) }
     var selectedDonutCategoryId by remember(state.currentMonth) { mutableStateOf<String?>(null) }
     var partialDialogBill by remember(state.currentMonth) { mutableStateOf<OpenCardBillSummary?>(null) }
+    var activeConceptHelp by remember(state.currentMonth) { mutableStateOf<Pair<FinancialConcept, String?>?>(null) }
 
     val budget = summary?.totalIncomeCents ?: 0L
     val expenses = summary?.spentTotalCents ?: 0L
@@ -255,6 +256,11 @@ internal fun ResumoTab(
                                 onSaveIncome((budgetCentsDigits.toLongOrNull() ?: 0L).coerceAtLeast(0L), applyForward)
                                 editingIncome = false
                             },
+                            onHelpClick = {
+                                activeConceptHelp =
+                                    FinancialConcept.PROJECTED_BALANCE to
+                                    formatProjectedBalanceLiveSummary(s, budget, expenses, billings, goalAllocation, remaining)
+                            },
                         )
                     }
                     if (burnPoints.size >= 2) {
@@ -263,6 +269,11 @@ internal fun ResumoTab(
                                 s = s,
                                 points = burnPoints,
                                 onOpenReplan = onOpenReplan,
+                                onHelpClick = {
+                                    activeConceptHelp =
+                                        FinancialConcept.SPENDING_PACE to
+                                        formatSpendingPaceLiveSummary(s, burnPoints)
+                                },
                             )
                         }
                     }
@@ -310,6 +321,18 @@ internal fun ResumoTab(
                                 bills = state.openCardBills,
                                 onOpenCard = onOpenCardExpenses,
                                 onEditPartial = { partialDialogBill = it },
+                                onHelpClick = {
+                                    val visibleTotal = state.openCardBills.sumOf { it.displayAmountCents }
+                                    val cardsCount = state.openCardBills.count { it.displayAmountCents > 0L }
+                                    val isPt = s.languageCode.equals("pt", ignoreCase = true)
+                                    val live =
+                                        if (isPt) {
+                                            "Total nas faturas deste ciclo: ${formatBrl(visibleTotal)} ($cardsCount cartões com fatura)."
+                                        } else {
+                                            "Total bills in this cycle: ${formatBrl(visibleTotal)} ($cardsCount active cards)."
+                                        }
+                                    activeConceptHelp = FinancialConcept.MONTHLY_CARD_BILLS to live
+                                },
                             )
                         }
                     }
@@ -333,6 +356,36 @@ internal fun ResumoTab(
                                 s = s,
                                 comparison = comparison,
                                 paceDay = if (isActiveCycle) elapsedCycleDays else null,
+                                onHelpClick = {
+                                    val isPt = s.languageCode.equals("pt", ignoreCase = true)
+                                    val live =
+                                        if (isActiveCycle) {
+                                            if (isPt) {
+                                                "Até o dia $elapsedCycleDays do ciclo: despesas ${formatSigned(
+                                                    comparison.spentDeltaCents,
+                                                )} e cobranças ${formatSigned(comparison.commitmentsDeltaCents)} vs. ciclo anterior."
+                                            } else {
+                                                "Through cycle day $elapsedCycleDays: expenses ${formatSigned(
+                                                    comparison.spentDeltaCents,
+                                                )} and bills ${formatSigned(comparison.commitmentsDeltaCents)} vs. previous cycle."
+                                            }
+                                        } else {
+                                            if (isPt) {
+                                                "Ciclo fechado: despesas ${formatSigned(
+                                                    comparison.spentDeltaCents,
+                                                )} e cobranças ${formatSigned(
+                                                    comparison.commitmentsDeltaCents,
+                                                )} vs. ${formatYearMonthHuman(comparison.previousMonth, s.languageCode)}."
+                                            } else {
+                                                "Closed cycle: expenses ${formatSigned(
+                                                    comparison.spentDeltaCents,
+                                                )} and bills ${formatSigned(
+                                                    comparison.commitmentsDeltaCents,
+                                                )} vs. ${formatYearMonthHuman(comparison.previousMonth, s.languageCode)}."
+                                            }
+                                        }
+                                    activeConceptHelp = FinancialConcept.MONTH_COMPARISON to live
+                                },
                             )
                         }
                     }
@@ -375,6 +428,11 @@ internal fun ResumoTab(
                             onSaveIncome((budgetCentsDigits.toLongOrNull() ?: 0L).coerceAtLeast(0L), applyForward)
                             editingIncome = false
                         },
+                        onHelpClick = {
+                            activeConceptHelp =
+                                FinancialConcept.PROJECTED_BALANCE to
+                                formatProjectedBalanceLiveSummary(s, budget, expenses, billings, goalAllocation, remaining)
+                        },
                     )
                 }
                 if (state.totalSavedCents > 0L || state.goalProgress.isNotEmpty()) {
@@ -393,6 +451,11 @@ internal fun ResumoTab(
                             s = s,
                             points = burnPoints,
                             onOpenReplan = onOpenReplan,
+                            onHelpClick = {
+                                activeConceptHelp =
+                                    FinancialConcept.SPENDING_PACE to
+                                    formatSpendingPaceLiveSummary(s, burnPoints)
+                            },
                         )
                     }
                 }
@@ -403,6 +466,18 @@ internal fun ResumoTab(
                             bills = state.openCardBills,
                             onOpenCard = onOpenCardExpenses,
                             onEditPartial = { partialDialogBill = it },
+                            onHelpClick = {
+                                val visibleTotal = state.openCardBills.sumOf { it.displayAmountCents }
+                                val cardsCount = state.openCardBills.count { it.displayAmountCents > 0L }
+                                val isPt = s.languageCode.equals("pt", ignoreCase = true)
+                                val live =
+                                    if (isPt) {
+                                        "Total nas faturas deste ciclo: ${formatBrl(visibleTotal)} ($cardsCount cartões com fatura)."
+                                    } else {
+                                        "Total bills in this cycle: ${formatBrl(visibleTotal)} ($cardsCount active cards)."
+                                    }
+                                activeConceptHelp = FinancialConcept.MONTHLY_CARD_BILLS to live
+                            },
                         )
                     }
                 }
@@ -438,6 +513,36 @@ internal fun ResumoTab(
                             s = s,
                             comparison = comparison,
                             paceDay = if (isActiveCycle) elapsedCycleDays else null,
+                            onHelpClick = {
+                                val isPt = s.languageCode.equals("pt", ignoreCase = true)
+                                val live =
+                                    if (isActiveCycle) {
+                                        if (isPt) {
+                                            "Até o dia $elapsedCycleDays do ciclo: despesas ${formatSigned(
+                                                comparison.spentDeltaCents,
+                                            )} e cobranças ${formatSigned(comparison.commitmentsDeltaCents)} vs. ciclo anterior."
+                                        } else {
+                                            "Through cycle day $elapsedCycleDays: expenses ${formatSigned(
+                                                comparison.spentDeltaCents,
+                                            )} and bills ${formatSigned(comparison.commitmentsDeltaCents)} vs. previous cycle."
+                                        }
+                                    } else {
+                                        if (isPt) {
+                                            "Ciclo fechado: despesas ${formatSigned(
+                                                comparison.spentDeltaCents,
+                                            )} e cobranças ${formatSigned(
+                                                comparison.commitmentsDeltaCents,
+                                            )} vs. ${formatYearMonthHuman(comparison.previousMonth, s.languageCode)}."
+                                        } else {
+                                            "Closed cycle: expenses ${formatSigned(
+                                                comparison.spentDeltaCents,
+                                            )} and bills ${formatSigned(
+                                                comparison.commitmentsDeltaCents,
+                                            )} vs. ${formatYearMonthHuman(comparison.previousMonth, s.languageCode)}."
+                                        }
+                                    }
+                                activeConceptHelp = FinancialConcept.MONTH_COMPARISON to live
+                            },
                         )
                     }
                 }
@@ -454,6 +559,15 @@ internal fun ResumoTab(
                 onSetCardBillPartial(bill.cardId, state.currentMonth, totalCents)
                 partialDialogBill = null
             },
+        )
+    }
+
+    activeConceptHelp?.let { (concept, liveCalculation) ->
+        ConceptHelpDialog(
+            s = s,
+            concept = concept,
+            liveCalculation = liveCalculation,
+            onDismiss = { activeConceptHelp = null },
         )
     }
 }
@@ -477,12 +591,15 @@ private fun EditorialPulseHero(
     applyForward: Boolean,
     onApplyForwardChange: (Boolean) -> Unit,
     onSaveBudget: () -> Unit,
+    onHelpClick: (() -> Unit)? = null,
 ) {
     val palette = LocalGystPalette.current
     val remainingColor = if (remaining >= 0L) palette.positive else palette.negative
 
     EditorialSection(
         eyebrow = eyebrow,
+        onHelpClick = onHelpClick,
+        helpContentDescription = s.help.howItWorksA11y,
         trailing = {
             IconCompactButton(
                 onClick = onToggleEditIncome,
@@ -590,6 +707,7 @@ private fun BurnPaceSection(
     s: AppStrings,
     points: List<DailyBurnPoint>,
     onOpenReplan: () -> Unit,
+    onHelpClick: (() -> Unit)? = null,
 ) {
     val palette = LocalGystPalette.current
     val lastActual = points.lastOrNull { it.actualCumulativeCents != null }
@@ -602,6 +720,8 @@ private fun BurnPaceSection(
 
     EditorialSection(
         eyebrow = s.v3.burnPaceTitle,
+        onHelpClick = onHelpClick,
+        helpContentDescription = s.help.howItWorksA11y,
         trailing = {
             if (deltaCents != null && deltaCents > 0L) {
                 CompactPrimaryButton(
@@ -932,6 +1052,7 @@ private fun OpenCardBillsSection(
     bills: List<OpenCardBillSummary>,
     onOpenCard: (String) -> Unit,
     onEditPartial: (OpenCardBillSummary) -> Unit = {},
+    onHelpClick: (() -> Unit)? = null,
 ) {
     val palette = LocalGystPalette.current
     val activeBills =
@@ -947,6 +1068,8 @@ private fun OpenCardBillsSection(
     val totalCents = remember(activeBills) { activeBills.sumOf { it.displayAmountCents } }
     EditorialSection(
         eyebrow = s.v32.monthlyBillsTitle,
+        onHelpClick = onHelpClick,
+        helpContentDescription = s.help.howItWorksA11y,
         trailing = {
             Text(
                 text = formatBrl(totalCents),
@@ -1255,6 +1378,7 @@ private fun MonthComparisonSection(
     s: AppStrings,
     comparison: com.samluiz.gyst.domain.model.MonthComparison,
     paceDay: Int? = null,
+    onHelpClick: (() -> Unit)? = null,
 ) {
     val subtitle =
         if (paceDay != null) {
@@ -1265,6 +1389,8 @@ private fun MonthComparisonSection(
     EditorialSection(
         eyebrow = s.monthComparison,
         subtitle = subtitle,
+        onHelpClick = onHelpClick,
+        helpContentDescription = s.help.howItWorksA11y,
         showBottomRule = false,
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {

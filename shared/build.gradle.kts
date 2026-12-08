@@ -190,6 +190,7 @@ configurations
     }
 
 tasks.withType<Test>().configureEach {
+    systemProperty("java.awt.headless", "true")
     listOf(
         "gyst.audit.pluggyDump",
         "gyst.audit.outputDir",

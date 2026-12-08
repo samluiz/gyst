@@ -163,6 +163,7 @@ internal fun DespesasTab(
     var addExpenseMenuExpanded by remember { mutableStateOf(false) }
     var showAddPlannedExpenseDialog by remember { mutableStateOf(false) }
     var partialDialogBill by remember(state.currentMonth) { mutableStateOf<OpenCardBillSummary?>(null) }
+    var activeConceptHelp by remember(state.currentMonth) { mutableStateOf<Pair<FinancialConcept, String?>?>(null) }
     var selectedCategoryFilter by remember { mutableStateOf<String?>(null) }
     var selectedCardFilter by remember { mutableStateOf<String?>(null) }
     var searchExpanded by remember { mutableStateOf(false) }
@@ -395,6 +396,21 @@ internal fun DespesasTab(
                                 cardById = cardById,
                                 onMarkPaid = onMarkSchedulePaid,
                                 onDelete = onDeletePlannedExpense,
+                                onHelpClick = {
+                                    val totalPlanned = duePlannedSchedules.sumOf { it.amountCents }
+                                    val isPt = s.languageCode.equals("pt", ignoreCase = true)
+                                    val live =
+                                        if (isPt) {
+                                            "${duePlannedSchedules.size} item(ns) somando ${formatBrl(
+                                                totalPlanned,
+                                            )} em Cobranças deste ciclo."
+                                        } else {
+                                            "${duePlannedSchedules.size} item(s) totaling ${formatBrl(
+                                                totalPlanned,
+                                            )} in upcoming bills for this cycle."
+                                        }
+                                    activeConceptHelp = FinancialConcept.PLANNED_EXPENSES to live
+                                },
                             )
                         }
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -415,6 +431,18 @@ internal fun DespesasTab(
                                 selectedCardFilter = selectedCardFilter,
                                 onSelectCardFilter = { selectedCardFilter = it },
                                 onEditCardBillPartial = { partialDialogBill = it },
+                                onBillsHelpClick = {
+                                    val totalBills = state.openCardBills.sumOf { it.displayAmountCents }
+                                    val countBills = state.openCardBills.count { it.displayAmountCents > 0L }
+                                    val isPt = s.languageCode.equals("pt", ignoreCase = true)
+                                    val live =
+                                        if (isPt) {
+                                            "Total nas faturas deste ciclo: ${formatBrl(totalBills)} ($countBills cartões com fatura)."
+                                        } else {
+                                            "Total card bills in this cycle: ${formatBrl(totalBills)} ($countBills active cards)."
+                                        }
+                                    activeConceptHelp = FinancialConcept.MONTHLY_CARD_BILLS to live
+                                },
                                 bulkPrompt = state.bulkRecategorizePrompt,
                                 onApplyBulkRecategorization = onApplyBulkRecategorization,
                                 onDismissBulkRecategorization = onDismissBulkRecategorization,
@@ -589,6 +617,15 @@ internal fun DespesasTab(
                 onSetCardBillPartial(bill.cardId, state.currentMonth, totalCents)
                 partialDialogBill = null
             },
+        )
+    }
+
+    activeConceptHelp?.let { (concept, liveCalculation) ->
+        ConceptHelpDialog(
+            s = s,
+            concept = concept,
+            liveCalculation = liveCalculation,
+            onDismiss = { activeConceptHelp = null },
         )
     }
 
@@ -800,6 +837,7 @@ private fun ExpensesSectionList(
     selectedCardFilter: String?,
     onSelectCardFilter: (String?) -> Unit,
     onEditCardBillPartial: (OpenCardBillSummary) -> Unit = {},
+    onBillsHelpClick: (() -> Unit)? = null,
     bulkPrompt: BulkRecategorizePrompt?,
     onApplyBulkRecategorization: () -> Unit,
     onDismissBulkRecategorization: () -> Unit,
@@ -968,6 +1006,7 @@ private fun ExpensesSectionList(
                             onSelectCardFilter(if (selectedCardFilter == cardId) null else cardId)
                         },
                         onEditPartial = onEditCardBillPartial,
+                        onHelpClick = onBillsHelpClick,
                     )
                 }
             }
@@ -1515,6 +1554,7 @@ private fun MonthlyCardBillsBreakdownCard(
     onToggleExpanded: () -> Unit,
     onSelectCard: (String) -> Unit,
     onEditPartial: (OpenCardBillSummary) -> Unit = {},
+    onHelpClick: (() -> Unit)? = null,
 ) {
     val palette = LocalGystPalette.current
     val sorted =
@@ -1533,6 +1573,8 @@ private fun MonthlyCardBillsBreakdownCard(
         title = s.v32.monthlyBillsTitle,
         icon = Icons.Default.CreditCard,
         modifier = Modifier.padding(bottom = 6.dp),
+        onHelpClick = onHelpClick,
+        helpContentDescription = s.help.howItWorksA11y,
         headerTrailing = {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1823,12 +1865,15 @@ private fun PlannedExpensesDueCard(
     cardById: Map<String, CreditCard> = emptyMap(),
     onMarkPaid: (String) -> Unit,
     onDelete: (String) -> Unit,
+    onHelpClick: (() -> Unit)? = null,
 ) {
     val palette = LocalGystPalette.current
     val totalCents = remember(dueSchedules) { dueSchedules.sumOf { it.amountCents } }
     PanelCard(
         title = "${s.v38.plannedExpensesTitle} • ${formatBrl(totalCents)}",
         icon = Icons.Default.Event,
+        onHelpClick = onHelpClick,
+        helpContentDescription = s.help.howItWorksA11y,
     ) {
         dueSchedules.forEachIndexed { idx, sched ->
             val planned = plannedById[sched.refId]
