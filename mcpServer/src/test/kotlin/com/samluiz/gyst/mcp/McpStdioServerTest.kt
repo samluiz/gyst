@@ -1,0 +1,143 @@
+package com.samluiz.gyst.mcp
+
+import app.cash.sqldelight.db.SqlDriver
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.samluiz.gyst.data.repository.DatabaseHolder
+import com.samluiz.gyst.data.repository.SqlCategoryRepository
+import com.samluiz.gyst.data.repository.SqlDriverFactory
+import com.samluiz.gyst.db.GystDatabase
+import com.samluiz.gyst.domain.model.Category
+import com.samluiz.gyst.domain.model.CategoryType
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class McpStdioServerTest {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private fun createSeededTempDb(): java.nio.file.Path {
+        val tempDb = Files.createTempFile("gyst-mcp-test-", ".db")
+        val factory =
+            object : SqlDriverFactory {
+                override fun createDriver(): SqlDriver {
+                    val driver = JdbcSqliteDriver("jdbc:sqlite:${tempDb.toAbsolutePath()}?foreign_keys=on")
+                    GystDatabase.Schema.create(driver)
+                    driver.execute(null, "PRAGMA user_version = ${GystDatabase.Schema.version}", 0)
+                    return driver
+                }
+            }
+        val holder = DatabaseHolder(factory)
+        val categories = SqlCategoryRepository(holder)
+        runBlocking {
+            categories.upsert(Category(id = "cat-food", name = "Alimentação", type = CategoryType.VARIABLE))
+            categories.upsert(Category(id = "cat-home", name = "Moradia", type = CategoryType.FIXED))
+        }
+        return tempDb
+    }
+
+    @Test
+    fun mcpStdioHandshakeAndReadWriteRoundTrip() =
+        runBlocking {
+            val dbPath = createSeededTempDb()
+            try {
+                val server = McpStdioServer(GystMcpBackend.openFile(dbPath, readOnly = false))
+
+                // 1. Initialize
+                val initReply =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"gemini-test","version":"1.0"}}}""",
+                    )
+                assertNotNull(initReply)
+                val initJson = json.parseToJsonElement(initReply).jsonObject
+                assertEquals("gyst-mcp", initJson["result"]!!.jsonObject["serverInfo"]!!.jsonObject["name"]!!.jsonPrimitive.content)
+
+                // 2. Notification returns null
+                assertNull(server.handleMessage("""{"jsonrpc":"2.0","method":"notifications/initialized"}"""))
+
+                // 3. tools/list exposes read + write tools
+                val listReply = server.handleMessage("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")!!
+                val toolNames =
+                    json.parseToJsonElement(listReply).jsonObject["result"]!!.jsonObject["tools"]!!.jsonArray
+                        .map { it.jsonObject["name"]!!.jsonPrimitive.content }
+                assertTrue("get_monthly_summary" in toolNames)
+                assertTrue("add_expense" in toolNames)
+                assertTrue("add_income" in toolNames)
+
+                // 4. Write income + expense
+                val addIncReply =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"add_income","arguments":{"title":"Salário","amountCents":1000000,"date":"2026-12-05"}}}""",
+                    )!!
+                assertFalse(json.parseToJsonElement(addIncReply).jsonObject["result"]!!.jsonObject["isError"]!!.jsonPrimitive.boolean)
+
+                val addExpReply =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"add_expense","arguments":{"title":"Padaria Central","amountCents":4590,"date":"2026-12-08","categoryName":"Alimentação","paymentMethod":"PIX"}}}""",
+                    )!!
+                assertFalse(json.parseToJsonElement(addExpReply).jsonObject["result"]!!.jsonObject["isError"]!!.jsonPrimitive.boolean)
+
+                // 5. Read back monthly summary
+                val summaryReply =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_monthly_summary","arguments":{"month":"2026-12"}}}""",
+                    )!!
+                val summaryText =
+                    json.parseToJsonElement(summaryReply).jsonObject["result"]!!.jsonObject["content"]!!.jsonArray[0]
+                        .jsonObject["text"]!!.jsonPrimitive.content
+                val summaryPayload = json.parseToJsonElement(summaryText).jsonObject
+                assertEquals(1_000_000L, summaryPayload["totalIncomeCents"]!!.jsonPrimitive.long)
+                assertEquals(4_590L, summaryPayload["spentTotalCents"]!!.jsonPrimitive.long)
+                assertEquals(995_410L, summaryPayload["remainingTotalCents"]!!.jsonPrimitive.long)
+
+                // 6. Read back expenses
+                val expensesReply =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"list_expenses","arguments":{"month":"2026-12","category":"aliment"}}}""",
+                    )!!
+                val expensesText =
+                    json.parseToJsonElement(expensesReply).jsonObject["result"]!!.jsonObject["content"]!!.jsonArray[0]
+                        .jsonObject["text"]!!.jsonPrimitive.content
+                val expensesPayload = json.parseToJsonElement(expensesText).jsonObject
+                assertEquals(1L, expensesPayload["count"]!!.jsonPrimitive.long)
+                assertEquals(4_590L, expensesPayload["totalCents"]!!.jsonPrimitive.long)
+            } finally {
+                Files.deleteIfExists(dbPath)
+            }
+        }
+
+    @Test
+    fun readOnlyModeBlocksWriteTools() =
+        runBlocking {
+            val dbPath = createSeededTempDb()
+            try {
+                val server = McpStdioServer(GystMcpBackend.openFile(dbPath, readOnly = true))
+
+                val listReply = server.handleMessage("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")!!
+                val toolNames =
+                    json.parseToJsonElement(listReply).jsonObject["result"]!!.jsonObject["tools"]!!.jsonArray
+                        .map { it.jsonObject["name"]!!.jsonPrimitive.content }
+                assertTrue("get_monthly_summary" in toolNames)
+                assertFalse("add_expense" in toolNames)
+                assertFalse("add_income" in toolNames)
+
+                val blockedReply =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add_expense","arguments":{"title":"Test","amountCents":100,"date":"2026-12-08"}}}""",
+                    )!!
+                assertTrue(json.parseToJsonElement(blockedReply).jsonObject["result"]!!.jsonObject["isError"]!!.jsonPrimitive.boolean)
+            } finally {
+                Files.deleteIfExists(dbPath)
+            }
+        }
+}
