@@ -1021,6 +1021,7 @@ object FinancialAnalytics {
                                 sortedLookupExpenses = sortedLookupExpenses,
                             )
                         }
+                        ScheduleKind.PLANNED -> null
                     } ?: return@forEach
 
                 val prev = totals[cardId] ?: (0L to 0)

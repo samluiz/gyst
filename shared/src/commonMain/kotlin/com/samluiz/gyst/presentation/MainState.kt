@@ -47,6 +47,8 @@ data class MainState(
     val upcomingDues: List<PaymentScheduleItem> = emptyList(),
     val subscriptions: List<Subscription> = emptyList(),
     val installments: List<InstallmentPlan> = emptyList(),
+    val plannedExpenses: List<PlannedExpense> = emptyList(),
+    val selectedMonthSchedules: List<PaymentScheduleItem> = emptyList(),
     val savingsReserves: List<SavingsReserve> = emptyList(),
     val savingsGoals: List<SavingsGoal> = emptyList(),
     val goalProgress: List<GoalProgressSummary> = emptyList(),

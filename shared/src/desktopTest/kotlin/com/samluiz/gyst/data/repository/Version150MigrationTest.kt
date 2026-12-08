@@ -89,7 +89,7 @@ class Version150MigrationTest {
 
     private fun verifyMigratedDatabase(databaseUrl: String) {
         openDriver(databaseUrl).use { driver ->
-            assertEquals(14L, GystDatabase.Schema.version)
+            assertEquals(15L, GystDatabase.Schema.version)
             assertEquals(GystDatabase.Schema.version, scalar(driver, "PRAGMA user_version"))
 
             val database = GystDatabase(driver)
@@ -103,6 +103,7 @@ class Version150MigrationTest {
             assertTrue("savings_goal" in tables, "Missing v3.1.0 savings_goal table")
             assertTrue("savings_reserve" in tables, "Missing v3.1.0 savings_reserve table")
             assertTrue("open_finance_entity_metadata" in tables, "Missing v3.2.0 open_finance_entity_metadata table")
+            assertTrue("planned_expense" in tables, "Missing v3.10.0 planned_expense table")
 
             val indexes = installedObjects(driver, "index")
             assertTrue(indexes.containsAll(V8_INDEXES), "Missing v1.5.0 indexes: ${V8_INDEXES - indexes}")

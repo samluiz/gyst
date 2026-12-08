@@ -42,6 +42,7 @@ private val sharedModule =
         single<RecurringExpenseRepository> { SqlRecurringExpenseRepository(get()) }
         single<SubscriptionRepository> { SqlSubscriptionRepository(get()) }
         single<InstallmentRepository> { SqlInstallmentRepository(get()) }
+        single<PlannedExpenseRepository> { SqlPlannedExpenseRepository(get()) }
         single<ScheduleRepository> { SqlScheduleRepository(get()) }
         single<SettingsRepository> { SqlSettingsRepository(get()) }
         single<CommitmentPaymentRepository> { SqlCommitmentPaymentRepository(get()) }
@@ -69,6 +70,7 @@ private val sharedModule =
                 scheduleRepository = get(),
                 subscriptionRepository = get(),
                 installmentRepository = get(),
+                plannedExpenseRepository = get(),
                 savingsRepository = get(),
                 createInstallmentPlanUseCase = get(),
                 upsertSubscriptionUseCase = get(),
@@ -178,6 +180,7 @@ private val sharedModule =
                 handleMonthRolloverUseCase = get(),
                 savingsRepository = get(),
                 openFinanceRepository = get(),
+                plannedExpenseRepository = get(),
             )
         }
     }

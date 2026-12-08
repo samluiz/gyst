@@ -28,6 +28,7 @@ class SqlCommitmentPaymentRepository(private val holder: DatabaseHolder) : Commi
                     when (runCatching { ScheduleKind.valueOf(item.kind) }.getOrNull()) {
                         ScheduleKind.SUBSCRIPTION -> q.selectSubscriptionById(item.ref_id).executeAsOneOrNull()?.name
                         ScheduleKind.INSTALLMENT -> q.selectInstallmentPlanById(item.ref_id).executeAsOneOrNull()?.name
+                        ScheduleKind.PLANNED -> q.selectPlannedExpenseById(item.ref_id).executeAsOneOrNull()?.name
                         null -> null
                     }
                 val resolvedTitle =

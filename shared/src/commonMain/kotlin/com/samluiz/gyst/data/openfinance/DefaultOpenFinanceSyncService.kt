@@ -55,6 +55,7 @@ import com.samluiz.gyst.domain.repository.CreditCardRepository
 import com.samluiz.gyst.domain.repository.ExpenseRepository
 import com.samluiz.gyst.domain.repository.IncomeRepository
 import com.samluiz.gyst.domain.repository.InstallmentRepository
+import com.samluiz.gyst.domain.repository.PlannedExpenseRepository
 import com.samluiz.gyst.domain.repository.SavingsRepository
 import com.samluiz.gyst.domain.repository.ScheduleRepository
 import com.samluiz.gyst.domain.repository.SettingsRepository
@@ -99,6 +100,7 @@ class DefaultOpenFinanceSyncService(
     private val scheduleRepository: ScheduleRepository? = null,
     private val subscriptionRepository: SubscriptionRepository? = null,
     private val installmentRepository: InstallmentRepository? = null,
+    private val plannedExpenseRepository: PlannedExpenseRepository? = null,
     private val savingsRepository: SavingsRepository? = null,
     private val createInstallmentPlanUseCase: CreateInstallmentPlanUseCase? = null,
     private val upsertSubscriptionUseCase: UpsertSubscriptionUseCase? = null,
@@ -1149,6 +1151,7 @@ class DefaultOpenFinanceSyncService(
                     when (sched?.kind) {
                         ScheduleKind.SUBSCRIPTION -> subsById[sched.refId]?.name
                         ScheduleKind.INSTALLMENT -> instById[sched.refId]?.name
+                        ScheduleKind.PLANNED -> plannedExpenseRepository?.findById(sched.refId)?.name
                         null -> null
                     }
                 if (!commitmentName.isNullOrBlank()) {
@@ -2127,7 +2130,8 @@ class DefaultOpenFinanceSyncService(
         val schedRepo = scheduleRepository ?: return 0
         val activeSubsById = subscriptionRepository?.listActive().orEmpty().associateBy { it.id }
         val activeInstById = installmentRepository?.listActive().orEmpty().associateBy { it.id }
-        if (activeSubsById.isEmpty() && activeInstById.isEmpty()) return 0
+        val activePlannedById = plannedExpenseRepository?.listActive().orEmpty().associateBy { it.id }
+        if (activeSubsById.isEmpty() && activeInstById.isEmpty() && activePlannedById.isEmpty()) return 0
         val allMetaByKey =
             openFinanceRepository
                 .listAllEntityMetadata()
@@ -2181,6 +2185,31 @@ class DefaultOpenFinanceSyncService(
                                     expenseMeta = allMetaByKey["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"],
                                     planMeta = planMeta,
                                 )
+                            }
+                        if (paid) {
+                            runCatching { schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso) }
+                            reconciled++
+                        }
+                    }
+                    ScheduleKind.PLANNED -> {
+                        val planned = activePlannedById[sched.refId] ?: return@forEach
+                        val plannedTokens =
+                            MerchantCleaner.cleanDisplayTitle(planned.name)
+                                .lowercase()
+                                .split(Regex("[^a-z0-9]+"))
+                                .filter { it.length >= 3 }
+                        val paid =
+                            cycleExpenses.any { exp ->
+                                val expNorm = MerchantCleaner.cleanDisplayTitle(exp.displayDescription().orEmpty()).lowercase()
+                                val amountDiff = abs(exp.amountCents - sched.amountCents)
+                                val amountTolerance = maxOf(200L, (sched.amountCents * 15L) / 100L)
+                                val nameMatch =
+                                    plannedTokens.isNotEmpty() &&
+                                        plannedTokens.all { tok -> expNorm.contains(tok) }
+                                val exactAmountNearDue =
+                                    amountDiff == 0L &&
+                                        abs(exp.occurredAt.toEpochDays() - planned.dueDate.toEpochDays()) <= 5
+                                (nameMatch && amountDiff <= amountTolerance) || exactAmountNearDue
                             }
                         if (paid) {
                             runCatching { schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso) }

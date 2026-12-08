@@ -14,6 +14,7 @@ class SqlScheduleRepository(private val holder: DatabaseHolder) : ScheduleReposi
                 ref_id = item.refId,
                 subscription_id = item.refId.takeIf { item.kind == ScheduleKind.SUBSCRIPTION },
                 installment_plan_id = item.refId.takeIf { item.kind == ScheduleKind.INSTALLMENT },
+                planned_expense_id = item.refId.takeIf { item.kind == ScheduleKind.PLANNED },
                 due_date = item.dueDate.toString(),
                 amount_cents = item.amountCents,
                 category_id = item.categoryId,
@@ -25,6 +26,7 @@ class SqlScheduleRepository(private val holder: DatabaseHolder) : ScheduleReposi
                 ref_id_ = item.refId,
                 subscription_id_ = item.refId.takeIf { item.kind == ScheduleKind.SUBSCRIPTION },
                 installment_plan_id_ = item.refId.takeIf { item.kind == ScheduleKind.INSTALLMENT },
+                planned_expense_id_ = item.refId.takeIf { item.kind == ScheduleKind.PLANNED },
                 due_date_ = item.dueDate.toString(),
                 amount_cents_ = item.amountCents,
                 category_id_ = item.categoryId,
@@ -137,6 +139,7 @@ class SqlScheduleRepository(private val holder: DatabaseHolder) : ScheduleReposi
                 toDate = to.toString(),
                 firstKind = ScheduleKind.SUBSCRIPTION.name,
                 secondKind = ScheduleKind.INSTALLMENT.name,
+                thirdKind = ScheduleKind.PLANNED.name,
             ).executeAsOne()
         }
 }

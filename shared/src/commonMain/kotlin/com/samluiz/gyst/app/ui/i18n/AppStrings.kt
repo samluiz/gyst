@@ -299,6 +299,11 @@ data class UiV38Strings(
     val includeRefundsTitle: String,
     val includeRefundsHint: String,
     val openBankApp: String,
+    val plannedExpensesTitle: String,
+    val addPlannedExpenseTitle: String,
+    val plannedExpenseHint: String,
+    val markAlreadyPaid: String,
+    val plannedTag: String,
 )
 
 @Immutable
@@ -1933,6 +1938,11 @@ private val ptBr =
                     "Quando ativado, reembolsos e cashback entram na receita realizada do mês para compensar compras estornadas. " +
                         "Nunca altera a previsão de meses futuros.",
                 openBankApp = "Abrir app do banco",
+                plannedExpensesTitle = "Despesas previstas",
+                addPlannedExpenseTitle = "Nova despesa prevista",
+                plannedExpenseHint = "Entra apenas em previstas e sai automaticamente quando cair no banco, sem duplicar o efetivo.",
+                markAlreadyPaid = "Já caiu",
+                plannedTag = "Prevista",
             ),
     )
 
@@ -2852,6 +2862,11 @@ private val enUs =
                     "When enabled, refunds and cashback count toward actual monthly income to offset refunded purchases. " +
                         "Never inflates future months.",
                 openBankApp = "Open bank app",
+                plannedExpensesTitle = "Planned expenses",
+                addPlannedExpenseTitle = "New planned expense",
+                plannedExpenseHint = "Counts only as planned and clears automatically when it hits your bank, with zero duplicates.",
+                markAlreadyPaid = "Paid",
+                plannedTag = "Planned",
             ),
     )
 

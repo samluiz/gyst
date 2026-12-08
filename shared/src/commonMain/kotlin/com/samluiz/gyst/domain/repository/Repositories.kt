@@ -142,6 +142,18 @@ interface InstallmentRepository {
     suspend fun listActive(): List<InstallmentPlan>
 }
 
+interface PlannedExpenseRepository {
+    suspend fun upsert(item: PlannedExpense)
+
+    suspend fun delete(id: String)
+
+    suspend fun findById(id: String): PlannedExpense?
+
+    suspend fun list(): List<PlannedExpense>
+
+    suspend fun listActive(): List<PlannedExpense>
+}
+
 interface ScheduleRepository {
     suspend fun upsert(item: PaymentScheduleItem)
 

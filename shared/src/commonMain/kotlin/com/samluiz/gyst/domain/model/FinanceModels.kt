@@ -128,7 +128,18 @@ data class InstallmentPlan(
     val active: Boolean,
 )
 
-enum class ScheduleKind { SUBSCRIPTION, INSTALLMENT }
+data class PlannedExpense(
+    val id: String,
+    val name: String,
+    val amountCents: Long,
+    val dueDate: LocalDate,
+    val categoryId: String,
+    val note: String? = null,
+    val active: Boolean = true,
+    val createdAt: Instant,
+)
+
+enum class ScheduleKind { SUBSCRIPTION, INSTALLMENT, PLANNED }
 
 enum class ScheduleStatus { DUE, PAID, SKIPPED }
 

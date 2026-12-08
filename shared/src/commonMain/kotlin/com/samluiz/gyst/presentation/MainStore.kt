@@ -93,6 +93,7 @@ class MainStore(
     private val handleMonthRolloverUseCase: HandleMonthRolloverUseCase,
     private val savingsRepository: SavingsRepository? = null,
     private val openFinanceRepository: OpenFinanceRepository? = null,
+    private val plannedExpenseRepository: PlannedExpenseRepository? = null,
     private val nowProvider: () -> Instant = { Clock.System.now() },
 ) {
     private companion object {
@@ -1368,10 +1369,68 @@ class MainStore(
         scope.launchSafely {
             val item = scheduleRepository.findById(scheduleItemId) ?: return@launchSafely
             if (item.status != ScheduleStatus.DUE) return@launchSafely
-            markSchedulePaidUseCase(
-                scheduleItemId = item.id,
-                categoryId = item.categoryId,
+            if (_state.value.ledgerMode == LedgerMode.OPEN_FINANCE && item.kind == ScheduleKind.PLANNED) {
+                scheduleRepository.markStatus(
+                    id = item.id,
+                    status = ScheduleStatus.PAID,
+                    paidAtIso = Clock.System.now().toString(),
+                )
+            } else {
+                markSchedulePaidUseCase(
+                    scheduleItemId = item.id,
+                    categoryId = item.categoryId,
+                )
+            }
+            refreshInternal()
+        }
+    }
+
+    fun addPlannedExpense(
+        name: String,
+        amountCents: Long,
+        dueDate: LocalDate,
+        categoryId: String,
+        note: String? = null,
+    ) {
+        scope.launchSafely {
+            val repo = plannedExpenseRepository ?: return@launchSafely
+            val safeName = name.trim().take(MAX_TEXT_FIELD_LENGTH)
+            require(safeName.isNotBlank()) { ERROR_REQUIRED_DESCRIPTION }
+            require(amountCents > 0L) { "Valor deve ser maior que zero" }
+            require(categoryId.isNotBlank()) { ERROR_REQUIRED_CATEGORY }
+            val now = Clock.System.now()
+            val plannedId = id("plan")
+            val planned =
+                PlannedExpense(
+                    id = plannedId,
+                    name = safeName,
+                    amountCents = amountCents,
+                    dueDate = dueDate,
+                    categoryId = categoryId,
+                    note = sanitizeOptionalNote(note),
+                    active = true,
+                    createdAt = now,
+                )
+            repo.upsert(planned)
+            scheduleRepository.upsert(
+                PaymentScheduleItem(
+                    id = id("sch"),
+                    kind = ScheduleKind.PLANNED,
+                    refId = plannedId,
+                    categoryId = categoryId,
+                    dueDate = dueDate,
+                    amountCents = amountCents,
+                    status = ScheduleStatus.DUE,
+                ),
             )
+            refreshInternal()
+        }
+    }
+
+    fun deletePlannedExpense(plannedExpenseId: String) {
+        scope.launchSafely {
+            val repo = plannedExpenseRepository ?: return@launchSafely
+            repo.delete(plannedExpenseId)
             refreshInternal()
         }
     }
@@ -1716,6 +1775,7 @@ class MainStore(
                 val categoriesDeferred = async { profiled("list_categories") { categoryRepository.list() } }
                 val subsDeferred = async { profiled("list_subscriptions") { subscriptionRepository.list() } }
                 val installmentsDeferred = async { profiled("list_installments") { installmentRepository.list() } }
+                val plannedDeferred = async { profiled("list_planned_expenses") { plannedExpenseRepository?.listActive().orEmpty() } }
                 val metadataDeferred =
                     async {
                         openFinanceRepository?.listAllEntityMetadata().orEmpty()
@@ -1723,11 +1783,7 @@ class MainStore(
                     }
                 val futureSchedulesDeferred =
                     async {
-                        if (isFutureSelectedMonth) {
-                            scheduleRepository.byDateRange(selectedMonthStart, selectedMonthEnd)
-                        } else {
-                            emptyList()
-                        }
+                        scheduleRepository.byDateRange(selectedMonthStart, selectedMonthEnd)
                     }
                 val cardLookupExpensesDeferred =
                     async {
@@ -1751,6 +1807,7 @@ class MainStore(
                     categories = categoriesDeferred.await(),
                     subscriptions = subsDeferred.await(),
                     installments = installmentsDeferred.await(),
+                    plannedExpenses = plannedDeferred.await(),
                     entityMetadata = metadataDeferred.await(),
                     selectedMonthSchedules = futureSchedulesDeferred.await(),
                     recentCardLookupExpenses = cardLookupExpensesDeferred.await(),
@@ -1765,6 +1822,7 @@ class MainStore(
         val categories = trailingBaseData.categories
         val subs = trailingBaseData.subscriptions
         val installments = trailingBaseData.installments
+        val plannedExpenses = trailingBaseData.plannedExpenses
         val entityMetadataMap = trailingBaseData.entityMetadata
         val selectedMonthSchedules = trailingBaseData.selectedMonthSchedules
         val variableSpendBaselineCents =
@@ -2086,6 +2144,8 @@ class MainStore(
                 upcomingDues = dues,
                 subscriptions = subs,
                 installments = effectiveInstallments,
+                plannedExpenses = plannedExpenses,
+                selectedMonthSchedules = selectedMonthSchedules,
                 savingsReserves = visibleReserves,
                 savingsGoals = savingsGoals,
                 goalProgress = goalProgress,
@@ -2191,6 +2251,7 @@ private data class PreRefreshBundle(
     val categories: List<Category>,
     val subscriptions: List<Subscription>,
     val installments: List<InstallmentPlan>,
+    val plannedExpenses: List<PlannedExpense>,
     val entityMetadata: Map<String, OpenFinanceEntityMetadata>,
     val selectedMonthSchedules: List<PaymentScheduleItem>,
     val recentCardLookupExpenses: List<Expense>,

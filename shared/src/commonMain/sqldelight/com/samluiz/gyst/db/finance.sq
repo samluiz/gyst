@@ -106,6 +106,18 @@ CREATE TABLE installment_plan (
     FOREIGN KEY (category_id) REFERENCES category(id) ON DELETE RESTRICT
 );
 
+CREATE TABLE planned_expense (
+    id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL CHECK(amount_cents >= 0),
+    due_date TEXT NOT NULL,
+    category_id TEXT NOT NULL,
+    note TEXT,
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (category_id) REFERENCES category(id) ON DELETE RESTRICT
+);
+
 CREATE TABLE payment_schedule_item (
     id TEXT NOT NULL PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -113,18 +125,21 @@ CREATE TABLE payment_schedule_item (
     category_id TEXT NOT NULL,
     subscription_id TEXT,
     installment_plan_id TEXT,
+    planned_expense_id TEXT,
     due_date TEXT NOT NULL,
     amount_cents INTEGER NOT NULL,
     status TEXT NOT NULL,
     paid_at TEXT,
-    CHECK(kind IN ('SUBSCRIPTION', 'INSTALLMENT')),
+    CHECK(kind IN ('SUBSCRIPTION', 'INSTALLMENT', 'PLANNED')),
     CHECK(status IN ('DUE', 'PAID', 'SKIPPED')),
     CHECK(
-      (kind = 'SUBSCRIPTION' AND subscription_id IS NOT NULL AND installment_plan_id IS NULL) OR
-      (kind = 'INSTALLMENT' AND installment_plan_id IS NOT NULL AND subscription_id IS NULL)
+      (kind = 'SUBSCRIPTION' AND subscription_id IS NOT NULL AND installment_plan_id IS NULL AND planned_expense_id IS NULL) OR
+      (kind = 'INSTALLMENT' AND installment_plan_id IS NOT NULL AND subscription_id IS NULL AND planned_expense_id IS NULL) OR
+      (kind = 'PLANNED' AND planned_expense_id IS NOT NULL AND subscription_id IS NULL AND installment_plan_id IS NULL)
     ),
     FOREIGN KEY (subscription_id) REFERENCES subscription(id) ON DELETE CASCADE,
     FOREIGN KEY (installment_plan_id) REFERENCES installment_plan(id) ON DELETE CASCADE,
+    FOREIGN KEY (planned_expense_id) REFERENCES planned_expense(id) ON DELETE CASCADE,
     FOREIGN KEY (category_id) REFERENCES category(id) ON DELETE RESTRICT
 );
 
@@ -776,6 +791,35 @@ SELECT * FROM installment_plan WHERE id = ? LIMIT 1;
 deactivateInstallmentPlan:
 UPDATE installment_plan SET active = 0 WHERE id = ?;
 
+upsertPlannedExpense {
+UPDATE planned_expense
+SET name = ?,
+    amount_cents = ?,
+    due_date = ?,
+    category_id = ?,
+    note = ?,
+    active = ?
+WHERE id = ?;
+
+INSERT OR IGNORE INTO planned_expense(id, name, amount_cents, due_date, category_id, note, active, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+}
+
+deletePlannedExpense:
+DELETE FROM planned_expense WHERE id = ?;
+
+selectPlannedExpenseById:
+SELECT * FROM planned_expense WHERE id = ? LIMIT 1;
+
+selectAllPlannedExpenses:
+SELECT * FROM planned_expense ORDER BY due_date ASC, name ASC;
+
+selectActivePlannedExpenses:
+SELECT * FROM planned_expense WHERE active = 1 ORDER BY due_date ASC, name ASC;
+
+deleteAllPlannedExpenses:
+DELETE FROM planned_expense;
+
 upsertScheduleItem {
 UPDATE payment_schedule_item
 SET kind = ?,
@@ -783,6 +827,7 @@ SET kind = ?,
     category_id = ?,
     subscription_id = ?,
     installment_plan_id = ?,
+    planned_expense_id = ?,
     due_date = ?,
     amount_cents = ?,
     status = ?,
@@ -790,9 +835,9 @@ SET kind = ?,
 WHERE id = ?;
 
 INSERT OR IGNORE INTO payment_schedule_item(
-    id, kind, ref_id, category_id, subscription_id, installment_plan_id, due_date, amount_cents, status, paid_at
+    id, kind, ref_id, category_id, subscription_id, installment_plan_id, planned_expense_id, due_date, amount_cents, status, paid_at
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 }
 
 selectScheduleByDateRange:
@@ -814,6 +859,11 @@ WHERE due_date >= :fromDate AND due_date <= :toDate
             AND i.active = 1
             AND substr(payment_schedule_item.due_date, 1, 7) >= i.start_year_month
             AND substr(payment_schedule_item.due_date, 1, 7) <= i.end_year_month
+      ))
+      OR (kind = 'PLANNED' AND EXISTS (
+          SELECT 1 FROM planned_expense p
+          WHERE p.id = payment_schedule_item.ref_id
+            AND p.active = 1
       ))
   )
 ORDER BY due_date ASC;
@@ -852,6 +902,11 @@ WHERE status = 'DUE'
             AND substr(payment_schedule_item.due_date, 1, 7) >= i.start_year_month
             AND substr(payment_schedule_item.due_date, 1, 7) <= i.end_year_month
       ))
+      OR (kind = 'PLANNED' AND NOT EXISTS (
+          SELECT 1 FROM planned_expense p
+          WHERE p.id = payment_schedule_item.ref_id
+            AND p.active = 1
+      ))
   );
 
 updateScheduleStatus:
@@ -861,7 +916,7 @@ sumDueByMonthAndKinds:
 SELECT COALESCE(SUM(amount_cents), 0)
 FROM payment_schedule_item
 WHERE due_date >= :fromDate AND due_date <= :toDate
-  AND kind IN (:firstKind, :secondKind)
+  AND kind IN (:firstKind, :secondKind, :thirdKind)
   AND status = 'DUE'
   AND (
       (kind = 'SUBSCRIPTION' AND EXISTS (
@@ -877,6 +932,11 @@ WHERE due_date >= :fromDate AND due_date <= :toDate
             AND i.active = 1
             AND substr(payment_schedule_item.due_date, 1, 7) >= i.start_year_month
             AND substr(payment_schedule_item.due_date, 1, 7) <= i.end_year_month
+      ))
+      OR (kind = 'PLANNED' AND EXISTS (
+          SELECT 1 FROM planned_expense p
+          WHERE p.id = payment_schedule_item.ref_id
+            AND p.active = 1
       ))
   );
 

@@ -1018,6 +1018,7 @@ private fun UpcomingBillsSection(
 ) {
     val subById = remember(state.subscriptions) { state.subscriptions.associateBy { it.id } }
     val instById = remember(state.installments) { state.installments.associateBy { it.id } }
+    val plannedById = remember(state.plannedExpenses) { state.plannedExpenses.associateBy { it.id } }
     val isOpenFinanceMode = state.ledgerMode == LedgerMode.OPEN_FINANCE
     val shownDues = dueSchedules.take(5)
     val bankScheduled = state.openFinance.upcomingScheduledDebits.take(4)
@@ -1029,6 +1030,7 @@ private fun UpcomingBillsSection(
                 when (item.kind) {
                     ScheduleKind.SUBSCRIPTION -> subById[item.refId]?.name ?: s.subscriptions
                     ScheduleKind.INSTALLMENT -> instById[item.refId]?.name ?: s.installments
+                    ScheduleKind.PLANNED -> plannedById[item.refId]?.name ?: s.v38.plannedExpensesTitle
                 }
             val label = MerchantCleaner.cleanDisplayTitle(rawLabel).ifBlank { rawLabel }
             Row(
@@ -1058,7 +1060,7 @@ private fun UpcomingBillsSection(
                         text = formatBrl(item.amountCents),
                         style = MaterialTheme.typography.labelLarge,
                     )
-                    if (isOpenFinanceMode) {
+                    if (isOpenFinanceMode && item.kind != ScheduleKind.PLANNED) {
                         StatusPill(
                             label = s.v32.autoReconciledBadge,
                             accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1066,7 +1068,12 @@ private fun UpcomingBillsSection(
                         )
                     } else {
                         CompactPrimaryButton(
-                            text = s.ledger.markPaid,
+                            text =
+                                if (item.kind == ScheduleKind.PLANNED && isOpenFinanceMode) {
+                                    s.v38.markAlreadyPaid
+                                } else {
+                                    s.ledger.markPaid
+                                },
                             compact = true,
                             subtle = true,
                             squared = true,

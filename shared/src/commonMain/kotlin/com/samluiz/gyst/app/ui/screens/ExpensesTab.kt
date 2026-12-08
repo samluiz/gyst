@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -31,7 +33,9 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
@@ -94,6 +98,9 @@ internal fun DespesasTab(
     onSelectedSectionChange: (Int) -> Unit,
     onLoadMoreExpenses: () -> Unit,
     onAddExpense: (Long, String, String?, Boolean, LocalDate?, PaymentMethod, String?) -> Unit,
+    onAddPlannedExpense: (String, Long, LocalDate, String, String?) -> Unit = { _, _, _, _, _ -> },
+    onDeletePlannedExpense: (String) -> Unit = {},
+    onMarkSchedulePaid: (String) -> Unit = {},
     onAddIncomeEntry: (String, Long, LocalDate, IncomeKind) -> Unit,
     onUpdateIncomeEntry: (String, String, Long, LocalDate, IncomeKind) -> Unit,
     onDeleteIncomeEntry: (String) -> Unit,
@@ -152,6 +159,7 @@ internal fun DespesasTab(
 
     var rowMenuId by remember { mutableStateOf<String?>(null) }
     var addExpenseMenuExpanded by remember { mutableStateOf(false) }
+    var showAddPlannedExpenseDialog by remember { mutableStateOf(false) }
     var selectedCategoryFilter by remember { mutableStateOf<String?>(null) }
     var selectedCardFilter by remember { mutableStateOf<String?>(null) }
     var searchExpanded by remember { mutableStateOf(false) }
@@ -315,7 +323,9 @@ internal fun DespesasTab(
             onAddPrimary = {
                 when (section) {
                     ExpensesSection.DESPESAS ->
-                        if (!isOpenFinanceMode && (canImportFromImages || canImportStatements)) {
+                        if (isOpenFinanceMode) {
+                            showAddPlannedExpenseDialog = true
+                        } else if (canImportFromImages || canImportStatements) {
                             addExpenseMenuExpanded = true
                         } else {
                             dialogs.showAddExpenseDialog = true
@@ -357,42 +367,71 @@ internal fun DespesasTab(
             modifier = Modifier.fillMaxWidth().weight(1f),
         ) { page ->
             when (sections[page]) {
-                ExpensesSection.DESPESAS ->
-                    ExpensesSectionList(
-                        s = s,
-                        isOpenFinanceMode = isOpenFinanceMode,
-                        hideInstallmentsBanner = isOpenFinanceMode && state.openFinance.config.autoImportWithoutReview,
-                        allExpenses = state.expenses,
-                        filteredExpenses = filteredExpenses,
-                        openCardBills = state.openCardBills,
-                        categoryById = categoryById,
-                        categoryIndexById = categoryIndexById,
-                        cardById = cardById,
-                        creditCards = state.creditCards,
-                        metadataFor = { id -> state.metadataFor(OpenFinanceEntityKind.EXPENSE, id) },
-                        selectedCategoryFilter = selectedCategoryFilter,
-                        onSelectCategoryFilter = { selectedCategoryFilter = it },
-                        selectedCardFilter = selectedCardFilter,
-                        onSelectCardFilter = { selectedCardFilter = it },
-                        bulkPrompt = state.bulkRecategorizePrompt,
-                        onApplyBulkRecategorization = onApplyBulkRecategorization,
-                        onDismissBulkRecategorization = onDismissBulkRecategorization,
-                        detectedInstallments = state.detectedInstallments,
-                        onAcceptDetectedInstallment = onAcceptDetectedInstallment,
-                        onAcceptAllDetectedInstallments = onAcceptAllDetectedInstallments,
-                        onDismissDetectedInstallment = onDismissDetectedInstallment,
-                        hasMoreExpenses = state.hasMoreExpenses && !hasActiveExpenseFilter,
-                        isLoadingMoreExpenses = state.isLoadingMoreExpenses,
-                        onLoadMoreExpenses = onLoadMoreExpenses,
-                        listState = expensesListState,
-                        rowMenuId = rowMenuId,
-                        onRowMenuChange = { rowMenuId = it },
-                        onInspect = { inspectingExpenseId = it },
-                        onEdit = { dialogs.editingExpenseId = it },
-                        onDuplicate = onDuplicateExpense,
-                        onDelete = onDeleteExpense,
-                        onIgnore = onIgnoreExpense,
-                    )
+                ExpensesSection.DESPESAS -> {
+                    val duePlannedSchedules =
+                        remember(state.selectedMonthSchedules) {
+                            state.selectedMonthSchedules.filter {
+                                it.kind == com.samluiz.gyst.domain.model.ScheduleKind.PLANNED &&
+                                    it.status == com.samluiz.gyst.domain.model.ScheduleStatus.DUE
+                            }
+                        }
+                    val plannedById =
+                        remember(state.plannedExpenses) {
+                            state.plannedExpenses.associateBy { it.id }
+                        }
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (duePlannedSchedules.isNotEmpty()) {
+                            PlannedExpensesDueCard(
+                                s = s,
+                                dueSchedules = duePlannedSchedules,
+                                plannedById = plannedById,
+                                categoryById = categoryById,
+                                onMarkPaid = onMarkSchedulePaid,
+                                onDelete = onDeletePlannedExpense,
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            ExpensesSectionList(
+                                s = s,
+                                isOpenFinanceMode = isOpenFinanceMode,
+                                hideInstallmentsBanner = isOpenFinanceMode && state.openFinance.config.autoImportWithoutReview,
+                                allExpenses = state.expenses,
+                                filteredExpenses = filteredExpenses,
+                                openCardBills = state.openCardBills,
+                                categoryById = categoryById,
+                                categoryIndexById = categoryIndexById,
+                                cardById = cardById,
+                                creditCards = state.creditCards,
+                                metadataFor = { id -> state.metadataFor(OpenFinanceEntityKind.EXPENSE, id) },
+                                selectedCategoryFilter = selectedCategoryFilter,
+                                onSelectCategoryFilter = { selectedCategoryFilter = it },
+                                selectedCardFilter = selectedCardFilter,
+                                onSelectCardFilter = { selectedCardFilter = it },
+                                bulkPrompt = state.bulkRecategorizePrompt,
+                                onApplyBulkRecategorization = onApplyBulkRecategorization,
+                                onDismissBulkRecategorization = onDismissBulkRecategorization,
+                                detectedInstallments = state.detectedInstallments,
+                                onAcceptDetectedInstallment = onAcceptDetectedInstallment,
+                                onAcceptAllDetectedInstallments = onAcceptAllDetectedInstallments,
+                                onDismissDetectedInstallment = onDismissDetectedInstallment,
+                                hasMoreExpenses = state.hasMoreExpenses && !hasActiveExpenseFilter,
+                                isLoadingMoreExpenses = state.isLoadingMoreExpenses,
+                                onLoadMoreExpenses = onLoadMoreExpenses,
+                                listState = expensesListState,
+                                rowMenuId = rowMenuId,
+                                onRowMenuChange = { rowMenuId = it },
+                                onInspect = { inspectingExpenseId = it },
+                                onEdit = { dialogs.editingExpenseId = it },
+                                onDuplicate = onDuplicateExpense,
+                                onDelete = onDeleteExpense,
+                                onIgnore = onIgnoreExpense,
+                            )
+                        }
+                    }
+                }
                 ExpensesSection.RECEITAS ->
                     IncomesSectionList(
                         s = s,
@@ -520,6 +559,19 @@ internal fun DespesasTab(
         } else {
             inspectingInstallmentId = null
         }
+    }
+
+    if (showAddPlannedExpenseDialog) {
+        AddPlannedExpenseDialog(
+            s = s,
+            categories = state.categories,
+            currentMonth = state.currentMonth,
+            onDismiss = { showAddPlannedExpenseDialog = false },
+            onSave = { name, amountCents, dueDate, categoryId, note ->
+                onAddPlannedExpense(name, amountCents, dueDate, categoryId, note)
+                showAddPlannedExpenseDialog = false
+            },
+        )
     }
 
     ExpenseDialogs(
@@ -1642,5 +1694,191 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.EmptyListPlaceholder(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+    }
+}
+
+@Composable
+private fun PlannedExpensesDueCard(
+    s: AppStrings,
+    dueSchedules: List<com.samluiz.gyst.domain.model.PaymentScheduleItem>,
+    plannedById: Map<String, com.samluiz.gyst.domain.model.PlannedExpense>,
+    categoryById: Map<String, Category>,
+    onMarkPaid: (String) -> Unit,
+    onDelete: (String) -> Unit,
+) {
+    val palette = LocalGystPalette.current
+    val totalCents = remember(dueSchedules) { dueSchedules.sumOf { it.amountCents } }
+    PanelCard(
+        title = "${s.v38.plannedExpensesTitle} • ${formatBrl(totalCents)}",
+        icon = Icons.Default.Event,
+    ) {
+        dueSchedules.forEachIndexed { idx, sched ->
+            val planned = plannedById[sched.refId]
+            val title = planned?.name ?: s.v38.plannedExpensesTitle
+            val catName = categoryById[sched.categoryId]?.name
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text =
+                            listOfNotNull(
+                                formatLocalDateHuman(sched.dueDate, s.languageCode),
+                                catName,
+                            ).joinToString(" • "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = formatBrl(sched.amountCents),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    CompactPrimaryButton(
+                        text = s.v38.markAlreadyPaid,
+                        compact = true,
+                        subtle = true,
+                        squared = true,
+                        onClick = { onMarkPaid(sched.id) },
+                    )
+                    IconCompactButton(
+                        icon = Icons.Default.Delete,
+                        contentDescription = s.delete,
+                        compact = true,
+                        subtle = true,
+                        onClick = { onDelete(sched.refId) },
+                    )
+                }
+            }
+            if (idx < dueSchedules.lastIndex) {
+                HairlineDivider(color = palette.hairline.copy(alpha = 0.5f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddPlannedExpenseDialog(
+    s: AppStrings,
+    categories: List<Category>,
+    currentMonth: YearMonth,
+    onDismiss: () -> Unit,
+    onSave: (String, Long, LocalDate, String, String?) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var amountText by remember { mutableStateOf("") }
+    var dayText by remember { mutableStateOf("10") }
+    var selectedCategoryId by remember(categories) { mutableStateOf(categories.firstOrNull()?.id.orEmpty()) }
+    var note by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AppDialog(
+        title = s.v38.addPlannedExpenseTitle,
+        onClose = onDismiss,
+        closeLabel = s.close,
+        onDismissRequest = onDismiss,
+    ) {
+        Text(
+            text = s.v38.plannedExpenseHint,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        CompactInput(
+            value = name,
+            onValueChange = {
+                name = it
+                error = null
+            },
+            label = s.description,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CompactInput(
+                value = amountText,
+                onValueChange = {
+                    amountText = it
+                    error = null
+                },
+                label = s.amount,
+                modifier = Modifier.weight(1.4f),
+            )
+            CompactInput(
+                value = dayText,
+                onValueChange = { dayText = it.filter(Char::isDigit).take(2) },
+                label = if (s.languageCode == "pt") "Dia" else "Day",
+                modifier = Modifier.weight(0.8f),
+            )
+        }
+        if (categories.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(categories, key = { it.id }) { cat ->
+                    CompactPrimaryButton(
+                        text = cat.name,
+                        compact = true,
+                        subtle = cat.id != selectedCategoryId,
+                        squared = true,
+                        onClick = { selectedCategoryId = cat.id },
+                    )
+                }
+            }
+        }
+        CompactInput(
+            value = note,
+            onValueChange = { note = it },
+            label = s.description,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        error?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CompactPrimaryButton(
+                text = s.close,
+                subtle = true,
+                modifier = Modifier.weight(1f),
+                onClick = onDismiss,
+            )
+            CompactPrimaryButton(
+                text = s.save,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    val normalized = amountText.trim().replace("R$", "").replace(" ", "").replace(".", "").replace(",", ".")
+                    val amountCents = normalized.toDoubleOrNull()?.let { kotlin.math.round(it * 100.0).toLong() }
+                    val day = dayText.trim().toIntOrNull()?.coerceIn(1, 28) ?: 10
+                    val dueDate = LocalDate(currentMonth.year, currentMonth.month, day)
+                    when {
+                        name.trim().isEmpty() -> error = s.description
+                        amountCents == null || amountCents <= 0L -> error = s.amount
+                        selectedCategoryId.isBlank() -> error = s.category
+                        else -> onSave(name.trim(), amountCents, dueDate, selectedCategoryId, note.trim().takeIf { it.isNotEmpty() })
+                    }
+                },
+            )
+        }
     }
 }
