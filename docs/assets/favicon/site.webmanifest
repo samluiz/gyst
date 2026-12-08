@@ -1,11 +1,12 @@
 {
   "name": "Gyst",
   "short_name": "Gyst",
+  "description": "Offline-first personal finance and 12-month cash-flow planning.",
   "icons": [
-    { "src": "/gyst/assets/favicon/favicon-192x192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/gyst/assets/favicon/favicon-512x512.png", "sizes": "512x512", "type": "image/png" }
+    { "src": "./favicon-192x192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./favicon-512x512.png", "sizes": "512x512", "type": "image/png" }
   ],
-  "theme_color": "#050607",
-  "background_color": "#050607",
+  "theme_color": "#111110",
+  "background_color": "#111110",
   "display": "standalone"
 }

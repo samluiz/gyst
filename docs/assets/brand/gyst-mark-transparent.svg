@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="obsBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#191916"/>
+      <stop offset="100%" stop-color="#0D0D0C"/>
+    </linearGradient>
+    <radialGradient id="warmGlow" cx="35%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="#C8A86B" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#C8A86B" stop-opacity="0.0"/>
+    </radialGradient>
+    <linearGradient id="brassStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#EBD095"/>
+      <stop offset="52%" stop-color="#C8A86B"/>
+      <stop offset="100%" stop-color="#9A7B40"/>
+    </linearGradient>
+    <linearGradient id="mintStroke" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#48B878"/>
+      <stop offset="100%" stop-color="#6EE09F"/>
+    </linearGradient>
+    <linearGradient id="horizonArea" x1="88%" y1="12%" x2="22%" y2="92%">
+      <stop offset="0%" stop-color="#5CCB8B" stop-opacity="0.34"/>
+      <stop offset="52%" stop-color="#5CCB8B" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#5CCB8B" stop-opacity="0.0"/>
+    </linearGradient>
+    <clipPath id="cavityClip">
+      <rect x="139" y="140" width="234" height="229" rx="52"/>
+    </clipPath>
+  </defs>
+  <g>
+    <g clip-path="url(#cavityClip)">
+      <path d="M 186 320 C 228 308 260 274 294 246 C 322 223 352 216 388 216 L 388 378 L 138 378 L 138 334 Z"
+            fill="url(#horizonArea)"/>
+    </g>
+    <path d="M 358 128 L 198 128 C 149 128 122 156 122 205 L 122 307 C 122 356 149 384 198 384 L 316 384 C 362 384 388 358 388 312 L 388 228"
+          fill="none" stroke="url(#brassStroke)" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 192 316 C 234 302 262 271 294 244 C 322 221 352 215 388 215"
+          fill="none" stroke="url(#mintStroke)" stroke-width="24" stroke-linecap="round"/>
+    <circle cx="388" cy="215" r="33" fill="#5CCB8B" fill-opacity="0.16"/>
+    <circle cx="388" cy="215" r="19" fill="#64D695"/>
+  </g>
+</svg>

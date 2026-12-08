@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" width="640" height="160">
+  <defs>
+    <linearGradient id="wBrass" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#EBD095"/>
+      <stop offset="55%" stop-color="#C8A86B"/>
+      <stop offset="100%" stop-color="#9A7B40"/>
+    </linearGradient>
+    <linearGradient id="wMint" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#48B878"/>
+      <stop offset="100%" stop-color="#6EE09F"/>
+    </linearGradient>
+    <linearGradient id="wArea" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#5CCB8B" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#5CCB8B" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(16, 16) scale(0.25)">
+    <rect width="512" height="512" rx="116" fill="#151513" stroke="#E8CC90" stroke-opacity="0.16" stroke-width="5"/>
+    <path d="M 186 320 C 228 308 260 274 294 246 C 322 223 352 216 388 216 L 388 370 L 186 370 Z" fill="url(#wArea)"/>
+    <path d="M 358 128 L 198 128 C 149 128 122 156 122 205 L 122 307 C 122 356 149 384 198 384 L 316 384 C 362 384 388 358 388 312 L 388 228"
+          fill="none" stroke="url(#wBrass)" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 192 316 C 234 302 262 271 294 244 C 322 221 352 215 388 215"
+          fill="none" stroke="url(#wMint)" stroke-width="26" stroke-linecap="round"/>
+    <circle cx="388" cy="215" r="20" fill="#64D695"/>
+  </g>
+  <text x="176" y="106" font-family="'Plus Jakarta Sans', 'DM Sans', system-ui, -apple-system, sans-serif"
+        font-size="84" font-weight="700" letter-spacing="14" fill="#F2EFE9">GYST</text>
+</svg>

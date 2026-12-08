@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="splash_background">#11151D</color>
+    <color name="splash_background">#111110</color>
+    <color name="notification_accent">#C8A86B</color>
+    <color name="brand_obsidian">#111110</color>
+    <color name="brand_brass">#C8A86B</color>
+    <color name="brand_mint">#5CCB8B</color>
 </resources>

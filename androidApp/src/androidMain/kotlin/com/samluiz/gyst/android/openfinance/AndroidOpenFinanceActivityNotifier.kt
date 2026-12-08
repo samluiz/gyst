@@ -225,9 +225,11 @@ class AndroidOpenFinanceActivityNotifier(
                 launchIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
+        val accentColor = ContextCompat.getColor(appContext, R.color.notification_accent)
         val publicVersion =
             NotificationCompat.Builder(appContext, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification_transaction)
+                .setColor(accentColor)
                 .setContentTitle(appContext.getString(R.string.open_finance_activity_public_title))
                 .setContentText(appContext.getString(R.string.open_finance_activity_public_body))
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -235,6 +237,7 @@ class AndroidOpenFinanceActivityNotifier(
         val builder =
             NotificationCompat.Builder(appContext, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification_transaction)
+                .setColor(accentColor)
                 .setContentTitle(message.title)
                 .setContentText(message.body)
                 .setContentIntent(pendingIntent)

@@ -70,10 +70,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.service.AppUpdateState
@@ -88,10 +88,7 @@ import com.samluiz.gyst.presentation.AppNavigator
 import com.samluiz.gyst.presentation.MainStore
 import com.samluiz.gyst.presentation.MainTab
 import com.samluiz.gyst.presentation.PlanningSection
-import gyst.shared.generated.resources.OpenspaceRegular
-import gyst.shared.generated.resources.Res
 import kotlinx.coroutines.delay
-import org.jetbrains.compose.resources.Font
 import org.koin.compose.koinInject
 
 private data class NavDestination(
@@ -652,7 +649,6 @@ internal fun Header(
     onToday: () -> Unit,
     showMonthSelector: Boolean,
 ) {
-    val logoFont = FontFamily(Font(Res.font.OpenspaceRegular))
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier =
@@ -662,15 +658,7 @@ internal fun Header(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                "Gyst",
-                style =
-                    MaterialTheme.typography.headlineMedium.copy(
-                        fontFamily = logoFont,
-                        fontWeight = FontWeight.Normal,
-                    ),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            GystBrandLockup(markSize = 28.dp, fontSize = 18.sp, letterSpacing = 3.sp)
             Column(
                 modifier = Modifier.alpha(if (showMonthSelector) 1f else 0f),
                 horizontalAlignment = Alignment.End,
@@ -807,27 +795,11 @@ internal fun SideNavRail(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .size(8.dp)
-                                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(99.dp)),
-                        )
-                        Text(
-                            text = "GYST",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    GystBrandLockup(markSize = 26.dp, fontSize = 16.sp, letterSpacing = 3.sp)
                     if (canToggle) {
                         IconCompactButton(
                             onClick = onToggleExpanded,

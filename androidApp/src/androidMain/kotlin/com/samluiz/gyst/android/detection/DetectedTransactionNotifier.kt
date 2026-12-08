@@ -78,9 +78,11 @@ class DetectedTransactionNotifier(
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         val body = buildPrivateBody(request)
+        val accentColor = ContextCompat.getColor(appContext, R.color.notification_accent)
         val publicVersion =
             NotificationCompat.Builder(appContext, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification_transaction)
+                .setColor(accentColor)
                 .setContentTitle(appContext.getString(R.string.transaction_detected_title))
                 .setContentText(appContext.getString(R.string.transaction_detected_public_body))
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -88,6 +90,7 @@ class DetectedTransactionNotifier(
         val notification =
             NotificationCompat.Builder(appContext, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification_transaction)
+                .setColor(accentColor)
                 .setContentTitle(appContext.getString(R.string.transaction_detected_title))
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))

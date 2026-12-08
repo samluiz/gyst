@@ -4,7 +4,21 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Crisp 24dp monochrome Gyst Horizon Area G status-bar icon -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M18.2,4.2 L8.6,4.2 C5.7,4.2 4.1,5.9 4.1,8.8 L4.1,15.2 C4.1,18.1 5.7,19.8 8.6,19.8 L15.7,19.8 C18.4,19.8 19.9,18.2 19.9,15.4 L19.9,10.2"
+        android:strokeWidth="2.2"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M8.3,15.6 C10.8,14.8 12.5,12.9 14.4,11.3 C16.0,10.0 17.8,9.6 19.9,9.6"
+        android:strokeWidth="1.9"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round" />
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M3,6.5C3,5.12 4.12,4 5.5,4H18.5C19.88,4 21,5.12 21,6.5V17.5C21,18.88 19.88,20 18.5,20H5.5C4.12,20 3,18.88 3,17.5V6.5ZM5,8H19V6.5C19,6.22 18.78,6 18.5,6H5.5C5.22,6 5,6.22 5,6.5V8ZM5,10V17.5C5,17.78 5.22,18 5.5,18H18.5C18.78,18 19,17.78 19,17.5V10H5ZM15,12H18V14H15V12Z" />
+        android:pathData="M19.9,8.1 A1.5,1.5 0 1,1 19.89,8.1 Z" />
 </vector>

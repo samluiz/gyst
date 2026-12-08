@@ -288,9 +288,9 @@ jobs:
             unset GYST_KEY_ALIAS
             unset GYST_KEY_PASSWORD
           fi
-          ./gradlew :androidApp:assembleRelease -Papp.version=$APP_VERSION --no-daemon
+          ./gradlew :androidApp:assembleRelease :androidApp:bundlePlayRelease -Papp.version=$APP_VERSION --no-daemon
 
-      - name: Normalize Android artifact name
+      - name: Normalize Android artifact names
         shell: bash
         run: |
           VERSION_LABEL="${APP_VERSION#v}"
@@ -302,11 +302,18 @@ jobs:
           fi
           cp "$APK_PATH" "release-dist/gyst-${VERSION_LABEL}.apk"
 
-      - name: Upload APK artifact
+          AAB_PATH="$(ls -1 androidApp/build/outputs/bundle/playRelease/*.aab | head -n 1)"
+          if [ -n "$AAB_PATH" ]; then
+            cp "$AAB_PATH" "release-dist/gyst-${VERSION_LABEL}-play.aab"
+          fi
+
+      - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: release-dist/gyst-*.apk
+          path: |
+            release-dist/gyst-*.apk
+            release-dist/gyst-*.aab
           if-no-files-found: error
 
   build_release_windows:
@@ -667,6 +674,7 @@ jobs:
           generate_release_notes: true
           files: |
             release-assets/**/*.apk
+            release-assets/**/*.aab
             release-assets/**/*.msi
             release-assets/**/*.exe
             release-assets/**/*.zip

@@ -53,6 +53,10 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
+        create("playRelease") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+        }
     }
 
     compileOptions {

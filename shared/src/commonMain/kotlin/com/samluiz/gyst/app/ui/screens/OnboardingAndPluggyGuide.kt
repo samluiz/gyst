@@ -49,19 +49,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.samluiz.gyst.domain.model.BudgetCycleMode
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.openfinance.LedgerMode
-import gyst.shared.generated.resources.OpenspaceRegular
-import gyst.shared.generated.resources.Res
-import org.jetbrains.compose.resources.Font
 
 private const val ONBOARDING_TOTAL_STEPS = 4
 private const val URL_MEU_PLUGGY = "https://meu.pluggy.ai"
@@ -227,14 +224,9 @@ private fun OnboardingHeaderBar(
 @Composable
 private fun OnboardingWelcomeStep(s: AppStrings) {
     val o = s.v38
-    val logoFont = FontFamily(Font(Res.font.OpenspaceRegular))
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = "Gyst",
-            style = MaterialTheme.typography.displaySmall.copy(fontFamily = logoFont, fontWeight = FontWeight.Normal),
-            color = MaterialTheme.colorScheme.primary,
-        )
+        GystBrandLockup(markSize = 40.dp, fontSize = 26.sp, letterSpacing = 4.sp)
         Text(
             text = o.onboardingWelcomeTitle,
             style = MaterialTheme.typography.headlineSmall,
