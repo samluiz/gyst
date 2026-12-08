@@ -377,7 +377,7 @@ jobs:
           if-no-files-found: error
 
   build_release_linux:
-    name: Build Linux DEB and Portable
+    name: Build Linux AppImage
     runs-on: ubuntu-latest
     needs: [validate_release_ref, quality_gate_linux]
     if: ${{ always() && github.event.inputs.build_linux == 'true' && needs.validate_release_ref.result == 'success' && (github.event.inputs.skip_quality_gate == 'true' || needs.quality_gate_linux.result == 'success') }}
@@ -410,35 +410,65 @@ jobs:
           mkdir -p desktopApp/src/desktopMain/resources
           echo "$GYST_DESKTOP_OAUTH_JSON_B64" | base64 --decode > desktopApp/src/desktopMain/resources/desktop_oauth_client.json
 
-      - name: Build DEB and distributable
+      - name: Build Linux distributable
         run: |
           chmod +x gradlew
-          ./gradlew :desktopApp:packageReleaseDeb :desktopApp:createDistributable "-Papp.version=$APP_VERSION" --no-daemon
+          ./gradlew :desktopApp:createReleaseDistributable "-Papp.version=$APP_VERSION" --no-daemon
 
-      - name: Normalize Linux artifact names
+      - name: Package Linux AppImage
         run: |
           VERSION_LABEL="${APP_VERSION#v}"
           mkdir -p release-dist
-          DEB_PATH="$(find desktopApp/build/compose/binaries -name '*.deb' | head -n 1)"
-          if [ -z "$DEB_PATH" ]; then
-            echo "No DEB produced."
-            exit 1
-          fi
-          cp "$DEB_PATH" "release-dist/gyst-${VERSION_LABEL}.deb"
 
-          SOURCE="desktopApp/build/compose/binaries/main/app"
-          if [ ! -d "$SOURCE" ]; then SOURCE="desktopApp/build/compose/binaries/main-release/app"; fi
+          SOURCE="desktopApp/build/compose/binaries/main-release/app/Gyst"
+          if [ ! -d "$SOURCE" ]; then SOURCE="desktopApp/build/compose/binaries/main/app/Gyst"; fi
           if [ ! -d "$SOURCE" ]; then
             echo "Desktop distributable folder not found."
             exit 1
           fi
-          tar -C "$SOURCE" -czf "release-dist/gyst-${VERSION_LABEL}-linux-portable.tar.gz" .
+
+          APPDIR="$RUNNER_TEMP/Gyst.AppDir"
+          rm -rf "$APPDIR"
+          mkdir -p "$APPDIR/usr"
+          cp -a "$SOURCE/." "$APPDIR/usr/"
+
+          cat > "$APPDIR/AppRun" <<'EOF'
+          #!/usr/bin/env bash
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/Gyst" "$@"
+          EOF
+          chmod +x "$APPDIR/AppRun"
+
+          cat > "$APPDIR/gyst.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Gyst
+          Comment=Gyst personal finance and planning app
+          Exec=Gyst
+          Icon=gyst
+          Categories=Finance;Office;
+          Terminal=false
+          StartupWMClass=com-samluiz-gyst-desktop-MainKt
+          EOF
+
+          cp docs/assets/favicon/favicon-512x512.png "$APPDIR/gyst.png"
+          cp docs/assets/favicon/favicon-512x512.png "$APPDIR/.DirIcon"
+
+          APPIMAGETOOL="$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          curl -fSL -o "$APPIMAGETOOL" \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x "$APPIMAGETOOL"
+
+          ARCH=x86_64 "$APPIMAGETOOL" --appimage-extract-and-run \
+            "$APPDIR" \
+            "release-dist/gyst-${VERSION_LABEL}-x86_64.AppImage"
+          chmod +x "release-dist/gyst-${VERSION_LABEL}-x86_64.AppImage"
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
           name: linux-desktop
-          path: release-dist/*
+          path: release-dist/*.AppImage
           if-no-files-found: error
 
   build_release_macos:
@@ -633,7 +663,6 @@ jobs:
             release-assets/**/*.msi
             release-assets/**/*.exe
             release-assets/**/*.zip
-            release-assets/**/*.deb
-            release-assets/**/*.tar.gz
+            release-assets/**/*.AppImage
             release-assets/**/*.dmg
             release-assets/**/*.ipa

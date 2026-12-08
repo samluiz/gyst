@@ -34,6 +34,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AutoGraph
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreditCardOff
 import androidx.compose.material.icons.filled.Info
@@ -122,6 +124,7 @@ fun GystRoot() {
             navigation.destination is AppDestination.SuggestionReview
     var despesasSectionIndex by rememberSaveable { mutableStateOf(0) }
     var pendingExpensesCardFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var sidebarCollapsed by rememberSaveable { mutableStateOf(false) }
     val density = LocalDensity.current
     val isKeyboardVisible = WindowInsets.ime.getBottom(density) > 0
 
@@ -165,6 +168,8 @@ fun GystRoot() {
                         .background(MaterialTheme.colorScheme.background),
             ) {
                 val useSideRail = maxWidth >= 840.dp
+                val canExpandSidebar = maxWidth >= 1040.dp
+                val isSidebarExpanded = canExpandSidebar && !sidebarCollapsed
                 Scaffold(
                     modifier = Modifier.fillMaxSize().imePadding(),
                     containerColor = Color.Transparent,
@@ -190,6 +195,9 @@ fun GystRoot() {
                                 s = s,
                                 selected = screen,
                                 onSelect = navigator::selectTab,
+                                expanded = isSidebarExpanded,
+                                canToggle = canExpandSidebar,
+                                onToggleExpanded = { sidebarCollapsed = !sidebarCollapsed },
                             )
                         }
                         Box(
@@ -770,10 +778,13 @@ private fun SkeletonLine(width: Float) {
 }
 
 @Composable
-private fun SideNavRail(
+internal fun SideNavRail(
     s: AppStrings,
     selected: MainTab,
     onSelect: (MainTab) -> Unit,
+    expanded: Boolean = false,
+    canToggle: Boolean = false,
+    onToggleExpanded: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalGystPalette.current
@@ -785,34 +796,144 @@ private fun SideNavRail(
             NavDestination(MainTab.PROFILE, s.profile, Icons.Default.Person),
         )
     Row(modifier = modifier.fillMaxHeight()) {
-        NavigationRail(
-            modifier = Modifier.fillMaxHeight().padding(vertical = 8.dp),
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            destinations.forEach { destination ->
-                val isSelected = selected == destination.screen
-                NavigationRailItem(
-                    selected = isSelected,
-                    onClick = { onSelect(destination.screen) },
-                    colors =
-                        NavigationRailItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                        ),
-                    icon = { Icon(destination.icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    label = {
-                        Text(
-                            destination.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+        if (expanded) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxHeight()
+                        .width(220.dp)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 14.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(8.dp)
+                                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(99.dp)),
                         )
-                    },
+                        Text(
+                            text = "GYST",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    if (canToggle) {
+                        IconCompactButton(
+                            onClick = onToggleExpanded,
+                            icon = Icons.Default.ChevronLeft,
+                            contentDescription = "Collapse sidebar",
+                            compact = true,
+                        )
+                    }
+                }
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp)
+                            .height(1.dp)
+                            .background(palette.hairline),
                 )
+                destinations.forEach { destination ->
+                    val isSelected = selected == destination.screen
+                    Surface(
+                        onClick = { onSelect(destination.screen) },
+                        shape = RoundedCornerShape(10.dp),
+                        color =
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            } else {
+                                Color.Transparent
+                            },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                imageVector = destination.icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint =
+                                    if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                                    },
+                            )
+                            Text(
+                                text = destination.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                color =
+                                    if (isSelected) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.86f)
+                                    },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            NavigationRail(
+                modifier = Modifier.fillMaxHeight().padding(vertical = 8.dp),
+                containerColor = MaterialTheme.colorScheme.surface,
+                header =
+                    if (canToggle) {
+                        {
+                            IconCompactButton(
+                                onClick = onToggleExpanded,
+                                icon = Icons.Default.ChevronRight,
+                                contentDescription = "Expand sidebar",
+                                compact = true,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+            ) {
+                destinations.forEach { destination ->
+                    val isSelected = selected == destination.screen
+                    NavigationRailItem(
+                        selected = isSelected,
+                        onClick = { onSelect(destination.screen) },
+                        colors =
+                            NavigationRailItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            ),
+                        icon = { Icon(destination.icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        label = {
+                            Text(
+                                destination.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                }
             }
         }
         Box(

@@ -35,7 +35,7 @@ compose.desktop {
             isEnabled.set(false)
         }
         nativeDistributions {
-            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
+            targetFormats(TargetFormat.Dmg, TargetFormat.Msi)
             packageName = "Gyst"
             packageVersion = appVersionName
             vendor = "Gyst"
@@ -46,6 +46,9 @@ compose.desktop {
                 "java.naming",
                 "jdk.httpserver",
             )
+            linux {
+                iconFile.set(rootProject.file("docs/assets/favicon/favicon-512x512.png"))
+            }
             windows {
                 iconFile.set(rootProject.file("docs/assets/favicon/favicon.ico"))
                 menuGroup = "Gyst"

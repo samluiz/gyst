@@ -2,8 +2,10 @@ package com.samluiz.gyst.desktop
 
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.samluiz.gyst.app.GystRoot
@@ -73,10 +75,12 @@ fun main() {
                     }.use { it.readBytes() }
                 BitmapPainter(bytes.decodeToImageBitmap())
             }
+        val windowState = rememberWindowState(width = 1280.dp, height = 840.dp)
         Window(
             onCloseRequest = ::exitApplication,
             title = "Gyst",
             icon = appIcon,
+            state = windowState,
         ) {
             GystRoot()
         }
