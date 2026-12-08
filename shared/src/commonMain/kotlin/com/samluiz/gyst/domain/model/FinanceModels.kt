@@ -137,6 +137,8 @@ data class PlannedExpense(
     val note: String? = null,
     val active: Boolean = true,
     val createdAt: Instant,
+    val creditCardId: String? = null,
+    val isCardBillPartial: Boolean = false,
 )
 
 enum class ScheduleKind { SUBSCRIPTION, INSTALLMENT, PLANNED }

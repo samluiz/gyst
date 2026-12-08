@@ -146,6 +146,8 @@ private val sharedModule =
                 computeCashFlowForecastUseCase = get(),
                 openFinanceSyncService = get(),
                 savingsRepository = get(),
+                scheduleRepository = get(),
+                plannedExpenseRepository = get(),
             )
         }
         single {

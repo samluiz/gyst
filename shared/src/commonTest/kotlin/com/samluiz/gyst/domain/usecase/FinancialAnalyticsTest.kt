@@ -13,6 +13,7 @@ import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.PaymentScheduleItem
+import com.samluiz.gyst.domain.model.PlannedExpense
 import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.Subscription
@@ -728,6 +729,229 @@ class FinancialAnalyticsTest {
 
         assertEquals(0L, decBills[cardGold.id]?.displayAmountCents)
         assertFalse(decBills[cardGold.id]?.isProjected == true)
+    }
+
+    @Test
+    fun computeOpenCardBillsDetectsUnexplainedLimitRadarAndCombinesCardPlannedAndPartialWithoutDoubleCounting() {
+        val today = LocalDate(2026, 12, 7)
+        val cycleConfig = FinancialCycleConfig(mode = BudgetCycleMode.CUSTOM_DAY, customDay = 28)
+        val cardCaixa = CreditCard("card-caixa", "Caixa Elo", closingDay = 23, dueDay = 1, active = true)
+        val cardLuiza = CreditCard("card-luiza", "Cartão Luiza", closingDay = 28, dueDay = 5, active = true)
+        val cards = listOf(cardCaixa, cardLuiza)
+        val accounts =
+            listOf(
+                OpenFinanceAccount(
+                    id = "acc-caixa",
+                    itemId = "item-cx",
+                    institutionName = "Caixa",
+                    name = "CAIXA ELO",
+                    number = "8727",
+                    type = OpenFinanceAccountType.CREDIT,
+                    balanceCents = 636_194L,
+                    creditLimitCents = 1_880_000L,
+                    availableCreditLimitCents = 1_243_806L,
+                    enabled = true,
+                    mappedCreditCardId = cardCaixa.id,
+                    creditClosingDay = 23,
+                    creditDueDay = 1,
+                ),
+                OpenFinanceAccount(
+                    id = "acc-luiza",
+                    itemId = "item-itau",
+                    institutionName = "Itaú",
+                    name = "CARTAO LUIZA",
+                    number = "8486",
+                    type = OpenFinanceAccountType.CREDIT,
+                    balanceCents = 389_704L,
+                    creditLimitCents = 800_000L,
+                    availableCreditLimitCents = 410_296L,
+                    enabled = true,
+                    mappedCreditCardId = cardLuiza.id,
+                    creditClosingDay = 28,
+                    creditDueDay = 5,
+                ),
+            )
+        val instCaixaFee =
+            InstallmentPlan(
+                id = "inst-cx-fee",
+                name = "Anuidade Nac Diferenciada",
+                totalInstallments = 12,
+                totalAmountCents = 82_800L,
+                monthlyAmountCents = 6_900L,
+                startYearMonth = YearMonth(2026, 10),
+                endYearMonth = YearMonth(2027, 9),
+                categoryId = "cat-other",
+                active = true,
+            )
+        val instLuiza =
+            InstallmentPlan(
+                id = "inst-luiza-ml",
+                name = "Magazine Luiza",
+                totalInstallments = 21,
+                totalAmountCents = 388_899L,
+                monthlyAmountCents = 18_519L,
+                startYearMonth = YearMonth(2026, 12),
+                endYearMonth = YearMonth(2028, 8),
+                categoryId = "cat-shop",
+                active = true,
+            )
+        val entityMetadata =
+            mapOf(
+                "${OpenFinanceEntityKind.INSTALLMENT.name}:${instCaixaFee.id}" to
+                    OpenFinanceEntityMetadata(
+                        entityKind = OpenFinanceEntityKind.INSTALLMENT,
+                        entityId = instCaixaFee.id,
+                        cardLastDigits = "8727",
+                    ),
+                "${OpenFinanceEntityKind.INSTALLMENT.name}:${instLuiza.id}" to
+                    OpenFinanceEntityMetadata(
+                        entityKind = OpenFinanceEntityKind.INSTALLMENT,
+                        entityId = instLuiza.id,
+                        cardLastDigits = "8486",
+                    ),
+            )
+        val janSchedulesBase =
+            listOf(
+                PaymentScheduleItem(
+                    id = "sch-cx-fee",
+                    kind = ScheduleKind.INSTALLMENT,
+                    refId = instCaixaFee.id,
+                    categoryId = "cat-other",
+                    dueDate = LocalDate(2027, 1, 1),
+                    amountCents = 6_900L,
+                    status = ScheduleStatus.DUE,
+                ),
+                PaymentScheduleItem(
+                    id = "sch-luiza-ml",
+                    kind = ScheduleKind.INSTALLMENT,
+                    refId = instLuiza.id,
+                    categoryId = "cat-shop",
+                    dueDate = LocalDate(2027, 1, 5),
+                    amountCents = 18_519L,
+                    status = ScheduleStatus.DUE,
+                ),
+            )
+
+        // 1) Before any manual partial: Caixa triggers limit radar alert (R$ 6.361,94 vs R$ 690 tracked),
+        //    while Itaú Luiza does NOT (R$ 3.897,04 is fully explained by its 21x installment).
+        val janBefore =
+            FinancialAnalytics.computeOpenCardBills(
+                cards = cards,
+                expenses = emptyList(),
+                openFinanceAccounts = accounts,
+                today = today,
+                selectedMonth = YearMonth(2027, 1),
+                cycleConfig = cycleConfig,
+                selectedMonthSchedules = janSchedulesBase,
+                installments = listOf(instCaixaFee, instLuiza),
+                entityMetadata = entityMetadata,
+            ).associateBy { it.cardId }
+
+        val cxBefore = janBefore.getValue(cardCaixa.id)
+        assertTrue(cxBefore.hasUnexplainedOpenBalance)
+        assertTrue(cxBefore.canSetManualPartial)
+        assertEquals(33, cxBefore.limitUsedPercent)
+        assertEquals(6_900L, cxBefore.displayAmountCents)
+
+        val luizaBefore = janBefore.getValue(cardLuiza.id)
+        assertFalse(luizaBefore.hasUnexplainedOpenBalance)
+        assertEquals(48, luizaBefore.limitUsedPercent)
+
+        // 2) Add a card-linked PlannedExpense (R$ 200) + manual open-bill partial (total R$ 1.850 -> residual R$ 1.781)
+        val plannedExtra =
+            PlannedExpense(
+                id = "plan-cx-extra",
+                name = "Combustível viagem",
+                amountCents = 20_000L,
+                dueDate = LocalDate(2027, 1, 1),
+                categoryId = "cat-other",
+                createdAt = Instant.parse("2026-12-07T12:00:00Z"),
+                creditCardId = cardCaixa.id,
+                isCardBillPartial = false,
+            )
+        val plannedPartial =
+            PlannedExpense(
+                id = "plan-cx-partial",
+                name = "Parcial fatura • Caixa Elo",
+                amountCents = 185_000L,
+                dueDate = LocalDate(2027, 1, 1),
+                categoryId = "cat-other",
+                createdAt = Instant.parse("2026-12-07T12:00:00Z"),
+                creditCardId = cardCaixa.id,
+                isCardBillPartial = true,
+            )
+        val janSchedulesWithHybrid =
+            janSchedulesBase +
+                listOf(
+                    PaymentScheduleItem(
+                        id = "sch-plan-extra",
+                        kind = ScheduleKind.PLANNED,
+                        refId = plannedExtra.id,
+                        categoryId = "cat-other",
+                        dueDate = LocalDate(2027, 1, 1),
+                        amountCents = 20_000L,
+                        status = ScheduleStatus.DUE,
+                    ),
+                    PaymentScheduleItem(
+                        id = "sch-plan-partial",
+                        kind = ScheduleKind.PLANNED,
+                        refId = plannedPartial.id,
+                        categoryId = "cat-other",
+                        dueDate = LocalDate(2027, 1, 1),
+                        amountCents = 178_100L,
+                        status = ScheduleStatus.DUE,
+                    ),
+                )
+
+        val janHybrid =
+            FinancialAnalytics.computeOpenCardBills(
+                cards = cards,
+                expenses = emptyList(),
+                openFinanceAccounts = accounts,
+                today = today,
+                selectedMonth = YearMonth(2027, 1),
+                cycleConfig = cycleConfig,
+                selectedMonthSchedules = janSchedulesWithHybrid,
+                installments = listOf(instCaixaFee, instLuiza),
+                entityMetadata = entityMetadata,
+                plannedExpenses = listOf(plannedExtra, plannedPartial),
+            ).associateBy { it.cardId }
+
+        val cxHybrid = janHybrid.getValue(cardCaixa.id)
+        assertTrue(cxHybrid.hasManualPartial)
+        assertFalse(cxHybrid.hasUnexplainedOpenBalance)
+        assertEquals(205_000L, cxHybrid.displayAmountCents) // 69 (fee) + 1781 (partial residual) + 200 (extra planned)
+        assertEquals(185_000L, cxHybrid.manualPartialTotalCents)
+        assertEquals(20_000L, cxHybrid.plannedCardItemsCents)
+
+        // 3) Once official closed /bills arrives for Jan (R$ 1.920), official bill takes over cleanly with zero double-counting
+        val closedJanBill =
+            OpenFinanceCreditBill(
+                id = "bill-cx-jan",
+                accountId = "acc-caixa",
+                dueDate = LocalDate(2027, 1, 1),
+                closingDate = LocalDate(2026, 12, 23),
+                totalAmountCents = 192_000L,
+            )
+        val janClosed =
+            FinancialAnalytics.computeOpenCardBills(
+                cards = cards,
+                expenses = emptyList(),
+                openFinanceAccounts = accounts,
+                today = LocalDate(2026, 12, 24),
+                creditBills = listOf(closedJanBill),
+                selectedMonth = YearMonth(2027, 1),
+                cycleConfig = cycleConfig,
+                selectedMonthSchedules = janSchedulesWithHybrid,
+                installments = listOf(instCaixaFee, instLuiza),
+                entityMetadata = entityMetadata,
+                plannedExpenses = listOf(plannedExtra, plannedPartial),
+            ).associateBy { it.cardId }
+
+        val cxClosed = janClosed.getValue(cardCaixa.id)
+        assertEquals(192_000L, cxClosed.displayAmountCents)
+        assertFalse(cxClosed.hasManualPartial)
+        assertFalse(cxClosed.canSetManualPartial)
     }
 
     @Test

@@ -14,6 +14,7 @@ import com.samluiz.gyst.domain.model.IncomeKind
 import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.PaymentScheduleItem
+import com.samluiz.gyst.domain.model.PlannedExpense
 import com.samluiz.gyst.domain.model.RecurrenceType
 import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
@@ -24,6 +25,7 @@ import com.samluiz.gyst.domain.repository.CreditCardRepository
 import com.samluiz.gyst.domain.repository.ExpenseRepository
 import com.samluiz.gyst.domain.repository.IncomeRepository
 import com.samluiz.gyst.domain.repository.InstallmentRepository
+import com.samluiz.gyst.domain.repository.PlannedExpenseRepository
 import com.samluiz.gyst.domain.repository.ScheduleRepository
 import com.samluiz.gyst.domain.repository.SettingsRepository
 import com.samluiz.gyst.domain.repository.SubscriptionRepository
@@ -2759,6 +2761,208 @@ class OpenFinanceTest {
     }
 
     @Test
+    fun openFinanceSyncShrinksAndAutoReconcilesCardBillPartialAndCardPlannedExpenses() =
+        runTest {
+            val outrosCat = Category(id = "cat_outros", name = "Outros", type = CategoryType.VARIABLE)
+            val catRepo = InMemoryCategoryRepository(listOf(outrosCat))
+            val cardCaixa = CreditCard(id = "card-caixa", name = "Caixa Elo", closingDay = 23, dueDay = 1, active = true)
+            val cardRepo = InMemoryCreditCardRepository(listOf(cardCaixa))
+            val plannedRepo = InMemoryPlannedExpenseRepository()
+            val schedRepo = InMemoryScheduleRepository()
+            val expRepo = InMemoryExpenseRepository()
+            val incRepo = InMemoryIncomeRepository()
+            val ofRepo = InMemoryOpenFinanceRepository()
+            val settings = InMemorySettingsRepository()
+            val secretStore = InMemorySecretStore()
+
+            // User entered an open-bill partial of R$ 1.850,00 for Caixa Elo (Jan 2027)
+            // plus an extra card-linked planned purchase ("Seguro Carro" R$ 450,00).
+            val partial =
+                PlannedExpense(
+                    id = "plan-partial-cx-jan",
+                    name = "Parcial fatura • Caixa Elo",
+                    amountCents = 185_000L,
+                    dueDate = LocalDate(2027, 1, 1),
+                    categoryId = outrosCat.id,
+                    createdAt = Instant.parse("2026-12-07T12:00:00Z"),
+                    creditCardId = cardCaixa.id,
+                    isCardBillPartial = true,
+                )
+            val plannedItem =
+                PlannedExpense(
+                    id = "plan-seguro-cx-jan",
+                    name = "Seguro Carro",
+                    amountCents = 45_000L,
+                    dueDate = LocalDate(2027, 1, 1),
+                    categoryId = outrosCat.id,
+                    createdAt = Instant.parse("2026-12-07T12:00:00Z"),
+                    creditCardId = cardCaixa.id,
+                    isCardBillPartial = false,
+                )
+            plannedRepo.upsert(partial)
+            plannedRepo.upsert(plannedItem)
+            schedRepo.upsert(
+                PaymentScheduleItem(
+                    id = "sch-partial-cx-jan",
+                    kind = ScheduleKind.PLANNED,
+                    refId = partial.id,
+                    categoryId = outrosCat.id,
+                    dueDate = LocalDate(2027, 1, 1),
+                    amountCents = 185_000L,
+                    status = ScheduleStatus.DUE,
+                ),
+            )
+            schedRepo.upsert(
+                PaymentScheduleItem(
+                    id = "sch-seguro-cx-jan",
+                    kind = ScheduleKind.PLANNED,
+                    refId = plannedItem.id,
+                    categoryId = outrosCat.id,
+                    dueDate = LocalDate(2027, 1, 1),
+                    amountCents = 45_000L,
+                    status = ScheduleStatus.DUE,
+                ),
+            )
+
+            var currentBills =
+                listOf(
+                    OpenFinanceCreditBill(
+                        id = "bill-cx-dec",
+                        accountId = "acc-caixa",
+                        dueDate = LocalDate(2026, 12, 1),
+                        closingDate = LocalDate(2026, 11, 23),
+                        totalAmountCents = 6_896L,
+                    ),
+                )
+            var currentTxs =
+                listOf(
+                    OpenFinanceTransaction(
+                        externalId = "cx-open-tx-1",
+                        accountId = "acc-caixa",
+                        itemId = "item-caixa",
+                        institutionName = "Caixa",
+                        accountType = OpenFinanceAccountType.CREDIT,
+                        date = LocalDate(2026, 12, 8),
+                        description = "Supermercado Central",
+                        amountCents = 50_000L,
+                        direction = OpenFinanceDirection.DEBIT,
+                        status = "PENDING",
+                    ),
+                )
+            var nowInstant = Instant.parse("2026-12-10T12:00:00Z")
+
+            val provider =
+                object : OpenFinanceProvider {
+                    override val id = OpenFinanceProviderId.PLUGGY
+
+                    override suspend fun authenticate(
+                        clientId: String,
+                        clientSecret: String,
+                    ) = "key"
+
+                    override suspend fun fetchItem(
+                        apiKey: String,
+                        itemId: String,
+                    ) = OpenFinanceItemInfo(itemId, "Caixa", "UPDATED")
+
+                    override suspend fun fetchAccounts(
+                        apiKey: String,
+                        item: OpenFinanceItemInfo,
+                    ) = listOf(
+                        OpenFinanceAccount(
+                            id = "acc-caixa",
+                            itemId = item.itemId,
+                            institutionName = "Caixa",
+                            name = "Caixa Elo",
+                            number = "8727",
+                            type = OpenFinanceAccountType.CREDIT,
+                            balanceCents = 636_194L,
+                            creditLimitCents = 1_880_000L,
+                            creditClosingDay = 23,
+                            creditDueDay = 1,
+                        ),
+                    )
+
+                    override suspend fun fetchCreditBills(
+                        apiKey: String,
+                        account: OpenFinanceAccount,
+                    ) = currentBills
+
+                    override suspend fun fetchTransactions(
+                        apiKey: String,
+                        account: OpenFinanceAccount,
+                        fromDate: LocalDate?,
+                        toDate: LocalDate,
+                    ) = currentTxs
+                }
+
+            var nextId = 1
+            val service =
+                DefaultOpenFinanceSyncService(
+                    provider = provider,
+                    secretStore = secretStore,
+                    settingsRepository = settings,
+                    openFinanceRepository = ofRepo,
+                    categoryRepository = catRepo,
+                    creditCardRepository = cardRepo,
+                    expenseRepository = expRepo,
+                    incomeRepository = incRepo,
+                    scheduleRepository = schedRepo,
+                    plannedExpenseRepository = plannedRepo,
+                    now = { nowInstant },
+                    idFactory = { prefix -> "${prefix}_${nextId++}" },
+                )
+            assertTrue(
+                service.saveConfigAndDiscoverAccounts(
+                    "cid",
+                    "csec",
+                    listOf("item-caixa"),
+                    autoImportWithoutReview = true,
+                    liveAutoSyncEnabled = false,
+                ),
+            )
+
+            // Sync 1: one open PENDING purchase of R$ 500 arrives before closing -> partial shrinks from 1850 to 1350
+            assertTrue(service.syncNow())
+            val shrunkSched = schedRepo.findById("sch-partial-cx-jan")!!
+            assertEquals(ScheduleStatus.DUE, shrunkSched.status)
+            assertEquals(135_000L, shrunkSched.amountCents)
+            assertEquals(ScheduleStatus.DUE, schedRepo.findById("sch-seguro-cx-jan")?.status)
+
+            // Sync 2: Caixa closes the Jan 2027 bill in /bills + posts "Seguro Carro" -> both partial & planned reconcile PAID
+            nowInstant = Instant.parse("2026-12-24T12:00:00Z")
+            currentBills =
+                currentBills +
+                OpenFinanceCreditBill(
+                    id = "bill-cx-jan",
+                    accountId = "acc-caixa",
+                    dueDate = LocalDate(2027, 1, 1),
+                    closingDate = LocalDate(2026, 12, 23),
+                    totalAmountCents = 192_000L,
+                )
+            currentTxs =
+                currentTxs +
+                OpenFinanceTransaction(
+                    externalId = "cx-jan-seguro",
+                    accountId = "acc-caixa",
+                    itemId = "item-caixa",
+                    institutionName = "Caixa",
+                    accountType = OpenFinanceAccountType.CREDIT,
+                    date = LocalDate(2026, 12, 15),
+                    description = "SEGURO CARRO PORTO",
+                    amountCents = 45_000L,
+                    direction = OpenFinanceDirection.DEBIT,
+                    status = "POSTED",
+                    billId = "bill-cx-jan",
+                )
+
+            assertTrue(service.syncNow())
+            assertEquals(ScheduleStatus.PAID, schedRepo.findById("sch-partial-cx-jan")?.status)
+            assertFalse(plannedRepo.findById("plan-partial-cx-jan")!!.active)
+            assertEquals(ScheduleStatus.PAID, schedRepo.findById("sch-seguro-cx-jan")?.status)
+        }
+
+    @Test
     fun renamedOpenFinanceSubscriptionIsNotDuplicatedOnSubsequentSync() =
         runTest {
             val moradiaCat = Category(id = "cat_moradia", name = "Moradia", type = CategoryType.ESSENTIAL)
@@ -3236,4 +3440,23 @@ private class InMemoryIncomeRepository : IncomeRepository {
     override suspend fun byMonth(yearMonth: YearMonth): List<IncomeEntry> = stored.filter { YearMonth.fromDate(it.receivedAt) == yearMonth }
 
     override suspend fun monthlyTotal(yearMonth: YearMonth): Long = byMonth(yearMonth).sumOf { it.amountCents }
+}
+
+private class InMemoryPlannedExpenseRepository : PlannedExpenseRepository {
+    val stored = mutableListOf<PlannedExpense>()
+
+    override suspend fun upsert(item: PlannedExpense) {
+        stored.removeAll { it.id == item.id }
+        stored += item
+    }
+
+    override suspend fun delete(id: String) {
+        stored.removeAll { it.id == id }
+    }
+
+    override suspend fun findById(id: String): PlannedExpense? = stored.firstOrNull { it.id == id }
+
+    override suspend fun list(): List<PlannedExpense> = stored.toList()
+
+    override suspend fun listActive(): List<PlannedExpense> = stored.filter { it.active }
 }

@@ -304,6 +304,19 @@ data class UiV38Strings(
     val plannedExpenseHint: String,
     val markAlreadyPaid: String,
     val plannedTag: String,
+    val billStatusPartial: String,
+    val cardLimitRadarShort: String,
+    val cardLimitUnexplainedCta: String,
+    val cardPartialAction: String,
+    val cardEditPartialAction: String,
+    val cardPartialDialogTitle: String,
+    val cardPartialDialogHint: String,
+    val cardPartialAlreadyAccounted: String,
+    val cardPartialLimitReference: String,
+    val cardPartialClearAction: String,
+    val cardPartialMustExceedAccounted: String,
+    val plannedExpenseCardLabel: String,
+    val plannedExpenseNoCard: String,
 )
 
 @Immutable
@@ -1943,6 +1956,20 @@ private val ptBr =
                 plannedExpenseHint = "Entra apenas em previstas e sai automaticamente quando cair no banco, sem duplicar o efetivo.",
                 markAlreadyPaid = "Já caiu",
                 plannedTag = "Prevista",
+                billStatusPartial = "Parcial",
+                cardLimitRadarShort = "Limite {used} / {limit} ({pct}%)",
+                cardLimitUnexplainedCta = "Limite {used} • Informar parcial",
+                cardPartialAction = "+ Parcial",
+                cardEditPartialAction = "Editar parcial",
+                cardPartialDialogTitle = "Parcial da fatura",
+                cardPartialDialogHint =
+                    "Informe o valor atual da fatura no app do banco. Sai automaticamente quando o Pluggy fechar a fatura.",
+                cardPartialAlreadyAccounted = "Já contabilizado no mês: {amount}",
+                cardPartialLimitReference = "Limite usado no banco: {used} de {limit}",
+                cardPartialClearAction = "Remover parcial",
+                cardPartialMustExceedAccounted = "Informe um valor acima do já contabilizado ({amount}).",
+                plannedExpenseCardLabel = "Cartão (opcional)",
+                plannedExpenseNoCard = "Conta / Pix",
             ),
     )
 
@@ -2867,6 +2894,20 @@ private val enUs =
                 plannedExpenseHint = "Counts only as planned and clears automatically when it hits your bank, with zero duplicates.",
                 markAlreadyPaid = "Paid",
                 plannedTag = "Planned",
+                billStatusPartial = "Partial",
+                cardLimitRadarShort = "Limit {used} / {limit} ({pct}%)",
+                cardLimitUnexplainedCta = "Limit {used} • Set partial",
+                cardPartialAction = "+ Partial",
+                cardEditPartialAction = "Edit partial",
+                cardPartialDialogTitle = "Open bill partial",
+                cardPartialDialogHint =
+                    "Enter the current bill from your bank app. Clears automatically once Pluggy closes the statement.",
+                cardPartialAlreadyAccounted = "Already counted this month: {amount}",
+                cardPartialLimitReference = "Bank used limit: {used} of {limit}",
+                cardPartialClearAction = "Clear partial",
+                cardPartialMustExceedAccounted = "Enter an amount above what is already counted ({amount}).",
+                plannedExpenseCardLabel = "Credit card (optional)",
+                plannedExpenseNoCard = "Account / Pix",
             ),
     )
 

@@ -9,11 +9,14 @@ class SqlPlannedExpenseRepository(private val holder: DatabaseHolder) : PlannedE
     override suspend fun upsert(item: PlannedExpense) {
         holder.withDatabase { db ->
             val activeLong = if (item.active) 1L else 0L
+            val partialLong = if (item.isCardBillPartial) 1L else 0L
             db.financeQueries.upsertPlannedExpense(
                 name = item.name,
                 amount_cents = item.amountCents,
                 due_date = item.dueDate.toString(),
                 category_id = item.categoryId,
+                credit_card_id = item.creditCardId,
+                is_card_bill_partial = partialLong,
                 note = item.note,
                 active = activeLong,
                 id = item.id,
@@ -22,6 +25,8 @@ class SqlPlannedExpenseRepository(private val holder: DatabaseHolder) : PlannedE
                 amount_cents_ = item.amountCents,
                 due_date_ = item.dueDate.toString(),
                 category_id_ = item.categoryId,
+                credit_card_id_ = item.creditCardId,
+                is_card_bill_partial_ = partialLong,
                 note_ = item.note,
                 active_ = activeLong,
                 created_at = item.createdAt.toString(),
@@ -47,6 +52,8 @@ class SqlPlannedExpenseRepository(private val holder: DatabaseHolder) : PlannedE
                     note = it.note,
                     active = it.active == 1L,
                     createdAt = Instant.parse(it.created_at),
+                    creditCardId = it.credit_card_id,
+                    isCardBillPartial = it.is_card_bill_partial == 1L,
                 )
             }
         }
@@ -63,6 +70,8 @@ class SqlPlannedExpenseRepository(private val holder: DatabaseHolder) : PlannedE
                     note = it.note,
                     active = it.active == 1L,
                     createdAt = Instant.parse(it.created_at),
+                    creditCardId = it.credit_card_id,
+                    isCardBillPartial = it.is_card_bill_partial == 1L,
                 )
             }
         }
@@ -79,6 +88,8 @@ class SqlPlannedExpenseRepository(private val holder: DatabaseHolder) : PlannedE
                     note = it.note,
                     active = it.active == 1L,
                     createdAt = Instant.parse(it.created_at),
+                    creditCardId = it.credit_card_id,
+                    isCardBillPartial = it.is_card_bill_partial == 1L,
                 )
             }
         }

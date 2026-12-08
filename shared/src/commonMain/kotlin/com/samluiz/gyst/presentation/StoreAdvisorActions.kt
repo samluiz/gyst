@@ -177,7 +177,7 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
         }
     val cardBillContexts =
         openCardBills
-            .filter { it.displayAmountCents > 0L }
+            .filter { it.displayAmountCents > 0L || it.hasUnexplainedOpenBalance }
             .sortedByDescending { it.displayAmountCents }
             .map { bill ->
                 AdvisorCardBillContext(
@@ -186,6 +186,9 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
                     closingDate = bill.closingDate?.toString(),
                     dueDate = bill.dueDate?.toString(),
                     isPaid = bill.isPaid,
+                    isPartial = bill.hasManualPartial,
+                    usedLimitCents = bill.liveBalanceCents,
+                    creditLimitCents = bill.creditLimitCents,
                 )
             }
     return com.samluiz.gyst.domain.service.AdvisorFinancialContext(

@@ -91,13 +91,23 @@ internal object AdvisorPromptBuilder {
         val cardBills =
             context.openCardBills.joinToString("\n") { bill ->
                 val share = ratioPercent(bill.billAmountCents, cardBillsTotalCents, locale)
-                val status = if (bill.isPaid) "paid" else "open"
+                val status =
+                    when {
+                        bill.isPaid -> "paid"
+                        bill.isPartial -> "partial"
+                        else -> "open"
+                    }
+                val limitAttrs =
+                    buildString {
+                        bill.usedLimitCents?.let { append(" used_limit=\"${formatMoney(it, locale)}\"") }
+                        bill.creditLimitCents?.let { append(" credit_limit=\"${formatMoney(it, locale)}\"") }
+                    }
                 "    <card name=\"${xmlEscape(bill.cardName)}\" " +
                     "bill=\"${formatMoney(bill.billAmountCents, locale)}\" " +
                     "share_of_bills=\"$share\" " +
                     "status=\"$status\" " +
                     "closes=\"${bill.closingDate ?: locale.none}\" " +
-                    "due=\"${bill.dueDate ?: locale.none}\" />"
+                    "due=\"${bill.dueDate ?: locale.none}\"$limitAttrs />"
             }.ifBlank { "    <none />" }
         val comparison =
             context.previousMonthComparison?.let { previous ->

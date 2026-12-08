@@ -47,6 +47,7 @@ import com.samluiz.gyst.domain.model.CycleLifecycle
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
+import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.openfinance.BrazilianBankBrand
 import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.openfinance.MerchantCleaner
@@ -71,6 +72,7 @@ internal fun ResumoTab(
     onOpenOpenFinance: () -> Unit = {},
     onOpenReplan: () -> Unit = {},
     onOpenCardExpenses: (String) -> Unit = {},
+    onSetCardBillPartial: (String, YearMonth, Long?) -> Unit = { _, _, _ -> },
     onOpenGoals: () -> Unit = {},
 ) {
     val summary = state.summary
@@ -81,6 +83,7 @@ internal fun ResumoTab(
     var applyForward by rememberSaveable(state.currentMonth) { mutableStateOf(false) }
     var editingIncome by remember(state.currentMonth) { mutableStateOf(false) }
     var selectedDonutCategoryId by remember(state.currentMonth) { mutableStateOf<String?>(null) }
+    var partialDialogBill by remember(state.currentMonth) { mutableStateOf<OpenCardBillSummary?>(null) }
 
     val budget = summary?.totalIncomeCents ?: 0L
     val expenses = summary?.spentTotalCents ?: 0L
@@ -306,6 +309,7 @@ internal fun ResumoTab(
                                 s = s,
                                 bills = state.openCardBills,
                                 onOpenCard = onOpenCardExpenses,
+                                onEditPartial = { partialDialogBill = it },
                             )
                         }
                     }
@@ -398,6 +402,7 @@ internal fun ResumoTab(
                             s = s,
                             bills = state.openCardBills,
                             onOpenCard = onOpenCardExpenses,
+                            onEditPartial = { partialDialogBill = it },
                         )
                     }
                 }
@@ -438,6 +443,18 @@ internal fun ResumoTab(
                 }
             }
         }
+    }
+
+    partialDialogBill?.let { bill ->
+        CardBillPartialDialog(
+            s = s,
+            bill = bill,
+            onDismiss = { partialDialogBill = null },
+            onSave = { totalCents ->
+                onSetCardBillPartial(bill.cardId, state.currentMonth, totalCents)
+                partialDialogBill = null
+            },
+        )
     }
 }
 
@@ -914,9 +931,18 @@ private fun OpenCardBillsSection(
     s: AppStrings,
     bills: List<OpenCardBillSummary>,
     onOpenCard: (String) -> Unit,
+    onEditPartial: (OpenCardBillSummary) -> Unit = {},
 ) {
     val palette = LocalGystPalette.current
-    val activeBills = remember(bills) { bills.filter { it.displayAmountCents > 0L }.sortedByDescending { it.displayAmountCents } }
+    val activeBills =
+        remember(bills) {
+            bills
+                .filter { it.displayAmountCents > 0L || it.hasUnexplainedOpenBalance }
+                .sortedWith(
+                    compareByDescending<OpenCardBillSummary> { it.displayAmountCents }
+                        .thenByDescending { it.liveBalanceCents ?: 0L },
+                )
+        }
     if (activeBills.isEmpty()) return
     val totalCents = remember(activeBills) { activeBills.sumOf { it.displayAmountCents } }
     EditorialSection(
@@ -941,14 +967,26 @@ private fun OpenCardBillsSection(
                 val dueLabel =
                     bill.dueDate?.let { s.v32.billDueOn.replace("{date}", formatLocalDateShort(it, s.languageCode)) }
                         ?: s.v3.dueInDays.replace("{days}", bill.daysUntilDue.toString())
+                val borderColor =
+                    if (bill.hasUnexplainedOpenBalance) {
+                        palette.warning.copy(alpha = 0.55f)
+                    } else {
+                        palette.hairline
+                    }
                 Column(
                     modifier =
                         Modifier
-                            .widthIn(min = 172.dp, max = 225.dp)
+                            .widthIn(min = 186.dp, max = 236.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surface)
-                            .border(1.dp, palette.hairline, RoundedCornerShape(10.dp))
-                            .clickable { onOpenCard(bill.cardId) }
+                            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                            .clickable {
+                                if (bill.hasUnexplainedOpenBalance && bill.displayAmountCents == 0L) {
+                                    onEditPartial(bill)
+                                } else {
+                                    onOpenCard(bill.cardId)
+                                }
+                            }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -982,12 +1020,14 @@ private fun OpenCardBillsSection(
                         val statusText =
                             when {
                                 bill.isPaid -> s.v32.billStatusPaid
+                                bill.hasManualPartial -> s.v38.billStatusPartial
                                 bill.isProjected -> s.v32.billStatusForecast
                                 else -> s.v32.billStatusOpen
                             }
                         val statusColor =
                             when {
                                 bill.isPaid -> palette.positive
+                                bill.hasManualPartial -> palette.warning
                                 bill.isProjected -> MaterialTheme.colorScheme.primary
                                 else -> palette.warning
                             }
@@ -1002,7 +1042,66 @@ private fun OpenCardBillsSection(
                         text = "$closeLabel • $dueLabel",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    val limitRatio = bill.limitUsedRatio
+                    val limitPct = bill.limitUsedPercent
+                    val limitCents = bill.creditLimitCents
+                    if (limitRatio != null && limitPct != null && limitCents != null) {
+                        val usedCents = bill.liveBalanceCents ?: 0L
+                        val barColor =
+                            when {
+                                bill.hasUnexplainedOpenBalance || limitPct >= 80 -> palette.warning
+                                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                            }
+                        Box(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(palette.hairline),
+                        ) {
+                            if (limitRatio > 0f) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth(limitRatio.coerceIn(0.03f, 1f))
+                                            .fillMaxHeight()
+                                            .background(barColor),
+                                )
+                            }
+                        }
+                        val radarText =
+                            if (bill.hasUnexplainedOpenBalance) {
+                                s.v38.cardLimitUnexplainedCta.replace("{used}", formatCompactLimitBrl(usedCents))
+                            } else {
+                                s.v38.cardLimitRadarShort
+                                    .replace("{used}", formatCompactLimitBrl(usedCents))
+                                    .replace("{limit}", formatCompactLimitBrl(limitCents))
+                                    .replace("{pct}", limitPct.toString())
+                            }
+                        Text(
+                            text = radarText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color =
+                                if (bill.hasUnexplainedOpenBalance) {
+                                    palette.warning
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            fontWeight = if (bill.hasUnexplainedOpenBalance) FontWeight.Medium else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier =
+                                if (bill.hasUnexplainedOpenBalance) {
+                                    Modifier.clickable { onEditPartial(bill) }
+                                } else {
+                                    Modifier
+                                },
+                        )
+                    }
                 }
             }
         }

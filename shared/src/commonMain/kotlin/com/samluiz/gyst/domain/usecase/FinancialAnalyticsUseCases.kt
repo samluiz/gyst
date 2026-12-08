@@ -10,6 +10,7 @@ import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.MonthComparison
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.PaymentScheduleItem
+import com.samluiz.gyst.domain.model.PlannedExpense
 import com.samluiz.gyst.domain.model.RecurrenceType
 import com.samluiz.gyst.domain.model.SavingsGoal
 import com.samluiz.gyst.domain.model.SavingsReserve
@@ -87,33 +88,92 @@ data class OpenCardBillSummary(
     val ownerLabel: String? = null,
     val cardLastDigits: String? = null,
     val creditLimitCents: Long? = null,
+    val availableCreditLimitCents: Long? = null,
     val closingDate: LocalDate? = null,
     val dueDate: LocalDate? = null,
     val paidAmountCents: Long = 0L,
     val isPaid: Boolean = false,
     val projectedScheduleCents: Long = 0L,
     val projectedItemsCount: Int = 0,
+    val manualPartialCents: Long = 0L,
+    val manualPartialTotalCents: Long? = null,
+    val manualPartialPlannedId: String? = null,
+    val plannedCardItemsCents: Long = 0L,
+    val trackedFutureInstallmentsCents: Long = 0L,
+    val canSetManualPartial: Boolean = false,
 ) {
     /**
-     * True when this future-month card bill includes projected DUE installment or subscription
-     * schedules because Pluggy has not issued a statement for that future month yet.
+     * True when the user supplied a provisional open-bill partial for this card & month while
+     * Pluggy has not closed `/bills` yet (auto-reconciled once the official bill arrives).
+     */
+    val hasManualPartial: Boolean
+        get() = openBillAmountCents == null && manualPartialCents > 0L
+
+    /**
+     * True when this card bill includes projected DUE installment, subscription, or card-linked
+     * planned schedules because Pluggy has not issued a statement for that month yet.
      */
     val isProjected: Boolean
-        get() = openBillAmountCents == null && projectedScheduleCents > 0L
+        get() = openBillAmountCents == null && !hasManualPartial && (projectedScheduleCents + plannedCardItemsCents) > 0L
+
+    /**
+     * Amount already accounted on this card from bank transactions + tracked installment/subscription
+     * schedules before adding a user-entered open-bill partial.
+     */
+    val accountedBeforePartialCents: Long
+        get() = cycleSpendCents + projectedScheduleCents
 
     /**
      * Selected month's credit card bill total strictly from Pluggy's `/bills` or the cycle's
-     * billed/open transactions (plus projected DUE card schedules on future months where no bill
-     * exists yet, or recorded bill payment for zeroed historical closed bills).
+     * billed/open transactions (plus projected DUE card schedules, card-linked planned expenses,
+     * and user-supplied open-bill partials where no closed bill exists yet, or recorded bill
+     * payment for zeroed historical closed bills).
      * NEVER falls back to [liveBalanceCents] (total used credit limit across future installments):
      * if Pluggy sends no bill, no transactions, and no scheduled card commitments, this stays `0L`.
      */
     val displayAmountCents: Long
         get() =
             openBillAmountCents?.takeIf { it > 0L }
-                ?: (cycleSpendCents + projectedScheduleCents).takeIf { it > 0L }
+                ?: (cycleSpendCents + projectedScheduleCents + plannedCardItemsCents + manualPartialCents).takeIf { it > 0L }
                 ?: paidAmountCents.takeIf { isPaid && it > 0L }
                 ?: 0L
+
+    val limitUsedRatio: Float?
+        get() {
+            val limit = creditLimitCents?.takeIf { it > 0L } ?: return null
+            val used = liveBalanceCents?.coerceAtLeast(0L) ?: 0L
+            return (used.toFloat() / limit.toFloat()).coerceIn(0f, 1f)
+        }
+
+    val limitUsedPercent: Int?
+        get() {
+            val limit = creditLimitCents?.takeIf { it > 0L } ?: return null
+            val used = liveBalanceCents?.coerceAtLeast(0L) ?: 0L
+            return ((used * 100L) / limit).toInt().coerceIn(0, 100)
+        }
+
+    val effectiveAvailableLimitCents: Long?
+        get() {
+            availableCreditLimitCents?.let { return it.coerceAtLeast(0L) }
+            val limit = creditLimitCents?.takeIf { it > 0L } ?: return null
+            val used = liveBalanceCents?.coerceAtLeast(0L) ?: 0L
+            return (limit - used).coerceAtLeast(0L)
+        }
+
+    /**
+     * True when Open Finance reports meaningful used credit limit ([liveBalanceCents]) that is
+     * neither covered by a closed `/bills` statement, open-cycle transactions, tracked future
+     * installments, nor a user-entered open-bill partial — e.g. banks like Caixa that omit
+     * open-bill transactions prior to statement closing.
+     */
+    val hasUnexplainedOpenBalance: Boolean
+        get() {
+            if (!canSetManualPartial || hasManualPartial || cycleSpendCents > 0L) return false
+            val live = liveBalanceCents ?: return false
+            if (live < UNEXPLAINED_BALANCE_MIN_CENTS) return false
+            val accounted = maxOf(trackedFutureInstallmentsCents, projectedScheduleCents) + plannedCardItemsCents
+            return live > accounted + UNEXPLAINED_BALANCE_MIN_CENTS
+        }
 
     val displayName: String
         get() =
@@ -124,6 +184,10 @@ data class OpenCardBillSummary(
                     "$cardName •••• $cardLastDigits"
                 else -> cardName
             }
+
+    companion object {
+        private const val UNEXPLAINED_BALANCE_MIN_CENTS = 5_000L
+    }
 }
 
 data class BankAccountBalanceSummary(
@@ -765,10 +829,12 @@ object FinancialAnalytics {
         subscriptions: List<Subscription> = emptyList(),
         entityMetadata: Map<String, OpenFinanceEntityMetadata> = emptyMap(),
         cardLookupExpenses: List<Expense> = expenses,
+        plannedExpenses: List<PlannedExpense> = emptyList(),
     ): List<OpenCardBillSummary> {
         val (cycleStart, cycleEnd) = FinancialCycle.bounds(selectedMonth, cycleConfig)
         val activeCycleMonth = FinancialCycle.cycleMonthForDate(today, cycleConfig)
         val isFutureMonth = selectedMonth > activeCycleMonth
+        val isOpenOrFutureMonth = selectedMonth >= activeCycleMonth
         val creditAccounts =
             openFinanceAccounts
                 .filter { it.enabled && it.type == OpenFinanceAccountType.CREDIT && it.mappedCreditCardId != null }
@@ -789,6 +855,34 @@ object FinancialAnalytics {
             } else {
                 emptyMap()
             }
+        val activePlannedById = plannedExpenses.filter { it.active }.associateBy { it.id }
+        val plannedCardItemsByCardId = mutableMapOf<String, Pair<Long, Int>>()
+        val manualPartialByCardId = mutableMapOf<String, Triple<Long, Long, String>>()
+        if (isOpenOrFutureMonth && selectedMonthSchedules.isNotEmpty() && activePlannedById.isNotEmpty()) {
+            selectedMonthSchedules
+                .filter { it.kind == ScheduleKind.PLANNED && it.status == ScheduleStatus.DUE }
+                .forEach { sched ->
+                    val planned = activePlannedById[sched.refId] ?: return@forEach
+                    val cardId = planned.creditCardId ?: return@forEach
+                    if (planned.isCardBillPartial) {
+                        val prev = manualPartialByCardId[cardId]
+                        if (prev == null || sched.amountCents > prev.first) {
+                            manualPartialByCardId[cardId] = Triple(sched.amountCents, planned.amountCents, planned.id)
+                        }
+                    } else if (sched.amountCents > 0L) {
+                        val prev = plannedCardItemsByCardId[cardId] ?: (0L to 0)
+                        plannedCardItemsByCardId[cardId] = (prev.first + sched.amountCents) to (prev.second + 1)
+                    }
+                }
+        }
+        val trackedFutureInstallmentsByCardId =
+            computeTrackedFutureInstallmentsByCardId(
+                installments = installments,
+                activeCycleMonth = activeCycleMonth,
+                creditAccounts = creditAccounts,
+                entityMetadata = entityMetadata,
+                cardLookupExpenses = cardLookupExpenses,
+            )
 
         return activeCards.map { card ->
             val linkedAccount = creditAccountByCardId[card.id]
@@ -827,6 +921,21 @@ object FinancialAnalytics {
                 } else {
                     0L to 0
                 }
+            val (plannedCardCents, plannedCardCount) =
+                if (isOpenOrFutureMonth && openBillAmount == null) {
+                    plannedCardItemsByCardId[card.id] ?: (0L to 0)
+                } else {
+                    0L to 0
+                }
+            val partialInfo =
+                if (isOpenOrFutureMonth && openBillAmount == null) {
+                    manualPartialByCardId[card.id]
+                } else {
+                    null
+                }
+            val manualPartialCents = partialInfo?.first ?: 0L
+            val manualPartialTotalCents = partialInfo?.second
+            val manualPartialPlannedId = partialInfo?.third
 
             val hasScheduleEvidence =
                 matchedBill != null ||
@@ -835,7 +944,9 @@ object FinancialAnalytics {
                     linkedAccount.creditClosingDay != null ||
                     linkedAccount.creditDueDay != null ||
                     cycleSpend > 0L ||
-                    projectedCents > 0L
+                    projectedCents > 0L ||
+                    plannedCardCents > 0L ||
+                    manualPartialCents > 0L
 
             val billDueDate: LocalDate? =
                 when {
@@ -882,6 +993,7 @@ object FinancialAnalytics {
             val isPaid =
                 (referenceAmount > 0L && (hasFullPayment || paidInWindowCents >= (referenceAmount * 95L) / 100L)) ||
                     zeroedClosedBill
+            val canSetPartial = isOpenOrFutureMonth && openBillAmount == null && !isPaid
 
             val liveBalance = linkedAccount?.balanceCents?.let(::abs)?.takeIf { it > 0L }
             val isDuplicateName = (cardNameCounts[normalizeTransactionText(card.name)] ?: 0) > 1
@@ -909,12 +1021,19 @@ object FinancialAnalytics {
                 ownerLabel = if (isDuplicateName) ownerFirst else null,
                 cardLastDigits = lastDigits,
                 creditLimitCents = linkedAccount?.creditLimitCents?.takeIf { it > 0L },
+                availableCreditLimitCents = linkedAccount?.availableCreditLimitCents?.takeIf { it >= 0L },
                 closingDate = billClosingDate,
                 dueDate = billDueDate,
                 paidAmountCents = paidInWindowCents,
                 isPaid = isPaid,
                 projectedScheduleCents = projectedCents,
-                projectedItemsCount = projectedCount,
+                projectedItemsCount = projectedCount + plannedCardCount,
+                manualPartialCents = manualPartialCents,
+                manualPartialTotalCents = manualPartialTotalCents,
+                manualPartialPlannedId = manualPartialPlannedId,
+                plannedCardItemsCents = plannedCardCents,
+                trackedFutureInstallmentsCents = trackedFutureInstallmentsByCardId[card.id] ?: 0L,
+                canSetManualPartial = canSetPartial,
             )
         }
     }
@@ -1026,6 +1145,42 @@ object FinancialAnalytics {
 
                 val prev = totals[cardId] ?: (0L to 0)
                 totals[cardId] = (prev.first + sched.amountCents) to (prev.second + 1)
+            }
+        return totals
+    }
+
+    private fun computeTrackedFutureInstallmentsByCardId(
+        installments: List<InstallmentPlan>,
+        activeCycleMonth: YearMonth,
+        creditAccounts: List<OpenFinanceAccount>,
+        entityMetadata: Map<String, OpenFinanceEntityMetadata>,
+        cardLookupExpenses: List<Expense>,
+    ): Map<String, Long> {
+        if (installments.isEmpty() || creditAccounts.isEmpty()) return emptyMap()
+        val sortedLookupExpenses = cardLookupExpenses.sortedByDescending { it.occurredAt }
+        val totals = mutableMapOf<String, Long>()
+        installments
+            .filter { it.active && it.monthlyAmountCents > 0L && it.endYearMonth >= activeCycleMonth }
+            .forEach { plan ->
+                val cardId =
+                    resolveCommitmentCreditCardId(
+                        entityKind = OpenFinanceEntityKind.INSTALLMENT,
+                        refId = plan.id,
+                        commitmentName = plan.name,
+                        amountCents = plan.monthlyAmountCents,
+                        creditAccounts = creditAccounts,
+                        entityMetadata = entityMetadata,
+                        sortedLookupExpenses = sortedLookupExpenses,
+                    ) ?: return@forEach
+                val firstUnpaidMonth = maxOf(plan.startYearMonth, activeCycleMonth)
+                val remainingMonths =
+                    (
+                        (plan.endYearMonth.year * 12 + plan.endYearMonth.month) -
+                            (firstUnpaidMonth.year * 12 + firstUnpaidMonth.month) + 1
+                    ).coerceAtLeast(0)
+                if (remainingMonths > 0) {
+                    totals[cardId] = (totals[cardId] ?: 0L) + plan.monthlyAmountCents * remainingMonths.toLong()
+                }
             }
         return totals
     }

@@ -1,0 +1,6 @@
+ALTER TABLE planned_expense ADD COLUMN credit_card_id TEXT REFERENCES credit_card(id) ON DELETE SET NULL;
+ALTER TABLE planned_expense ADD COLUMN is_card_bill_partial INTEGER NOT NULL DEFAULT 0 CHECK(is_card_bill_partial IN (0, 1));
+
+CREATE INDEX IF NOT EXISTS idx_planned_expense_credit_card
+ON planned_expense(credit_card_id)
+WHERE credit_card_id IS NOT NULL;

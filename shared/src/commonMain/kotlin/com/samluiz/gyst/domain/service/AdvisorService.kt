@@ -107,6 +107,9 @@ data class AdvisorCardBillContext(
     val closingDate: String?,
     val dueDate: String?,
     val isPaid: Boolean = false,
+    val isPartial: Boolean = false,
+    val usedLimitCents: Long? = null,
+    val creditLimitCents: Long? = null,
 )
 
 data class AdvisorFinancialContext(

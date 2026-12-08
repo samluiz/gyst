@@ -112,11 +112,18 @@ CREATE TABLE planned_expense (
     amount_cents INTEGER NOT NULL CHECK(amount_cents >= 0),
     due_date TEXT NOT NULL,
     category_id TEXT NOT NULL,
+    credit_card_id TEXT,
+    is_card_bill_partial INTEGER NOT NULL DEFAULT 0 CHECK(is_card_bill_partial IN (0, 1)),
     note TEXT,
     active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
     created_at TEXT NOT NULL,
-    FOREIGN KEY (category_id) REFERENCES category(id) ON DELETE RESTRICT
+    FOREIGN KEY (category_id) REFERENCES category(id) ON DELETE RESTRICT,
+    FOREIGN KEY (credit_card_id) REFERENCES credit_card(id) ON DELETE SET NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_planned_expense_credit_card
+ON planned_expense(credit_card_id)
+WHERE credit_card_id IS NOT NULL;
 
 CREATE TABLE payment_schedule_item (
     id TEXT NOT NULL PRIMARY KEY,
@@ -797,12 +804,16 @@ SET name = ?,
     amount_cents = ?,
     due_date = ?,
     category_id = ?,
+    credit_card_id = ?,
+    is_card_bill_partial = ?,
     note = ?,
     active = ?
 WHERE id = ?;
 
-INSERT OR IGNORE INTO planned_expense(id, name, amount_cents, due_date, category_id, note, active, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+INSERT OR IGNORE INTO planned_expense(
+    id, name, amount_cents, due_date, category_id, credit_card_id, is_card_bill_partial, note, active, created_at
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 }
 
 deletePlannedExpense:

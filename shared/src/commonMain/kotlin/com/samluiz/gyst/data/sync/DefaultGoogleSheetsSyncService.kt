@@ -13,7 +13,9 @@ import com.samluiz.gyst.domain.repository.CreditCardRepository
 import com.samluiz.gyst.domain.repository.ExpenseRepository
 import com.samluiz.gyst.domain.repository.IncomeRepository
 import com.samluiz.gyst.domain.repository.InstallmentRepository
+import com.samluiz.gyst.domain.repository.PlannedExpenseRepository
 import com.samluiz.gyst.domain.repository.SavingsRepository
+import com.samluiz.gyst.domain.repository.ScheduleRepository
 import com.samluiz.gyst.domain.repository.SettingsRepository
 import com.samluiz.gyst.domain.repository.SubscriptionRepository
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
@@ -23,6 +25,7 @@ import com.samluiz.gyst.domain.service.GoogleSheetsSyncState
 import com.samluiz.gyst.domain.usecase.ComputeCashFlowForecastUseCase
 import com.samluiz.gyst.domain.usecase.ComputeMonthlySummaryUseCase
 import com.samluiz.gyst.domain.usecase.FinancialAnalytics
+import com.samluiz.gyst.domain.usecase.monthBounds
 import com.samluiz.gyst.logging.AppLogger
 import com.samluiz.gyst.presentation.StoreOpenFinanceActions
 import com.samluiz.gyst.presentation.StoreSavingsActions
@@ -51,6 +54,8 @@ class DefaultGoogleSheetsSyncService(
     private val computeCashFlowForecastUseCase: ComputeCashFlowForecastUseCase,
     private val openFinanceSyncService: OpenFinanceSyncService? = null,
     private val savingsRepository: SavingsRepository? = null,
+    private val scheduleRepository: ScheduleRepository? = null,
+    private val plannedExpenseRepository: PlannedExpenseRepository? = null,
     private val sheetsClient: GoogleSheetsWorkbookTransport = GoogleSheetsClient(),
     private val now: () -> Instant = { Clock.System.now() },
 ) : GoogleSheetsSyncService {
@@ -175,6 +180,9 @@ class DefaultGoogleSheetsSyncService(
                 val (cycleStart, cycleEnd) = FinancialCycle.bounds(currentMonth, cycleConfig)
                 val currentCycleExpenses = expenses.filter { it.occurredAt >= cycleStart && it.occurredAt <= cycleEnd }
                 val openFinanceSnapshot = openFinanceSyncService?.state?.value
+                val (monthStart, monthEnd) = monthBounds(currentMonth)
+                val currentMonthSchedules = scheduleRepository?.byDateRange(monthStart, monthEnd).orEmpty()
+                val plannedExpenses = plannedExpenseRepository?.listActive().orEmpty()
                 val openCardBills =
                     FinancialAnalytics.computeOpenCardBills(
                         cards = cards,
@@ -184,6 +192,10 @@ class DefaultGoogleSheetsSyncService(
                         creditBills = openFinanceSnapshot?.creditBills.orEmpty(),
                         selectedMonth = currentMonth,
                         cycleConfig = cycleConfig,
+                        selectedMonthSchedules = currentMonthSchedules,
+                        installments = installments,
+                        subscriptions = subscriptions,
+                        plannedExpenses = plannedExpenses,
                     )
                 val forecast =
                     computeCashFlowForecastUseCase(

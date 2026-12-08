@@ -788,6 +788,9 @@ class DefaultOpenFinanceSyncService(
                             currentCycleMonth = currentCycleMonth,
                             cycleConfig = cycleConfig,
                             syncedAtIso = syncedAtIso,
+                            accounts = accounts,
+                            creditBills = effectiveBills,
+                            today = today,
                         )
                     emitActivityNotificationsIfNeeded(
                         isIncrementalSync = !fullHistory && !previousLastSyncedAtIso.isNullOrBlank(),
@@ -2126,6 +2129,9 @@ class DefaultOpenFinanceSyncService(
         currentCycleMonth: YearMonth,
         cycleConfig: FinancialCycleConfig,
         syncedAtIso: String,
+        accounts: List<OpenFinanceAccount> = emptyList(),
+        creditBills: List<OpenFinanceCreditBill> = emptyList(),
+        today: LocalDate = now().toLocalDateTime(TimeZone.currentSystemDefault()).date,
     ): Int {
         val schedRepo = scheduleRepository ?: return 0
         val activeSubsById = subscriptionRepository?.listActive().orEmpty().associateBy { it.id }
@@ -2136,83 +2142,176 @@ class DefaultOpenFinanceSyncService(
             openFinanceRepository
                 .listAllEntityMetadata()
                 .associateBy { "${it.entityKind.name}:${it.entityId}" }
+        val activeCards = creditCardRepository.listActive()
+        val creditAccountByCardId =
+            accounts
+                .filter { it.enabled && it.type == OpenFinanceAccountType.CREDIT && it.mappedCreditCardId != null }
+                .associateBy { it.mappedCreditCardId!! }
+        val billsByAccountId = creditBills.groupBy { it.accountId }
+
+        val targetCycles =
+            buildSet {
+                add(currentCycleMonth)
+                add(currentCycleMonth.plusMonths(1))
+                activePlannedById.values
+                    .filter { it.isCardBillPartial }
+                    .forEach { add(YearMonth.fromDate(it.dueDate)) }
+            }
 
         var reconciled = 0
-        listOf(currentCycleMonth, currentCycleMonth.plusMonths(1)).forEach { targetCycle ->
+        targetCycles.forEach { targetCycle ->
             val (cycleStart, cycleEnd) = FinancialCycle.bounds(targetCycle, cycleConfig)
             val cycleExpenses = expenseRepository.byDateRange(cycleStart, cycleEnd)
-            if (cycleExpenses.isEmpty()) return@forEach
             val (mStart, mEnd) = monthBounds(targetCycle)
             val dueInCycle = schedRepo.byDateRange(mStart, mEnd).filter { it.status == ScheduleStatus.DUE }
-            dueInCycle.forEach { sched ->
-                when (sched.kind) {
-                    ScheduleKind.SUBSCRIPTION -> {
-                        val sub = activeSubsById[sched.refId] ?: return@forEach
-                        val endYm = sub.endYearMonth
-                        if (endYm != null && targetCycle > endYm) {
-                            runCatching {
-                                schedRepo.deleteByRefAndKindFromDate(
-                                    refId = sub.id,
-                                    kind = ScheduleKind.SUBSCRIPTION,
-                                    fromDateInclusive = LocalDate(endYm.plusMonths(1).year, endYm.plusMonths(1).month, 1),
-                                )
+            if (dueInCycle.isEmpty()) return@forEach
+
+            val partialSchedules =
+                mutableListOf<Pair<com.samluiz.gyst.domain.model.PaymentScheduleItem, com.samluiz.gyst.domain.model.PlannedExpense>>()
+
+            // Pass 1: reconcile subscriptions, installments, and regular planned expenses against posted expenses
+            if (cycleExpenses.isNotEmpty()) {
+                dueInCycle.forEach { sched ->
+                    when (sched.kind) {
+                        ScheduleKind.SUBSCRIPTION -> {
+                            val sub = activeSubsById[sched.refId] ?: return@forEach
+                            val endYm = sub.endYearMonth
+                            if (endYm != null && targetCycle > endYm) {
+                                runCatching {
+                                    schedRepo.deleteByRefAndKindFromDate(
+                                        refId = sub.id,
+                                        kind = ScheduleKind.SUBSCRIPTION,
+                                        fromDateInclusive = LocalDate(endYm.plusMonths(1).year, endYm.plusMonths(1).month, 1),
+                                    )
+                                }
+                                reconciled++
+                                return@forEach
                             }
-                            reconciled++
-                            return@forEach
+                            val paid =
+                                cycleExpenses.any { exp ->
+                                    FinancialAnalytics.expenseMatchesSubscription(
+                                        expense = exp,
+                                        subscription = sub,
+                                        scheduledAmountCents = sched.amountCents,
+                                    )
+                                }
+                            if (paid) {
+                                runCatching { schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso) }
+                                reconciled++
+                            }
                         }
-                        val paid =
-                            cycleExpenses.any { exp ->
-                                FinancialAnalytics.expenseMatchesSubscription(
-                                    expense = exp,
-                                    subscription = sub,
-                                    scheduledAmountCents = sched.amountCents,
-                                )
+                        ScheduleKind.INSTALLMENT -> {
+                            val plan = activeInstById[sched.refId] ?: return@forEach
+                            val planMeta = allMetaByKey["${OpenFinanceEntityKind.INSTALLMENT.name}:${plan.id}"]
+                            val paid =
+                                cycleExpenses.any { exp ->
+                                    FinancialAnalytics.expenseMatchesInstallment(
+                                        expense = exp,
+                                        plan = plan,
+                                        scheduledAmountCents = sched.amountCents,
+                                        expenseMeta = allMetaByKey["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"],
+                                        planMeta = planMeta,
+                                    )
+                                }
+                            if (paid) {
+                                runCatching { schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso) }
+                                reconciled++
                             }
-                        if (paid) {
-                            runCatching { schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso) }
-                            reconciled++
+                        }
+                        ScheduleKind.PLANNED -> {
+                            val planned = activePlannedById[sched.refId] ?: return@forEach
+                            if (planned.isCardBillPartial) {
+                                partialSchedules += sched to planned
+                                return@forEach
+                            }
+                            val plannedTokens =
+                                MerchantCleaner.cleanDisplayTitle(planned.name)
+                                    .lowercase()
+                                    .split(Regex("[^a-z0-9]+"))
+                                    .filter { it.length >= 3 }
+                            val candidateExpenses =
+                                if (!planned.creditCardId.isNullOrBlank()) {
+                                    cycleExpenses.filter { it.creditCardId == planned.creditCardId }
+                                } else {
+                                    cycleExpenses
+                                }
+                            val paid =
+                                candidateExpenses.any { exp ->
+                                    val expNorm = MerchantCleaner.cleanDisplayTitle(exp.displayDescription().orEmpty()).lowercase()
+                                    val amountDiff = abs(exp.amountCents - sched.amountCents)
+                                    val amountTolerance = maxOf(200L, (sched.amountCents * 15L) / 100L)
+                                    val nameMatch =
+                                        plannedTokens.isNotEmpty() &&
+                                            plannedTokens.all { tok -> expNorm.contains(tok) }
+                                    val exactAmountMatch =
+                                        amountDiff == 0L &&
+                                            (
+                                                !planned.creditCardId.isNullOrBlank() ||
+                                                    abs(exp.occurredAt.toEpochDays() - planned.dueDate.toEpochDays()) <= 5
+                                            )
+                                    (nameMatch && amountDiff <= amountTolerance) || exactAmountMatch
+                                }
+                            if (paid) {
+                                runCatching { schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso) }
+                                reconciled++
+                            }
                         }
                     }
-                    ScheduleKind.INSTALLMENT -> {
-                        val plan = activeInstById[sched.refId] ?: return@forEach
-                        val planMeta = allMetaByKey["${OpenFinanceEntityKind.INSTALLMENT.name}:${plan.id}"]
-                        val paid =
-                            cycleExpenses.any { exp ->
-                                FinancialAnalytics.expenseMatchesInstallment(
-                                    expense = exp,
-                                    plan = plan,
-                                    scheduledAmountCents = sched.amountCents,
-                                    expenseMeta = allMetaByKey["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"],
-                                    planMeta = planMeta,
-                                )
-                            }
-                        if (paid) {
-                            runCatching { schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso) }
-                            reconciled++
-                        }
-                    }
-                    ScheduleKind.PLANNED -> {
+                }
+            } else {
+                dueInCycle
+                    .filter { it.kind == ScheduleKind.PLANNED }
+                    .forEach { sched ->
                         val planned = activePlannedById[sched.refId] ?: return@forEach
-                        val plannedTokens =
-                            MerchantCleaner.cleanDisplayTitle(planned.name)
-                                .lowercase()
-                                .split(Regex("[^a-z0-9]+"))
-                                .filter { it.length >= 3 }
-                        val paid =
-                            cycleExpenses.any { exp ->
-                                val expNorm = MerchantCleaner.cleanDisplayTitle(exp.displayDescription().orEmpty()).lowercase()
-                                val amountDiff = abs(exp.amountCents - sched.amountCents)
-                                val amountTolerance = maxOf(200L, (sched.amountCents * 15L) / 100L)
-                                val nameMatch =
-                                    plannedTokens.isNotEmpty() &&
-                                        plannedTokens.all { tok -> expNorm.contains(tok) }
-                                val exactAmountNearDue =
-                                    amountDiff == 0L &&
-                                        abs(exp.occurredAt.toEpochDays() - planned.dueDate.toEpochDays()) <= 5
-                                (nameMatch && amountDiff <= amountTolerance) || exactAmountNearDue
-                            }
-                        if (paid) {
+                        if (planned.isCardBillPartial) {
+                            partialSchedules += sched to planned
+                        }
+                    }
+            }
+
+            // Pass 2: auto-reconcile or shrink provisional open-bill partials once Pluggy closes `/bills`
+            // or open-bill card transactions arrive for that card & cycle.
+            if (partialSchedules.isNotEmpty()) {
+                val remainingDueInCycle = schedRepo.byDateRange(mStart, mEnd).filter { it.status == ScheduleStatus.DUE }
+                val cardSummariesById =
+                    FinancialAnalytics.computeOpenCardBills(
+                        cards = activeCards,
+                        expenses = cycleExpenses,
+                        openFinanceAccounts = accounts,
+                        today = today,
+                        creditBills = creditBills,
+                        selectedMonth = targetCycle,
+                        cycleConfig = cycleConfig,
+                        selectedMonthSchedules = remainingDueInCycle,
+                        installments = activeInstById.values.toList(),
+                        subscriptions = activeSubsById.values.toList(),
+                        entityMetadata = allMetaByKey,
+                        plannedExpenses = activePlannedById.values.toList(),
+                    ).associateBy { it.cardId }
+
+                partialSchedules.forEach { (sched, planned) ->
+                    val cardId = planned.creditCardId ?: return@forEach
+                    val linkedAccount = creditAccountByCardId[cardId]
+                    val matchedBill =
+                        linkedAccount?.let { acc ->
+                            billsByAccountId[acc.id].orEmpty()
+                                .filter { FinancialCycle.cycleMonthForDate(it.dueDate, cycleConfig) == targetCycle }
+                                .maxByOrNull { it.dueDate }
+                        }
+                    val closedBillArrived =
+                        matchedBill != null && (matchedBill.totalAmountCents > 0L || matchedBill.isPaid)
+                    val summary = cardSummariesById[cardId]
+                    val accountedBeforePartial = summary?.accountedBeforePartialCents ?: 0L
+                    val newResidual = (planned.amountCents - accountedBeforePartial).coerceAtLeast(0L)
+
+                    when {
+                        closedBillArrived || newResidual <= 0L -> {
                             runCatching { schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso) }
+                            runCatching { plannedExpenseRepository?.upsert(planned.copy(active = false)) }
+                            reconciled++
+                        }
+                        newResidual != sched.amountCents -> {
+                            runCatching { schedRepo.upsert(sched.copy(amountCents = newResidual)) }
                             reconciled++
                         }
                     }

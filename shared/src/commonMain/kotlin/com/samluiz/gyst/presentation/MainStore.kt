@@ -1391,6 +1391,7 @@ class MainStore(
         dueDate: LocalDate,
         categoryId: String,
         note: String? = null,
+        creditCardId: String? = null,
     ) {
         scope.launchSafely {
             val repo = plannedExpenseRepository ?: return@launchSafely
@@ -1410,6 +1411,8 @@ class MainStore(
                     note = sanitizeOptionalNote(note),
                     active = true,
                     createdAt = now,
+                    creditCardId = creditCardId?.takeIf(String::isNotBlank),
+                    isCardBillPartial = false,
                 )
             repo.upsert(planned)
             scheduleRepository.upsert(
@@ -1421,6 +1424,93 @@ class MainStore(
                     dueDate = dueDate,
                     amountCents = amountCents,
                     status = ScheduleStatus.DUE,
+                ),
+            )
+            refreshInternal()
+        }
+    }
+
+    fun setCardBillPartial(
+        cardId: String,
+        yearMonth: YearMonth,
+        totalPartialAmountCents: Long?,
+    ) {
+        scope.launchSafely {
+            val repo = plannedExpenseRepository ?: return@launchSafely
+            val card = creditCardRepository.list().firstOrNull { it.id == cardId } ?: return@launchSafely
+            val existing =
+                repo.list().firstOrNull {
+                    it.isCardBillPartial &&
+                        it.creditCardId == cardId &&
+                        YearMonth.fromDate(it.dueDate) == yearMonth
+                }
+            if (totalPartialAmountCents == null || totalPartialAmountCents <= 0L) {
+                existing?.let { repo.delete(it.id) }
+                refreshInternal()
+                return@launchSafely
+            }
+
+            val snapshot = _state.value
+            val matchingSummary =
+                if (snapshot.currentMonth == yearMonth) {
+                    snapshot.openCardBills.firstOrNull { it.cardId == cardId }
+                } else {
+                    null
+                }
+            val alreadyAccountedCents =
+                matchingSummary?.accountedBeforePartialCents ?: run {
+                    val (cycleStart, cycleEnd) = FinancialCycle.bounds(yearMonth, snapshot.cycleConfig)
+                    expenseRepository
+                        .byDateRange(cycleStart, cycleEnd)
+                        .filter { it.creditCardId == cardId && it.paymentMethod == PaymentMethod.CREDIT }
+                        .sumOf { it.amountCents }
+                }
+            val residualCents = (totalPartialAmountCents - alreadyAccountedCents).coerceAtLeast(0L)
+            if (residualCents <= 0L) {
+                existing?.let { repo.delete(it.id) }
+                refreshInternal()
+                return@launchSafely
+            }
+
+            val categories = categoryRepository.list()
+            val categoryId =
+                BrazilianMerchantBrain.pickSafeFallbackCategoryId(categories)
+                    ?: categories.firstOrNull()?.id
+                    ?: return@launchSafely
+            val dueDay = (matchingSummary?.dueDay ?: card.dueDay).coerceIn(1, 31)
+            val dueDate = OpenFinanceTransactionMapper.dateForMonthDay(yearMonth, dueDay)
+            val now = Clock.System.now()
+            val plannedId = existing?.id ?: id("plan")
+            val labelPrefix = if (snapshot.language.equals("pt", ignoreCase = true)) "Parcial fatura" else "Open bill partial"
+            repo.upsert(
+                PlannedExpense(
+                    id = plannedId,
+                    name = "$labelPrefix • ${card.name}".take(MAX_TEXT_FIELD_LENGTH),
+                    amountCents = totalPartialAmountCents,
+                    dueDate = dueDate,
+                    categoryId = categoryId,
+                    note = null,
+                    active = true,
+                    createdAt = existing?.createdAt ?: now,
+                    creditCardId = cardId,
+                    isCardBillPartial = true,
+                ),
+            )
+            val (monthStart, monthEnd) = monthBounds(yearMonth)
+            val existingSchedule =
+                scheduleRepository
+                    .byDateRange(monthStart, monthEnd)
+                    .firstOrNull { it.kind == ScheduleKind.PLANNED && it.refId == plannedId }
+            scheduleRepository.upsert(
+                PaymentScheduleItem(
+                    id = existingSchedule?.id ?: id("sch"),
+                    kind = ScheduleKind.PLANNED,
+                    refId = plannedId,
+                    categoryId = categoryId,
+                    dueDate = dueDate,
+                    amountCents = residualCents,
+                    status = ScheduleStatus.DUE,
+                    paidAt = null,
                 ),
             )
             refreshInternal()
@@ -2000,6 +2090,7 @@ class MainStore(
                 subscriptions = subs,
                 entityMetadata = entityMetadataMap,
                 cardLookupExpenses = cardLookupExpenses,
+                plannedExpenses = plannedExpenses,
             )
         val detectedFromLedger =
             FinancialAnalytics.detectOpenFinanceInstallments(
