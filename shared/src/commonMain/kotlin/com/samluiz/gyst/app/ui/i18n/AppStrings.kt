@@ -1093,7 +1093,102 @@ data class AppStrings(
     val v32: UiV32Strings,
     val v38: UiV38Strings,
     val help: ConceptHelpStrings,
+    val mcp: McpGuideStrings = ptMcpGuideStrings,
 ) : ImageImportStringValues by imageImportStrings
+
+data class McpGuideStrings(
+    val cardTitle: String,
+    val cardSubtitle: String,
+    val openGuideButton: String,
+    val dialogTitle: String,
+    val dialogIntro: String,
+    val step1Title: String,
+    val step1Body: String,
+    val step2Title: String,
+    val step2Body: String,
+    val step3Title: String,
+    val step3Body: String,
+    val mobileSyncNote: String,
+    val readOnlyToggleLabel: String,
+    val copyConfigButton: String,
+    val copiedFeedback: String,
+    val capabilitiesTitle: String,
+    val capabilitiesBody: String,
+)
+
+private val ptMcpGuideStrings =
+    McpGuideStrings(
+        cardTitle = "Conectar IA externa (MCP)",
+        cardSubtitle =
+            "Permita que Gemini CLI, Claude Desktop ou Cursor leiam seu resumo, " +
+                "simulem cenários e lancem despesas com segurança.",
+        openGuideButton = "Abrir guia MCP",
+        dialogTitle = "Conectar IA externa via MCP",
+        dialogIntro =
+            "O Gyst inclui um servidor MCP (Model Context Protocol) local que conversa " +
+                "direto com o seu banco ~/.gyst/gyst.db, 100% offline e privado.",
+        step1Title = "1. Baixe o servidor gyst-mcp",
+        step1Body =
+            "Baixe gyst-mcp-<versão>.zip na página de Releases do Gyst no GitHub " +
+                "e extraia em uma pasta local (ex.: ~/gyst-mcp).",
+        step2Title = "2. Cole a configuração no seu chatbot",
+        step2Body =
+            "Copie o JSON abaixo e cole no arquivo de configuração MCP do seu cliente " +
+                "(Gemini CLI: ~/.gemini/settings.json, Claude Desktop: claude_desktop_config.json, " +
+                "Cursor: ~/.cursor/mcp.json). Ajuste o caminho para onde você extraiu o binário.",
+        step3Title = "3. Reinicie o chatbot e teste",
+        step3Body =
+            "Pergunte algo como: \"Qual meu saldo previsto este mês?\" ou \"Simule uma compra de R$ 3.000 em 6x\".",
+        mobileSyncNote =
+            "Usando no Android? Ative a sincronização com o Google Drive no Desktop e no celular " +
+                "para que alterações feitas pela IA apareçam nos dois dispositivos.",
+        readOnlyToggleLabel = "Modo somente leitura (--read-only)",
+        copyConfigButton = "Copiar JSON",
+        copiedFeedback = "Copiado!",
+        capabilitiesTitle = "O que a IA pode fazer",
+        capabilitiesBody =
+            "Leitura: resumo mensal, despesas, categorias, cartões, assinaturas, parcelas, " +
+                "previsão 12M e simulador de replanejamento.\n" +
+                "Escrita (opcional): lançar/editar/excluir despesas, recategorizar estabelecimento, " +
+                "lançar receitas, despesas planejadas e parcial de fatura (com suporte a dry-run).",
+    )
+
+private val enMcpGuideStrings =
+    McpGuideStrings(
+        cardTitle = "Connect external AI (MCP)",
+        cardSubtitle =
+            "Let Gemini CLI, Claude Desktop, or Cursor read your summary, " +
+                "simulate scenarios, and log expenses safely.",
+        openGuideButton = "Open MCP guide",
+        dialogTitle = "Connect external AI via MCP",
+        dialogIntro =
+            "Gyst ships a local MCP (Model Context Protocol) server that talks directly " +
+                "to your ~/.gyst/gyst.db database — 100% offline and private.",
+        step1Title = "1. Download gyst-mcp",
+        step1Body =
+            "Download gyst-mcp-<version>.zip from the Gyst GitHub Releases page " +
+                "and extract it to a local folder (e.g. ~/gyst-mcp).",
+        step2Title = "2. Paste the config into your chatbot",
+        step2Body =
+            "Copy the JSON below into your AI client's MCP config (Gemini CLI: ~/.gemini/settings.json, " +
+                "Claude Desktop: claude_desktop_config.json, Cursor: ~/.cursor/mcp.json) " +
+                "and update the binary path.",
+        step3Title = "3. Restart the chatbot and test",
+        step3Body =
+            "Ask something like: \"What is my projected balance this month?\" or \"Simulate a R$ 3,000 purchase in 6 installments\".",
+        mobileSyncNote =
+            "Using Gyst on Android? Enable Google Drive sync on both Desktop and Android " +
+                "so AI changes stay in sync across devices.",
+        readOnlyToggleLabel = "Read-only mode (--read-only)",
+        copyConfigButton = "Copy JSON",
+        copiedFeedback = "Copied!",
+        capabilitiesTitle = "What the AI can do",
+        capabilitiesBody =
+            "Read: monthly summary, expenses, categories, credit cards, subscriptions, " +
+                "installments, 12M forecast, and replanning simulator.\n" +
+                "Write (optional): add/update/delete expenses, recategorize merchant, " +
+                "add income, planned expenses, and open-bill partials (with dry-run support).",
+    )
 
 private val ptBr =
     AppStrings(
@@ -3054,6 +3149,7 @@ private val enUs =
                 plannedExpenseCardLabel = "Credit card (optional)",
                 plannedExpenseNoCard = "Account / Pix",
             ),
+        mcp = enMcpGuideStrings,
         help =
             ConceptHelpStrings(
                 howItWorksA11y = "How it works",

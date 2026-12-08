@@ -9,9 +9,12 @@ import com.samluiz.gyst.data.repository.SqlCreditCardRepository
 import com.samluiz.gyst.data.repository.SqlDriverFactory
 import com.samluiz.gyst.data.repository.SqlExpenseRepository
 import com.samluiz.gyst.data.repository.SqlIncomeRepository
+import com.samluiz.gyst.data.repository.SqlInstallmentRepository
+import com.samluiz.gyst.data.repository.SqlPlannedExpenseRepository
 import com.samluiz.gyst.data.repository.SqlRecurringExpenseRepository
 import com.samluiz.gyst.data.repository.SqlScheduleRepository
 import com.samluiz.gyst.data.repository.SqlSettingsRepository
+import com.samluiz.gyst.data.repository.SqlSubscriptionRepository
 import com.samluiz.gyst.db.GystDatabase
 import com.samluiz.gyst.domain.model.BudgetCycleMode
 import com.samluiz.gyst.domain.model.Expense
@@ -19,17 +22,26 @@ import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.PaymentMethod
+import com.samluiz.gyst.domain.model.PaymentScheduleItem
+import com.samluiz.gyst.domain.model.PlannedExpense
+import com.samluiz.gyst.domain.model.ScheduleKind
+import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.usecase.AddOrUpdateExpenseUseCase
 import com.samluiz.gyst.domain.usecase.ComputeCashFlowForecastUseCase
 import com.samluiz.gyst.domain.usecase.ComputeMonthlySummaryUseCase
+import com.samluiz.gyst.domain.usecase.DeleteExpenseUseCase
+import com.samluiz.gyst.domain.usecase.ReplanScenario
+import com.samluiz.gyst.domain.usecase.simulateReplan
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.daysUntil
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -39,6 +51,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
+import java.sql.DriverManager
 import java.util.UUID
 import kotlin.time.Clock
 
@@ -53,6 +66,9 @@ class GystMcpBackend(
     private val incomeRepository = SqlIncomeRepository(databaseHolder)
     private val creditCardRepository = SqlCreditCardRepository(databaseHolder)
     private val recurringExpenseRepository = SqlRecurringExpenseRepository(databaseHolder)
+    private val subscriptionRepository = SqlSubscriptionRepository(databaseHolder)
+    private val installmentRepository = SqlInstallmentRepository(databaseHolder)
+    private val plannedExpenseRepository = SqlPlannedExpenseRepository(databaseHolder)
     private val scheduleRepository = SqlScheduleRepository(databaseHolder)
     private val settingsRepository = SqlSettingsRepository(databaseHolder)
 
@@ -72,6 +88,7 @@ class GystMcpBackend(
             incomeRepository = incomeRepository,
         )
     private val addOrUpdateExpense = AddOrUpdateExpenseUseCase(expenseRepository)
+    private val deleteExpense = DeleteExpenseUseCase(expenseRepository)
 
     fun toolDefinitions(): JsonArray =
         buildJsonArray {
@@ -101,8 +118,36 @@ class GystMcpBackend(
             )
             add(
                 toolDef(
+                    name = "list_categories",
+                    description = "List all expense categories configured in Gyst.",
+                    properties = buildJsonObject {},
+                ),
+            )
+            add(
+                toolDef(
                     name = "list_credit_cards",
-                    description = "List all configured credit cards with closing day, due day, and credit limit in cents.",
+                    description = "List all configured credit cards with closing day and due day.",
+                    properties = buildJsonObject {},
+                ),
+            )
+            add(
+                toolDef(
+                    name = "list_planned_expenses",
+                    description = "List active planned expenses and open-bill card partials.",
+                    properties = buildJsonObject {},
+                ),
+            )
+            add(
+                toolDef(
+                    name = "list_subscriptions",
+                    description = "List active recurring subscriptions.",
+                    properties = buildJsonObject {},
+                ),
+            )
+            add(
+                toolDef(
+                    name = "list_installments",
+                    description = "List active installment plans.",
                     properties = buildJsonObject {},
                 ),
             )
@@ -113,6 +158,22 @@ class GystMcpBackend(
                     properties =
                         buildJsonObject {
                             put("startMonth", stringProp("Optional start month in YYYY-MM format."))
+                        },
+                ),
+            )
+            add(
+                toolDef(
+                    name = "simulate_replan",
+                    description =
+                        "Simulate how an extra expense (optionally split in installments), monthly spending cut, or extra income " +
+                            "impacts this month's free cash, daily safe-to-spend, and the next 6-12 months.",
+                    properties =
+                        buildJsonObject {
+                            put("month", stringProp("Optional cycle month in YYYY-MM format."))
+                            put("extraExpenseCents", intProp("Optional extra purchase amount in cents."))
+                            put("installments", intProp("Optional number of installments (1-12, default 1)."))
+                            put("monthlyReductionCents", intProp("Optional monthly spending reduction in cents."))
+                            put("extraIncomeCents", intProp("Optional one-time extra income in cents."))
                         },
                 ),
             )
@@ -130,8 +191,52 @@ class GystMcpBackend(
                                 put("paymentMethod", stringProp("Optional payment method: DEBIT, CREDIT, PIX, or CASH (default DEBIT)."))
                                 put("creditCardId", stringProp("Optional credit card ID when paymentMethod is CREDIT."))
                                 put("notes", stringProp("Optional notes."))
+                                put("dryRun", boolProp("If true, preview the change without writing to the database."))
                             },
                         required = listOf("title", "amountCents", "date"),
+                    ),
+                )
+                add(
+                    toolDef(
+                        name = "update_expense",
+                        description = "Update an existing expense by ID (amount, title, category, date, or payment method).",
+                        properties =
+                            buildJsonObject {
+                                put("id", stringProp("ID of the expense to update."))
+                                put("title", stringProp("Optional new title/merchant."))
+                                put("amountCents", intProp("Optional new positive amount in cents."))
+                                put("date", stringProp("Optional new date in YYYY-MM-DD format."))
+                                put("categoryName", stringProp("Optional new category name."))
+                                put("paymentMethod", stringProp("Optional new payment method: DEBIT, CREDIT, PIX, or CASH."))
+                                put("notes", stringProp("Optional new notes."))
+                                put("dryRun", boolProp("If true, preview the change without writing to the database."))
+                            },
+                        required = listOf("id"),
+                    ),
+                )
+                add(
+                    toolDef(
+                        name = "delete_expense",
+                        description = "Delete an expense by ID.",
+                        properties =
+                            buildJsonObject {
+                                put("id", stringProp("ID of the expense to delete."))
+                                put("dryRun", boolProp("If true, preview the deletion without writing to the database."))
+                            },
+                        required = listOf("id"),
+                    ),
+                )
+                add(
+                    toolDef(
+                        name = "recategorize_merchant",
+                        description = "Bulk-recategorize all expenses matching a merchant name to a target category.",
+                        properties =
+                            buildJsonObject {
+                                put("merchant", stringProp("Merchant name (normalized case-insensitively)."))
+                                put("categoryName", stringProp("Target category name."))
+                                put("dryRun", boolProp("If true, report how many expenses would be updated without writing."))
+                            },
+                        required = listOf("merchant", "categoryName"),
                     ),
                 )
                 add(
@@ -144,8 +249,42 @@ class GystMcpBackend(
                                 put("amountCents", intProp("Positive integer amount in cents."))
                                 put("date", stringProp("Date received in YYYY-MM-DD format."))
                                 put("notes", stringProp("Optional notes."))
+                                put("dryRun", boolProp("If true, preview the change without writing to the database."))
                             },
                         required = listOf("title", "amountCents", "date"),
+                    ),
+                )
+                add(
+                    toolDef(
+                        name = "add_planned_expense",
+                        description = "Add a planned future expense (and its DUE schedule entry) so it appears in cash flow forecast.",
+                        properties =
+                            buildJsonObject {
+                                put("name", stringProp("Name of the planned expense (e.g. 'IPVA 2027')."))
+                                put("amountCents", intProp("Positive integer amount in cents."))
+                                put("dueDate", stringProp("Due date in YYYY-MM-DD format."))
+                                put("categoryName", stringProp("Optional category name."))
+                                put("creditCardId", stringProp("Optional credit card ID."))
+                                put("notes", stringProp("Optional notes."))
+                                put("dryRun", boolProp("If true, preview the change without writing to the database."))
+                            },
+                        required = listOf("name", "amountCents", "dueDate"),
+                    ),
+                )
+                add(
+                    toolDef(
+                        name = "set_card_bill_partial",
+                        description =
+                            "Record an open-bill partial estimate for a credit card (auto-reconciled when Open Finance emits the closed bill).",
+                        properties =
+                            buildJsonObject {
+                                put("creditCardId", stringProp("Credit card ID (from list_credit_cards)."))
+                                put("amountCents", intProp("Positive integer partial bill amount in cents."))
+                                put("dueDate", stringProp("Bill due date in YYYY-MM-DD format."))
+                                put("categoryName", stringProp("Optional category name."))
+                                put("dryRun", boolProp("If true, preview the change without writing to the database."))
+                            },
+                        required = listOf("creditCardId", "amountCents", "dueDate"),
                     ),
                 )
             }
@@ -158,18 +297,27 @@ class GystMcpBackend(
         when (name) {
             "get_monthly_summary" -> handleGetMonthlySummary(arguments)
             "list_expenses" -> handleListExpenses(arguments)
+            "list_categories" -> handleListCategories()
             "list_credit_cards" -> handleListCreditCards()
+            "list_planned_expenses" -> handleListPlannedExpenses()
+            "list_subscriptions" -> handleListSubscriptions()
+            "list_installments" -> handleListInstallments()
             "get_forecast_12m" -> handleGetForecast12m(arguments)
-            "add_expense" -> {
-                require(!readOnly) { "Server is running in --read-only mode." }
-                handleAddExpense(arguments)
-            }
-            "add_income" -> {
-                require(!readOnly) { "Server is running in --read-only mode." }
-                handleAddIncome(arguments)
-            }
+            "simulate_replan" -> handleSimulateReplan(arguments)
+            "add_expense" -> requireWritable { handleAddExpense(arguments) }
+            "update_expense" -> requireWritable { handleUpdateExpense(arguments) }
+            "delete_expense" -> requireWritable { handleDeleteExpense(arguments) }
+            "recategorize_merchant" -> requireWritable { handleRecategorizeMerchant(arguments) }
+            "add_income" -> requireWritable { handleAddIncome(arguments) }
+            "add_planned_expense" -> requireWritable { handleAddPlannedExpense(arguments) }
+            "set_card_bill_partial" -> requireWritable { handleSetCardBillPartial(arguments) }
             else -> error("Unknown tool: $name")
         }
+
+    private inline fun requireWritable(block: () -> JsonObject): JsonObject {
+        require(!readOnly) { "Server is running in --read-only mode." }
+        return block()
+    }
 
     private suspend fun loadCycleConfig(): FinancialCycleConfig {
         val mode =
@@ -188,6 +336,19 @@ class GystMcpBackend(
         }
         val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
         return FinancialCycle.cycleMonthForDate(today, loadCycleConfig())
+    }
+
+    private suspend fun resolveCategory(requestedName: String?): com.samluiz.gyst.domain.model.Category {
+        val categories = categoryRepository.list()
+        require(categories.isNotEmpty()) { "No categories exist in Gyst database." }
+        val trimmed = requestedName?.trim()
+        return if (!trimmed.isNullOrBlank()) {
+            categories.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+                ?: categories.firstOrNull { it.name.contains(trimmed, ignoreCase = true) }
+                ?: categories.first()
+        } else {
+            categories.first()
+        }
     }
 
     private suspend fun handleGetMonthlySummary(arguments: JsonObject): JsonObject {
@@ -285,6 +446,27 @@ class GystMcpBackend(
         }
     }
 
+    private suspend fun handleListCategories(): JsonObject {
+        val categories = categoryRepository.list()
+        return buildJsonObject {
+            put("count", categories.size)
+            put(
+                "categories",
+                buildJsonArray {
+                    categories.forEach { cat ->
+                        add(
+                            buildJsonObject {
+                                put("id", cat.id)
+                                put("name", cat.name)
+                                put("type", cat.type.name)
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }
+
     private suspend fun handleListCreditCards(): JsonObject {
         val cards = creditCardRepository.list()
         return buildJsonObject {
@@ -300,6 +482,89 @@ class GystMcpBackend(
                                 put("closingDay", card.closingDay)
                                 put("dueDay", card.dueDay)
                                 put("active", card.active)
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    private suspend fun handleListPlannedExpenses(): JsonObject {
+        val items = plannedExpenseRepository.listActive()
+        val categoriesById = categoryRepository.list().associateBy { it.id }
+        val cardsById = creditCardRepository.list().associateBy { it.id }
+        return buildJsonObject {
+            put("count", items.size)
+            put("totalCents", items.sumOf { it.amountCents })
+            put(
+                "plannedExpenses",
+                buildJsonArray {
+                    items.forEach { item ->
+                        add(
+                            buildJsonObject {
+                                put("id", item.id)
+                                put("name", item.name)
+                                put("amountCents", item.amountCents)
+                                put("dueDate", item.dueDate.toString())
+                                put("categoryName", categoriesById[item.categoryId]?.name ?: item.categoryId)
+                                put("isCardBillPartial", item.isCardBillPartial)
+                                item.creditCardId?.let { cardId ->
+                                    put("creditCardId", cardId)
+                                    put("creditCardName", cardsById[cardId]?.name ?: cardId)
+                                }
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    private suspend fun handleListSubscriptions(): JsonObject {
+        val subs = subscriptionRepository.listActive()
+        val categoriesById = categoryRepository.list().associateBy { it.id }
+        return buildJsonObject {
+            put("count", subs.size)
+            put("totalMonthlyCents", subs.sumOf { it.amountCents })
+            put(
+                "subscriptions",
+                buildJsonArray {
+                    subs.forEach { sub ->
+                        add(
+                            buildJsonObject {
+                                put("id", sub.id)
+                                put("name", sub.name)
+                                put("amountCents", sub.amountCents)
+                                put("billingDay", sub.billingDay)
+                                put("categoryName", categoriesById[sub.categoryId]?.name ?: sub.categoryId)
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    private suspend fun handleListInstallments(): JsonObject {
+        val plans = installmentRepository.listActive()
+        val categoriesById = categoryRepository.list().associateBy { it.id }
+        return buildJsonObject {
+            put("count", plans.size)
+            put(
+                "installments",
+                buildJsonArray {
+                    plans.forEach { plan ->
+                        add(
+                            buildJsonObject {
+                                put("id", plan.id)
+                                put("name", plan.name)
+                                put("totalAmountCents", plan.totalAmountCents)
+                                put("monthlyAmountCents", plan.monthlyAmountCents)
+                                put("totalInstallments", plan.totalInstallments)
+                                put("startYearMonth", plan.startYearMonth.toString())
+                                put("endYearMonth", plan.endYearMonth.toString())
+                                put("categoryName", categoriesById[plan.categoryId]?.name ?: plan.categoryId)
                             },
                         )
                     }
@@ -338,26 +603,69 @@ class GystMcpBackend(
         }
     }
 
+    private suspend fun handleSimulateReplan(arguments: JsonObject): JsonObject {
+        val month = resolveMonth(arguments.stringArg("month"))
+        val cycleConfig = loadCycleConfig()
+        val summary = computeMonthlySummary(yearMonth = month, cycleConfig = cycleConfig)
+        val forecast =
+            computeCashFlowForecast(
+                fromDate = LocalDate(month.year, month.month, 1),
+                monthsAhead = 12,
+                cycleConfig = cycleConfig,
+            )
+        val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+        val cycleEnd = summary.cycleEndDate ?: LocalDate(month.year, month.month, 28)
+        val remainingDays = (today.daysUntil(cycleEnd) + 1).coerceAtLeast(1)
+
+        val scenario =
+            ReplanScenario(
+                extraExpenseCents = arguments.longArg("extraExpenseCents") ?: 0L,
+                installments = arguments.intArg("installments") ?: 1,
+                monthlyReductionCents = arguments.longArg("monthlyReductionCents") ?: 0L,
+                extraIncomeCents = arguments.longArg("extraIncomeCents") ?: 0L,
+            )
+        val result =
+            simulateReplan(
+                summary = summary,
+                forecast = forecast,
+                scenario = scenario,
+                remainingDaysInMonth = remainingDays,
+            )
+        return buildJsonObject {
+            put("month", month.toString())
+            put("currentMonthBaselineFreeCents", result.currentMonthBaselineFreeCents)
+            put("currentMonthSimulatedFreeCents", result.currentMonthSimulatedFreeCents)
+            put("baselineDailySafeCents", result.baselineDailySafeCents)
+            put("simulatedDailySafeCents", result.simulatedDailySafeCents)
+            result.tightestMonth?.let { tight ->
+                put("tightestMonth", tight.yearMonth.toString())
+                put("tightestMonthSimulatedFreeCents", tight.simulatedFreeCents)
+            }
+            put(
+                "months",
+                buildJsonArray {
+                    result.months.take(6).forEach { m ->
+                        add(
+                            buildJsonObject {
+                                put("month", m.yearMonth.toString())
+                                put("baselineFreeCents", m.baselineFreeCents)
+                                put("simulatedFreeCents", m.simulatedFreeCents)
+                                put("deltaCents", m.deltaCents)
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }
+
     private suspend fun handleAddExpense(arguments: JsonObject): JsonObject {
         val title = arguments.stringArg("title")?.trim().orEmpty()
         require(title.isNotEmpty()) { "title is required." }
         val amountCents = arguments.longArg("amountCents") ?: error("amountCents is required.")
         require(amountCents > 0L) { "amountCents must be positive." }
-        val dateStr = arguments.stringArg("date")?.trim().orEmpty()
-        val date = LocalDate.parse(dateStr)
-
-        val categories = categoryRepository.list()
-        require(categories.isNotEmpty()) { "No categories exist in Gyst database." }
-        val requestedCategory = arguments.stringArg("categoryName")?.trim()
-        val category =
-            if (!requestedCategory.isNullOrBlank()) {
-                categories.firstOrNull { it.name.equals(requestedCategory, ignoreCase = true) }
-                    ?: categories.firstOrNull { it.name.contains(requestedCategory, ignoreCase = true) }
-                    ?: categories.first()
-            } else {
-                categories.first()
-            }
-
+        val date = LocalDate.parse(arguments.stringArg("date")?.trim().orEmpty())
+        val category = resolveCategory(arguments.stringArg("categoryName"))
         val paymentMethod =
             arguments.stringArg("paymentMethod")
                 ?.trim()
@@ -366,24 +674,27 @@ class GystMcpBackend(
                 ?: PaymentMethod.DEBIT
         val creditCardId = arguments.stringArg("creditCardId")?.trim()?.takeIf { it.isNotEmpty() }
         val notes = arguments.stringArg("notes")?.trim()?.takeIf { it.isNotEmpty() }
+        val dryRun = arguments.boolArg("dryRun") == true
         val id = "mcp-exp-${UUID.randomUUID()}"
 
-        val expense =
-            Expense(
-                id = id,
-                occurredAt = date,
-                amountCents = amountCents,
-                categoryId = category.id,
-                note = notes ?: title,
-                merchant = title,
-                paymentMethod = paymentMethod,
-                creditCardId = creditCardId,
-                createdAt = Clock.System.now(),
+        if (!dryRun) {
+            addOrUpdateExpense(
+                Expense(
+                    id = id,
+                    occurredAt = date,
+                    amountCents = amountCents,
+                    categoryId = category.id,
+                    note = notes ?: title,
+                    merchant = title,
+                    paymentMethod = paymentMethod,
+                    creditCardId = creditCardId,
+                    createdAt = Clock.System.now(),
+                ),
             )
-        addOrUpdateExpense(expense)
+        }
 
         return buildJsonObject {
-            put("status", "created")
+            put("status", if (dryRun) "dry_run" else "created")
             put("id", id)
             put("title", title)
             put("amountCents", amountCents)
@@ -393,33 +704,215 @@ class GystMcpBackend(
         }
     }
 
+    private suspend fun handleUpdateExpense(arguments: JsonObject): JsonObject {
+        val id = arguments.stringArg("id")?.trim().orEmpty()
+        require(id.isNotEmpty()) { "id is required." }
+        val existing = expenseRepository.getById(id) ?: error("Expense not found: $id")
+        val newAmount = arguments.longArg("amountCents") ?: existing.amountCents
+        require(newAmount > 0L) { "amountCents must be positive." }
+        val newDate = arguments.stringArg("date")?.trim()?.let { LocalDate.parse(it) } ?: existing.occurredAt
+        val newTitle = arguments.stringArg("title")?.trim()?.takeIf { it.isNotEmpty() } ?: existing.merchant
+        val newNotes = arguments.stringArg("notes")?.trim()?.takeIf { it.isNotEmpty() } ?: existing.note
+        val newCategoryId =
+            arguments.stringArg("categoryName")?.let { resolveCategory(it).id } ?: existing.categoryId
+        val newPaymentMethod =
+            arguments.stringArg("paymentMethod")
+                ?.trim()
+                ?.uppercase()
+                ?.let { raw -> PaymentMethod.entries.firstOrNull { it.name == raw } }
+                ?: existing.paymentMethod
+        val dryRun = arguments.boolArg("dryRun") == true
+
+        val updated =
+            existing.copy(
+                occurredAt = newDate,
+                amountCents = newAmount,
+                categoryId = newCategoryId,
+                merchant = newTitle,
+                note = newNotes,
+                paymentMethod = newPaymentMethod,
+            )
+        if (!dryRun) {
+            addOrUpdateExpense(updated)
+        }
+        return buildJsonObject {
+            put("status", if (dryRun) "dry_run" else "updated")
+            put("id", updated.id)
+            put("title", updated.displayDescription() ?: "")
+            put("amountCents", updated.amountCents)
+            put("date", updated.occurredAt.toString())
+            put("categoryId", updated.categoryId)
+            put("paymentMethod", updated.paymentMethod.name)
+        }
+    }
+
+    private suspend fun handleDeleteExpense(arguments: JsonObject): JsonObject {
+        val id = arguments.stringArg("id")?.trim().orEmpty()
+        require(id.isNotEmpty()) { "id is required." }
+        val existing = expenseRepository.getById(id) ?: error("Expense not found: $id")
+        val dryRun = arguments.boolArg("dryRun") == true
+        if (!dryRun) {
+            deleteExpense(id)
+        }
+        return buildJsonObject {
+            put("status", if (dryRun) "dry_run" else "deleted")
+            put("id", id)
+            put("title", existing.displayDescription() ?: "")
+            put("amountCents", existing.amountCents)
+        }
+    }
+
+    private suspend fun handleRecategorizeMerchant(arguments: JsonObject): JsonObject {
+        val merchant = arguments.stringArg("merchant")?.trim().orEmpty()
+        require(merchant.isNotEmpty()) { "merchant is required." }
+        val normalized = merchant.lowercase()
+        val category = resolveCategory(arguments.stringArg("categoryName"))
+        val dryRun = arguments.boolArg("dryRun") == true
+        val count =
+            if (dryRun) {
+                expenseRepository.countByNormalizedMerchant(normalized)
+            } else {
+                expenseRepository.updateCategoryForNormalizedMerchant(normalized, category.id)
+            }
+        return buildJsonObject {
+            put("status", if (dryRun) "dry_run" else "updated")
+            put("merchant", merchant)
+            put("categoryName", category.name)
+            put("affectedCount", count)
+        }
+    }
+
     private suspend fun handleAddIncome(arguments: JsonObject): JsonObject {
         val title = arguments.stringArg("title")?.trim().orEmpty()
         require(title.isNotEmpty()) { "title is required." }
         val amountCents = arguments.longArg("amountCents") ?: error("amountCents is required.")
         require(amountCents > 0L) { "amountCents must be positive." }
-        val dateStr = arguments.stringArg("date")?.trim().orEmpty()
-        val date = LocalDate.parse(dateStr)
+        val date = LocalDate.parse(arguments.stringArg("date")?.trim().orEmpty())
         val notes = arguments.stringArg("notes")?.trim()?.takeIf { it.isNotEmpty() }
         val description = if (notes != null) "$title — $notes" else title
+        val dryRun = arguments.boolArg("dryRun") == true
         val id = "mcp-inc-${UUID.randomUUID()}"
 
-        incomeRepository.upsert(
-            IncomeEntry(
-                id = id,
-                receivedAt = date,
-                amountCents = amountCents,
-                description = description,
-                createdAt = Clock.System.now(),
-            ),
-        )
+        if (!dryRun) {
+            incomeRepository.upsert(
+                IncomeEntry(
+                    id = id,
+                    receivedAt = date,
+                    amountCents = amountCents,
+                    description = description,
+                    createdAt = Clock.System.now(),
+                ),
+            )
+        }
 
         return buildJsonObject {
-            put("status", "created")
+            put("status", if (dryRun) "dry_run" else "created")
             put("id", id)
             put("title", title)
             put("amountCents", amountCents)
             put("date", date.toString())
+        }
+    }
+
+    private suspend fun handleAddPlannedExpense(arguments: JsonObject): JsonObject {
+        val name = arguments.stringArg("name")?.trim().orEmpty()
+        require(name.isNotEmpty()) { "name is required." }
+        val amountCents = arguments.longArg("amountCents") ?: error("amountCents is required.")
+        require(amountCents > 0L) { "amountCents must be positive." }
+        val dueDate = LocalDate.parse(arguments.stringArg("dueDate")?.trim().orEmpty())
+        val category = resolveCategory(arguments.stringArg("categoryName"))
+        val creditCardId = arguments.stringArg("creditCardId")?.trim()?.takeIf { it.isNotEmpty() }
+        val notes = arguments.stringArg("notes")?.trim()?.takeIf { it.isNotEmpty() }
+        val dryRun = arguments.boolArg("dryRun") == true
+        val id = "mcp-plan-${UUID.randomUUID()}"
+
+        if (!dryRun) {
+            val now = Clock.System.now()
+            plannedExpenseRepository.upsert(
+                PlannedExpense(
+                    id = id,
+                    name = name,
+                    amountCents = amountCents,
+                    dueDate = dueDate,
+                    categoryId = category.id,
+                    note = notes,
+                    active = true,
+                    createdAt = now,
+                    creditCardId = creditCardId,
+                    isCardBillPartial = false,
+                ),
+            )
+            scheduleRepository.upsert(
+                PaymentScheduleItem(
+                    id = "sched-$id",
+                    kind = ScheduleKind.PLANNED,
+                    refId = id,
+                    categoryId = category.id,
+                    dueDate = dueDate,
+                    amountCents = amountCents,
+                    status = ScheduleStatus.DUE,
+                ),
+            )
+        }
+
+        return buildJsonObject {
+            put("status", if (dryRun) "dry_run" else "created")
+            put("id", id)
+            put("name", name)
+            put("amountCents", amountCents)
+            put("dueDate", dueDate.toString())
+            put("categoryName", category.name)
+        }
+    }
+
+    private suspend fun handleSetCardBillPartial(arguments: JsonObject): JsonObject {
+        val cardId = arguments.stringArg("creditCardId")?.trim().orEmpty()
+        require(cardId.isNotEmpty()) { "creditCardId is required." }
+        val card = creditCardRepository.list().firstOrNull { it.id == cardId }
+            ?: error("Credit card not found: $cardId")
+        val amountCents = arguments.longArg("amountCents") ?: error("amountCents is required.")
+        require(amountCents > 0L) { "amountCents must be positive." }
+        val dueDate = LocalDate.parse(arguments.stringArg("dueDate")?.trim().orEmpty())
+        val category = resolveCategory(arguments.stringArg("categoryName"))
+        val dryRun = arguments.boolArg("dryRun") == true
+        val id = "mcp-partial-$cardId-${dueDate.year}-${dueDate.month}"
+
+        if (!dryRun) {
+            plannedExpenseRepository.upsert(
+                PlannedExpense(
+                    id = id,
+                    name = "Parcial ${card.name}",
+                    amountCents = amountCents,
+                    dueDate = dueDate,
+                    categoryId = category.id,
+                    note = "Open-bill partial set via MCP",
+                    active = true,
+                    createdAt = Clock.System.now(),
+                    creditCardId = cardId,
+                    isCardBillPartial = true,
+                ),
+            )
+            scheduleRepository.upsert(
+                PaymentScheduleItem(
+                    id = "sched-$id",
+                    kind = ScheduleKind.PLANNED,
+                    refId = id,
+                    categoryId = category.id,
+                    dueDate = dueDate,
+                    amountCents = amountCents,
+                    status = ScheduleStatus.DUE,
+                ),
+            )
+        }
+
+        return buildJsonObject {
+            put("status", if (dryRun) "dry_run" else "saved")
+            put("id", id)
+            put("creditCardId", cardId)
+            put("creditCardName", card.name)
+            put("amountCents", amountCents)
+            put("dueDate", dueDate.toString())
+            put("isCardBillPartial", true)
         }
     }
 
@@ -432,15 +925,44 @@ class GystMcpBackend(
             val factory =
                 object : SqlDriverFactory {
                     override fun createDriver(): SqlDriver {
-                        val driver = JdbcSqliteDriver("jdbc:sqlite:${dbPath.toAbsolutePath()}?foreign_keys=on")
-                        if (!Files.exists(dbPath) || Files.size(dbPath) == 0L) {
-                            GystDatabase.Schema.create(driver)
-                            driver.execute(null, "PRAGMA user_version = ${GystDatabase.Schema.version}", 0)
+                        val url = "jdbc:sqlite:${dbPath.toAbsolutePath()}?foreign_keys=on&busy_timeout=5000"
+                        val currentVersion = readUserVersion(dbPath)
+                        val targetVersion = GystDatabase.Schema.version
+                        val driver = JdbcSqliteDriver(url)
+                        driver.execute(null, "PRAGMA journal_mode=WAL", 0)
+                        driver.execute(null, "PRAGMA busy_timeout=5000", 0)
+                        when {
+                            currentVersion > targetVersion -> {
+                                error(
+                                    "Database schema $currentVersion is newer than supported schema $targetVersion.",
+                                )
+                            }
+                            currentVersion <= 0L && (!Files.exists(dbPath) || Files.size(dbPath) == 0L) -> {
+                                GystDatabase.Schema.create(driver)
+                                driver.execute(null, "PRAGMA user_version = $targetVersion", 0)
+                            }
+                            currentVersion in 1L until targetVersion -> {
+                                GystDatabase.Schema.migrate(driver, currentVersion, targetVersion)
+                                driver.execute(null, "PRAGMA user_version = $targetVersion", 0)
+                            }
                         }
                         return driver
                     }
                 }
             return GystMcpBackend(driverFactory = factory, readOnly = readOnly)
+        }
+
+        private fun readUserVersion(dbPath: Path): Long {
+            if (!Files.exists(dbPath) || Files.size(dbPath) == 0L) return 0L
+            return runCatching {
+                DriverManager.getConnection("jdbc:sqlite:${dbPath.toAbsolutePath()}").use { conn ->
+                    conn.createStatement().use { st ->
+                        st.executeQuery("PRAGMA user_version").use { rs ->
+                            if (rs.next()) rs.getLong(1) else 0L
+                        }
+                    }
+                }
+            }.getOrDefault(0L)
         }
     }
 }
@@ -451,6 +973,8 @@ private fun JsonObject.intArg(key: String): Int? = this[key]?.jsonPrimitive?.int
 
 private fun JsonObject.longArg(key: String): Long? = this[key]?.jsonPrimitive?.longOrNull
 
+private fun JsonObject.boolArg(key: String): Boolean? = this[key]?.jsonPrimitive?.booleanOrNull
+
 private fun stringProp(description: String): JsonObject =
     buildJsonObject {
         put("type", "string")
@@ -460,6 +984,12 @@ private fun stringProp(description: String): JsonObject =
 private fun intProp(description: String): JsonObject =
     buildJsonObject {
         put("type", "integer")
+        put("description", description)
+    }
+
+private fun boolProp(description: String): JsonObject =
+    buildJsonObject {
+        put("type", "boolean")
         put("description", description)
     }
 

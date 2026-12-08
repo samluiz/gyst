@@ -410,10 +410,10 @@ jobs:
           mkdir -p desktopApp/src/desktopMain/resources
           echo "$GYST_DESKTOP_OAUTH_JSON_B64" | base64 --decode > desktopApp/src/desktopMain/resources/desktop_oauth_client.json
 
-      - name: Build Linux distributable
+      - name: Build Linux distributable and MCP server
         run: |
           chmod +x gradlew
-          ./gradlew :desktopApp:createReleaseDistributable "-Papp.version=$APP_VERSION" --no-daemon
+          ./gradlew :desktopApp:createReleaseDistributable :mcpServer:distZip "-Papp.version=$APP_VERSION" --no-daemon
 
       - name: Package Linux AppImage
         run: |
@@ -464,11 +464,18 @@ jobs:
             "release-dist/gyst-${VERSION_LABEL}-x86_64.AppImage"
           chmod +x "release-dist/gyst-${VERSION_LABEL}-x86_64.AppImage"
 
+          MCP_ZIP="$(find mcpServer/build/distributions -name '*.zip' | head -n 1)"
+          if [ -n "$MCP_ZIP" ]; then
+            cp "$MCP_ZIP" "release-dist/gyst-mcp-${VERSION_LABEL}.zip"
+          fi
+
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
           name: linux-desktop
-          path: release-dist/*.AppImage
+          path: |
+            release-dist/*.AppImage
+            release-dist/gyst-mcp-*.zip
           if-no-files-found: error
 
   build_release_macos:

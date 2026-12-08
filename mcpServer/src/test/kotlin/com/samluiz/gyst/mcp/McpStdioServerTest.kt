@@ -4,10 +4,12 @@ import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.samluiz.gyst.data.repository.DatabaseHolder
 import com.samluiz.gyst.data.repository.SqlCategoryRepository
+import com.samluiz.gyst.data.repository.SqlCreditCardRepository
 import com.samluiz.gyst.data.repository.SqlDriverFactory
 import com.samluiz.gyst.db.GystDatabase
 import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.CategoryType
+import com.samluiz.gyst.domain.model.CreditCard
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
@@ -39,9 +41,11 @@ class McpStdioServerTest {
             }
         val holder = DatabaseHolder(factory)
         val categories = SqlCategoryRepository(holder)
+        val cards = SqlCreditCardRepository(holder)
         runBlocking {
             categories.upsert(Category(id = "cat-food", name = "Alimentação", type = CategoryType.VARIABLE))
             categories.upsert(Category(id = "cat-home", name = "Moradia", type = CategoryType.FIXED))
+            cards.upsert(CreditCard(id = "card-caixa", name = "Caixa Elo", closingDay = 21, dueDay = 5))
         }
         return tempDb
     }
@@ -111,6 +115,51 @@ class McpStdioServerTest {
                 val expensesPayload = json.parseToJsonElement(expensesText).jsonObject
                 assertEquals(1L, expensesPayload["count"]!!.jsonPrimitive.long)
                 assertEquals(4_590L, expensesPayload["totalCents"]!!.jsonPrimitive.long)
+
+                // 7. Dry-run add_expense does NOT persist
+                val dryRunReply =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"add_expense","arguments":{"title":"Preview Only","amountCents":9999,"date":"2026-12-08","dryRun":true}}}""",
+                    )!!
+                val dryRunPayload =
+                    json.parseToJsonElement(
+                        json.parseToJsonElement(dryRunReply).jsonObject["result"]!!.jsonObject["content"]!!.jsonArray[0]
+                            .jsonObject["text"]!!.jsonPrimitive.content,
+                    ).jsonObject
+                assertEquals("dry_run", dryRunPayload["status"]!!.jsonPrimitive.content)
+
+                // 8. Set open-bill card partial & simulate replan
+                val partialReply =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"set_card_bill_partial","arguments":{"creditCardId":"card-caixa","amountCents":636194,"dueDate":"2027-01-05","categoryName":"Moradia"}}}""",
+                    )!!
+                assertFalse(json.parseToJsonElement(partialReply).jsonObject["result"]!!.jsonObject["isError"]!!.jsonPrimitive.boolean)
+
+                val replanReply =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"simulate_replan","arguments":{"month":"2026-12","extraExpenseCents":300000,"installments":6}}}""",
+                    )!!
+                val replanPayload =
+                    json.parseToJsonElement(
+                        json.parseToJsonElement(replanReply).jsonObject["result"]!!.jsonObject["content"]!!.jsonArray[0]
+                            .jsonObject["text"]!!.jsonPrimitive.content,
+                    ).jsonObject
+                assertEquals(995_410L, replanPayload["currentMonthBaselineFreeCents"]!!.jsonPrimitive.long)
+                assertEquals(945_410L, replanPayload["currentMonthSimulatedFreeCents"]!!.jsonPrimitive.long)
+
+                // 9. Update & delete expense
+                val createdId = expensesPayload["expenses"]!!.jsonArray[0].jsonObject["id"]!!.jsonPrimitive.content
+                val updateReply =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"update_expense","arguments":{"id":"$createdId","amountCents":5000}}}""",
+                    )!!
+                assertFalse(json.parseToJsonElement(updateReply).jsonObject["result"]!!.jsonObject["isError"]!!.jsonPrimitive.boolean)
+
+                val deleteReply =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"delete_expense","arguments":{"id":"$createdId"}}}""",
+                    )!!
+                assertFalse(json.parseToJsonElement(deleteReply).jsonObject["result"]!!.jsonObject["isError"]!!.jsonPrimitive.boolean)
             } finally {
                 Files.deleteIfExists(dbPath)
             }

@@ -92,6 +92,7 @@ internal fun ProfileTab(
     var showResetConfirm by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
     var showHowGystCalculates by remember { mutableStateOf(false) }
+    var showMcpGuide by remember { mutableStateOf(false) }
     var showGoogleActions by remember { mutableStateOf(false) }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
@@ -331,6 +332,22 @@ internal fun ProfileTab(
             }
         }
         item {
+            PanelCard(title = s.mcp.cardTitle, icon = Icons.Default.AutoAwesome) {
+                Text(
+                    s.mcp.cardSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                CompactPrimaryButton(
+                    text = s.mcp.openGuideButton,
+                    compact = true,
+                    subtle = true,
+                    squared = true,
+                    onClick = { showMcpGuide = true },
+                )
+            }
+        }
+        item {
             PanelCard(title = s.appVersion, icon = Icons.Default.Info) {
                 val update = state.appUpdate
                 val updateStatus = appUpdateStatusVisual(update, s)
@@ -483,6 +500,12 @@ internal fun ProfileTab(
         HowGystCalculatesDialog(
             s = s,
             onDismiss = { showHowGystCalculates = false },
+        )
+    }
+    if (showMcpGuide) {
+        ConnectAiMcpGuideDialog(
+            s = s,
+            onDismiss = { showMcpGuide = false },
         )
     }
 
