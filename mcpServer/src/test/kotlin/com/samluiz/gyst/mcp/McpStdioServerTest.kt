@@ -189,4 +189,33 @@ class McpStdioServerTest {
                 Files.deleteIfExists(dbPath)
             }
         }
+
+    @Test
+    fun initializeNegotiatesSupportedProtocolVersionAndFallsBackToLatest() =
+        runBlocking {
+            val dbPath = createSeededTempDb()
+            try {
+                val server = McpStdioServer(GystMcpBackend.openFile(dbPath, readOnly = true))
+
+                val reply2025 =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}""",
+                    )!!
+                assertEquals(
+                    "2025-03-26",
+                    json.parseToJsonElement(reply2025).jsonObject["result"]!!.jsonObject["protocolVersion"]!!.jsonPrimitive.content,
+                )
+
+                val replyUnknown =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2099-01-01"}}""",
+                    )!!
+                assertEquals(
+                    McpStdioServer.LATEST_PROTOCOL_VERSION,
+                    json.parseToJsonElement(replyUnknown).jsonObject["result"]!!.jsonObject["protocolVersion"]!!.jsonPrimitive.content,
+                )
+            } finally {
+                Files.deleteIfExists(dbPath)
+            }
+        }
 }

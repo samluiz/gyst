@@ -56,12 +56,19 @@ class McpStdioServer(
 
         val response =
             when (method) {
-                "initialize" ->
+                "initialize" -> {
+                    val requestedVersion = params["protocolVersion"]?.jsonPrimitive?.contentOrNull
+                    val negotiatedVersion =
+                        if (requestedVersion != null && requestedVersion in SUPPORTED_PROTOCOL_VERSIONS) {
+                            requestedVersion
+                        } else {
+                            LATEST_PROTOCOL_VERSION
+                        }
                     okResponse(
                         id = id,
                         result =
                             buildJsonObject {
-                                put("protocolVersion", "2024-11-05")
+                                put("protocolVersion", negotiatedVersion)
                                 put(
                                     "capabilities",
                                     buildJsonObject {
@@ -77,6 +84,7 @@ class McpStdioServer(
                                 )
                             },
                     )
+                }
                 "ping" -> okResponse(id = id, result = buildJsonObject {})
                 "tools/list" ->
                     okResponse(
@@ -184,4 +192,9 @@ class McpStdioServer(
                 },
             )
         }
+
+    companion object {
+        const val LATEST_PROTOCOL_VERSION = "2025-06-18"
+        val SUPPORTED_PROTOCOL_VERSIONS = setOf("2025-06-18", "2025-03-26", "2024-11-05")
+    }
 }
