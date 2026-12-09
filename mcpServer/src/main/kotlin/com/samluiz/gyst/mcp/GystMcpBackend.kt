@@ -11,6 +11,7 @@ import com.samluiz.gyst.data.repository.SqlExpenseRepository
 import com.samluiz.gyst.data.repository.SqlIncomeRepository
 import com.samluiz.gyst.data.repository.SqlInstallmentRepository
 import com.samluiz.gyst.data.repository.SqlPlannedExpenseRepository
+import com.samluiz.gyst.data.repository.SqlPlannedIncomeRepository
 import com.samluiz.gyst.data.repository.SqlRecurringExpenseRepository
 import com.samluiz.gyst.data.repository.SqlScheduleRepository
 import com.samluiz.gyst.data.repository.SqlSettingsRepository
@@ -72,6 +73,7 @@ class GystMcpBackend(
     private val subscriptionRepository = SqlSubscriptionRepository(databaseHolder)
     private val installmentRepository = SqlInstallmentRepository(databaseHolder)
     private val plannedExpenseRepository = SqlPlannedExpenseRepository(databaseHolder)
+    private val plannedIncomeRepository = SqlPlannedIncomeRepository(databaseHolder)
     private val scheduleRepository = SqlScheduleRepository(databaseHolder)
     private val settingsRepository = SqlSettingsRepository(databaseHolder)
 
@@ -81,6 +83,7 @@ class GystMcpBackend(
             expenseRepository = expenseRepository,
             scheduleRepository = scheduleRepository,
             incomeRepository = incomeRepository,
+            plannedIncomeRepository = plannedIncomeRepository,
         )
     private val computeCashFlowForecast =
         ComputeCashFlowForecastUseCase(
@@ -89,6 +92,7 @@ class GystMcpBackend(
             recurringExpenseRepository = recurringExpenseRepository,
             expenseRepository = expenseRepository,
             incomeRepository = incomeRepository,
+            plannedIncomeRepository = plannedIncomeRepository,
         )
     private val addOrUpdateExpense = AddOrUpdateExpenseUseCase(expenseRepository)
     private val deleteExpense = DeleteExpenseUseCase(expenseRepository)

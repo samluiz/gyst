@@ -18,6 +18,7 @@ import com.samluiz.gyst.data.repository.SqlIncomeRepository
 import com.samluiz.gyst.data.repository.SqlInstallmentRepository
 import com.samluiz.gyst.data.repository.SqlLocalDataMaintenanceRepository
 import com.samluiz.gyst.data.repository.SqlOpenFinanceRepository
+import com.samluiz.gyst.data.repository.SqlPlannedIncomeRepository
 import com.samluiz.gyst.data.repository.SqlProviderProfileRepository
 import com.samluiz.gyst.data.repository.SqlRecurringExpenseRepository
 import com.samluiz.gyst.data.repository.SqlSavingsRepository
@@ -385,6 +386,71 @@ class FutureIncomeAndSubscriptionReconciliationTest {
         store.refreshAndAwait()
     }
 
+    @Test
+    fun fixedAndOneTimePlannedIncomesReflectInSummaryAndForecastWithoutCarryOver() =
+        runBlocking {
+            val env = createEnvironment(now = Instant.parse("2026-12-02T15:00:00Z"))
+            try {
+                env.store.bootstrapAndAwait()
+                val dec2026 = YearMonth(2026, 12)
+                val jan2027 = YearMonth(2027, 1)
+                val feb2027 = YearMonth(2027, 2)
+
+                // Add fixed monthly salary (R$ 8.000,00) + one-time 13th salary in Dec 2026 (R$ 4.000,00)
+                env.store.addPlannedIncome(
+                    name = "Salário",
+                    amountCents = 800_000L,
+                    recurringMonthly = true,
+                    expectedDay = 5,
+                    startYearMonth = dec2026,
+                    endYearMonth = null,
+                    note = "Mensal",
+                )
+                env.store.addPlannedIncome(
+                    name = "13º Salário",
+                    amountCents = 400_000L,
+                    recurringMonthly = false,
+                    expectedDay = 20,
+                    startYearMonth = dec2026,
+                    endYearMonth = null,
+                    note = "Extra",
+                )
+                delay(150)
+                env.store.refreshAndAwait()
+
+                // Dec 2026 should combine both (R$ 12.000,00)
+                assertEquals(2, env.store.state.value.plannedIncomes.size)
+                val decSummary = env.store.state.value.summary
+                assertNotNull(decSummary)
+                assertEquals(1_200_000L, decSummary.plannedIncomeCents)
+                assertEquals(1_200_000L, decSummary.totalIncomeCents)
+
+                // Forecast for Jan 2027 and Feb 2027 should only include the fixed R$ 8.000,00 (no 13th carry-over)
+                val forecastByMonth = env.store.state.value.forecast.associateBy { it.yearMonth }
+                assertEquals(1_200_000L, forecastByMonth[dec2026]?.incomeCents)
+                assertEquals(800_000L, forecastByMonth[jan2027]?.incomeCents)
+                assertEquals(800_000L, forecastByMonth[feb2027]?.incomeCents)
+
+                // Marking 13th salary as received in Dec 2026 marks that month received and logs IncomeEntry in manual mode
+                val thirteenth = env.store.state.value.plannedIncomes.first { !it.recurringMonthly }
+                env.store.markPlannedIncomeReceived(thirteenth.id, dec2026)
+                delay(150)
+                env.store.refreshAndAwait()
+
+                val updatedThirteenth = env.store.state.value.plannedIncomes.first { it.id == thirteenth.id }
+                assertTrue(updatedThirteenth.isReceivedForMonth(dec2026))
+                assertTrue(env.store.state.value.incomes.any { it.description == "13º Salário" && it.amountCents == 400_000L })
+
+                // Navigating to Jan 2027 shows only R$ 8.000,00 planned income
+                env.store.selectMonth(jan2027)
+                delay(150)
+                env.store.refreshAndAwait()
+                assertEquals(800_000L, env.store.state.value.summary?.plannedIncomeCents)
+            } finally {
+                env.close()
+            }
+        }
+
     private fun createEnvironment(now: Instant): TestEnv {
         val driver: SqlDriver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         GystDatabase.Schema.create(driver)
@@ -401,6 +467,7 @@ class FutureIncomeAndSubscriptionReconciliationTest {
         val budgetRepo = SqlBudgetRepository(holder)
         val expenseRepo = SqlExpenseRepository(holder)
         val incomeRepo = SqlIncomeRepository(holder)
+        val plannedIncomeRepo = SqlPlannedIncomeRepository(holder)
         val cardRepo = SqlCreditCardRepository(holder)
         val recurringRepo = SqlRecurringExpenseRepository(holder)
         val subscriptionRepo = SqlSubscriptionRepository(holder)
@@ -425,6 +492,7 @@ class FutureIncomeAndSubscriptionReconciliationTest {
                 expenseRepository = expenseRepo,
                 scheduleRepository = scheduleRepo,
                 incomeRepository = incomeRepo,
+                plannedIncomeRepository = plannedIncomeRepo,
                 now = nowProvider,
             )
         val computeCashFlowForecast =
@@ -434,6 +502,7 @@ class FutureIncomeAndSubscriptionReconciliationTest {
                 recurringExpenseRepository = recurringRepo,
                 expenseRepository = expenseRepo,
                 incomeRepository = incomeRepo,
+                plannedIncomeRepository = plannedIncomeRepo,
             )
         val aiClient = OpenAiCompatibleProviderClient()
         val advisorService =
@@ -517,6 +586,7 @@ class FutureIncomeAndSubscriptionReconciliationTest {
                 handleMonthRolloverUseCase = HandleMonthRolloverUseCase(budgetRepo, expenseRepo, recurringRepo),
                 savingsRepository = savingsRepo,
                 openFinanceRepository = openFinanceRepo,
+                plannedIncomeRepository = plannedIncomeRepo,
                 nowProvider = nowProvider,
             )
         return TestEnv(

@@ -321,6 +321,14 @@ data class UiV38Strings(
     val legalTitle: String,
     val privacyPolicy: String,
     val termsOfService: String,
+    val addPlannedIncomeAction: String,
+    val plannedIncomeDialogTitle: String,
+    val editPlannedIncomeDialogTitle: String,
+    val plannedIncomeFixedLabel: String,
+    val plannedIncomeOneTimeLabel: String,
+    val plannedIncomeFixedTag: String,
+    val plannedIncomeDayLabel: String,
+    val plannedIncomeEndMonthLabel: String,
 )
 
 @Immutable
@@ -2140,6 +2148,14 @@ private val ptBr =
                 legalTitle = "Privacidade e termos",
                 privacyPolicy = "Política de privacidade",
                 termsOfService = "Termos de uso",
+                addPlannedIncomeAction = "Nova receita",
+                plannedIncomeDialogTitle = "Nova receita prevista",
+                editPlannedIncomeDialogTitle = "Editar receita prevista",
+                plannedIncomeFixedLabel = "Fixa (mensal)",
+                plannedIncomeOneTimeLabel = "Pontual (13º, bônus...)",
+                plannedIncomeFixedTag = "Fixa",
+                plannedIncomeDayLabel = "Dia previsto",
+                plannedIncomeEndMonthLabel = "Mês final (opcional, AAAA-MM)",
             ),
         help =
             ConceptHelpStrings(
@@ -3166,6 +3182,14 @@ private val enUs =
                 legalTitle = "Privacy & terms",
                 privacyPolicy = "Privacy policy",
                 termsOfService = "Terms of service",
+                addPlannedIncomeAction = "New income",
+                plannedIncomeDialogTitle = "New planned income",
+                editPlannedIncomeDialogTitle = "Edit planned income",
+                plannedIncomeFixedLabel = "Fixed (monthly)",
+                plannedIncomeOneTimeLabel = "One-time (bonus...)",
+                plannedIncomeFixedTag = "Fixed",
+                plannedIncomeDayLabel = "Expected day",
+                plannedIncomeEndMonthLabel = "End month (optional, YYYY-MM)",
             ),
         mcp = enMcpGuideStrings,
         help =

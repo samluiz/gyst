@@ -72,6 +72,7 @@ import com.samluiz.gyst.domain.model.IncomeKind
 import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.MonthlySummary
 import com.samluiz.gyst.domain.model.PaymentMethod
+import com.samluiz.gyst.domain.model.PlannedIncome
 import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.SubscriptionBillingMode
 import com.samluiz.gyst.domain.model.YearMonth
@@ -105,6 +106,10 @@ internal fun DespesasTab(
     onAddIncomeEntry: (String, Long, LocalDate, IncomeKind) -> Unit,
     onUpdateIncomeEntry: (String, String, Long, LocalDate, IncomeKind) -> Unit,
     onDeleteIncomeEntry: (String) -> Unit,
+    onAddPlannedIncome: (String, Long, Boolean, Int, YearMonth, YearMonth?, String?) -> Unit = { _, _, _, _, _, _, _ -> },
+    onUpdatePlannedIncome: (String, String, Long, Boolean, Int, YearMonth, YearMonth?, String?) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onMarkPlannedIncomeReceived: (String, YearMonth) -> Unit = { _, _ -> },
+    onDeletePlannedIncome: (String) -> Unit = {},
     onAddCreditCard: (String, Int, Int, ((String) -> Unit)?) -> Unit,
     onAddCategory: (String, ((String) -> Unit)?) -> Unit,
     onUpdateCategory: (String, String, ((Boolean) -> Unit)?) -> Unit,
@@ -161,6 +166,8 @@ internal fun DespesasTab(
     var rowMenuId by remember { mutableStateOf<String?>(null) }
     var addExpenseMenuExpanded by remember { mutableStateOf(false) }
     var showAddPlannedExpenseDialog by remember { mutableStateOf(false) }
+    var showAddPlannedIncomeDialog by remember { mutableStateOf(false) }
+    var editingPlannedIncome by remember { mutableStateOf<PlannedIncome?>(null) }
     var partialDialogBill by remember(state.currentMonth) { mutableStateOf<OpenCardBillSummary?>(null) }
     var activeConceptHelp by remember(state.currentMonth) { mutableStateOf<Pair<FinancialConcept, String?>?>(null) }
     var selectedCategoryFilter by remember { mutableStateOf<String?>(null) }
@@ -333,7 +340,12 @@ internal fun DespesasTab(
                         } else {
                             dialogs.showAddExpenseDialog = true
                         }
-                    ExpensesSection.RECEITAS -> dialogs.showAddIncomeDialog = true
+                    ExpensesSection.RECEITAS ->
+                        if (isOpenFinanceMode) {
+                            showAddPlannedIncomeDialog = true
+                        } else {
+                            dialogs.showAddIncomeDialog = true
+                        }
                     ExpensesSection.ASSINATURAS -> dialogs.showAddSubscriptionDialog = true
                     ExpensesSection.PARCELAMENTOS -> dialogs.showAddInstallmentDialog = true
                 }
@@ -491,10 +503,24 @@ internal fun DespesasTab(
                         onDeleteProjected = onDeletePlannedExpense,
                     )
                 }
-                ExpensesSection.RECEITAS ->
+                ExpensesSection.RECEITAS -> {
+                    val pendingPlannedIncomes =
+                        remember(state.plannedIncomes, state.currentMonth, normalizedQuery) {
+                            state.plannedIncomes.filter { item ->
+                                item.appliesToMonth(state.currentMonth) &&
+                                    !item.isReceivedForMonth(state.currentMonth) &&
+                                    (
+                                        normalizedQuery.isEmpty() ||
+                                            item.name.lowercase().contains(normalizedQuery) ||
+                                            item.note?.lowercase()?.contains(normalizedQuery) == true
+                                    )
+                            }
+                        }
                     IncomesSectionList(
                         s = s,
+                        currentMonth = state.currentMonth,
                         incomes = filteredIncomes,
+                        plannedIncomes = pendingPlannedIncomes,
                         summary = state.summary,
                         metadataFor = { id -> state.metadataFor(OpenFinanceEntityKind.INCOME, id) },
                         listState = incomesListState,
@@ -503,7 +529,11 @@ internal fun DespesasTab(
                         onInspect = { inspectingIncomeId = it },
                         onEdit = { dialogs.editingIncomeId = it },
                         onDelete = onDeleteIncomeEntry,
+                        onMarkPlannedIncomeReceived = { id -> onMarkPlannedIncomeReceived(id, state.currentMonth) },
+                        onEditPlannedIncome = { editingPlannedIncome = it },
+                        onDeletePlannedIncome = onDeletePlannedIncome,
                     )
+                }
                 ExpensesSection.ASSINATURAS ->
                     SubscriptionsSectionList(
                         s = s,
@@ -632,6 +662,50 @@ internal fun DespesasTab(
             onSave = { name, amountCents, dueDate, categoryId, note, creditCardId ->
                 onAddPlannedExpense(name, amountCents, dueDate, categoryId, note, creditCardId)
                 showAddPlannedExpenseDialog = false
+            },
+        )
+    }
+
+    if (showAddPlannedIncomeDialog) {
+        PlannedIncomeFormDialog(
+            s = s,
+            title = s.v38.plannedIncomeDialogTitle,
+            submitLabel = s.save,
+            currentMonth = state.currentMonth,
+            onDismiss = { showAddPlannedIncomeDialog = false },
+            onSave = { name, amountCents, recurringMonthly, expectedDay, startYearMonth, endYearMonth, note ->
+                onAddPlannedIncome(name, amountCents, recurringMonthly, expectedDay, startYearMonth, endYearMonth, note)
+                showAddPlannedIncomeDialog = false
+            },
+        )
+    }
+
+    editingPlannedIncome?.let { planned ->
+        PlannedIncomeFormDialog(
+            s = s,
+            title = s.v38.editPlannedIncomeDialogTitle,
+            submitLabel = s.save,
+            currentMonth = state.currentMonth,
+            initialName = planned.name,
+            initialAmountCents = planned.amountCents.toString(),
+            initialRecurringMonthly = planned.recurringMonthly,
+            initialExpectedDay = planned.expectedDay.toString(),
+            initialStartYearMonth = planned.startYearMonth,
+            initialEndYearMonth = planned.endYearMonth,
+            initialNote = planned.note.orEmpty(),
+            onDismiss = { editingPlannedIncome = null },
+            onSave = { name, amountCents, recurringMonthly, expectedDay, startYearMonth, endYearMonth, note ->
+                onUpdatePlannedIncome(
+                    planned.id,
+                    name,
+                    amountCents,
+                    recurringMonthly,
+                    expectedDay,
+                    startYearMonth,
+                    endYearMonth,
+                    note,
+                )
+                editingPlannedIncome = null
             },
         )
     }
@@ -1237,7 +1311,9 @@ private fun ExpensesSectionList(
 @Composable
 private fun IncomesSectionList(
     s: AppStrings,
+    currentMonth: YearMonth,
     incomes: List<IncomeEntry>,
+    plannedIncomes: List<PlannedIncome>,
     summary: MonthlySummary?,
     metadataFor: (String) -> OpenFinanceEntityMetadata?,
     listState: LazyListState,
@@ -1246,11 +1322,22 @@ private fun IncomesSectionList(
     onInspect: (String) -> Unit,
     onEdit: (String) -> Unit,
     onDelete: (String) -> Unit,
+    onMarkPlannedIncomeReceived: (String) -> Unit,
+    onEditPlannedIncome: (PlannedIncome) -> Unit,
+    onDeletePlannedIncome: (String) -> Unit,
 ) {
     val palette = LocalGystPalette.current
     val grouped =
         remember(incomes) {
-            incomes.groupBy { it.receivedAt }.entries.sortedByDescending { it.key }
+            incomes.groupBy { it.receivedAt }
+        }
+    val groupedPlanned =
+        remember(plannedIncomes, currentMonth) {
+            plannedIncomes.groupBy { it.expectedDateForMonth(currentMonth) }
+        }
+    val allDates =
+        remember(grouped, groupedPlanned) {
+            (grouped.keys + groupedPlanned.keys).distinct().sortedDescending()
         }
     val plannedForStrip =
         when (summary?.cycleLifecycle) {
@@ -1302,17 +1389,51 @@ private fun IncomesSectionList(
                 HorizontalDivider(color = palette.hairline)
             }
         }
-        if (incomes.isEmpty()) {
+        if (allDates.isEmpty()) {
             item { EmptyListPlaceholder(s.noRecords) }
         } else {
-            grouped.forEach { (date, dayItems) ->
-                val daySubtotal = dayItems.sumOf { it.amountCents }
+            allDates.forEach { date ->
+                val dayItems = grouped[date].orEmpty()
+                val dayPlanned = groupedPlanned[date].orEmpty()
+                val daySubtotal = dayItems.sumOf { it.amountCents } + dayPlanned.sumOf { it.amountCents }
                 item(key = "inc-day-$date") {
                     DateGroupHeaderRow(
                         label = formatDateGroupHeader(date, s.languageCode),
                         subtotalText = "+ ${formatBrl(daySubtotal)}",
                         subtotalColor = palette.positive,
                     )
+                }
+                itemsIndexed(dayPlanned, key = { _, item -> "planned-inc-${item.id}" }) { index, item ->
+                    val menuKey = "planned-inc-${item.id}"
+                    val typeLabel =
+                        if (item.recurringMonthly) s.v38.plannedIncomeFixedLabel else s.v38.plannedIncomeOneTimeLabel
+                    val noteSuffix = item.note?.takeIf(String::isNotBlank)?.let { " • $it" }.orEmpty()
+                    EditorialProjectedIncomeRow(
+                        title = item.name,
+                        subtitle = "$typeLabel$noteSuffix",
+                        amountText = "+ ${formatBrl(item.amountCents)}",
+                        badgeLabel = s.v38.plannedTag,
+                        secondaryBadgeLabel = if (item.recurringMonthly) s.v38.plannedIncomeFixedTag else null,
+                        s = s,
+                        menuExpanded = rowMenuId == menuKey,
+                        onToggleMenu = { onRowMenuChange(if (rowMenuId == menuKey) null else menuKey) },
+                        onDismissMenu = { onRowMenuChange(null) },
+                        onMarkReceived = {
+                            onRowMenuChange(null)
+                            onMarkPlannedIncomeReceived(item.id)
+                        },
+                        onEdit = {
+                            onRowMenuChange(null)
+                            onEditPlannedIncome(item)
+                        },
+                        onDelete = {
+                            onRowMenuChange(null)
+                            onDeletePlannedIncome(item.id)
+                        },
+                    )
+                    if (index < dayPlanned.lastIndex || dayItems.isNotEmpty()) {
+                        HairlineDivider(color = palette.hairline.copy(alpha = 0.55f))
+                    }
                 }
                 itemsIndexed(dayItems, key = { _, item -> item.id }) { index, item ->
                     val meta = metadataFor(item.id)
@@ -2059,6 +2180,116 @@ private fun EditorialProjectedLedgerRow(
                 if (onDelete != null) {
                     DropdownMenuItem(text = { Text(s.delete) }, onClick = onDelete)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorialProjectedIncomeRow(
+    title: String,
+    subtitle: String,
+    amountText: String,
+    badgeLabel: String,
+    secondaryBadgeLabel: String?,
+    s: AppStrings,
+    menuExpanded: Boolean,
+    onToggleMenu: () -> Unit,
+    onDismissMenu: () -> Unit,
+    onMarkReceived: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val palette = LocalGystPalette.current
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleMenu)
+                .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .border(width = 1.5.dp, color = palette.positive, shape = CircleShape),
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Box(
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(palette.positive.copy(alpha = 0.14f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        text = badgeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.positive,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+                if (secondaryBadgeLabel != null) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            text = secondaryBadgeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = amountText,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = palette.positive.copy(alpha = 0.82f),
+        )
+        Box {
+            IconCompactButton(
+                onClick = onToggleMenu,
+                icon = Icons.Default.MoreVert,
+                contentDescription = s.settings,
+                compact = true,
+                subtle = true,
+            )
+            DropdownMenu(expanded = menuExpanded, onDismissRequest = onDismissMenu) {
+                DropdownMenuItem(text = { Text(s.v38.markAlreadyPaid) }, onClick = onMarkReceived)
+                DropdownMenuItem(text = { Text(s.edit) }, onClick = onEdit)
+                DropdownMenuItem(text = { Text(s.delete) }, onClick = onDelete)
             }
         }
     }

@@ -24,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
@@ -34,7 +33,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,14 +72,10 @@ internal fun ResumoTab(
     onOpenCardExpenses: (String) -> Unit = {},
     onSetCardBillPartial: (String, YearMonth, Long?) -> Unit = { _, _, _ -> },
     onOpenGoals: () -> Unit = {},
+    onAddPlannedIncome: (String, Long, Boolean, Int, YearMonth, YearMonth?, String?) -> Unit = { _, _, _, _, _, _, _ -> },
 ) {
     val summary = state.summary
-    var budgetCentsDigits by remember(state.currentMonth, summary?.plannedIncomeCents, summary?.totalIncomeCents) {
-        val seed = summary?.plannedIncomeCents?.takeIf { it > 0L } ?: summary?.totalIncomeCents ?: 0L
-        mutableStateOf(seed.toString())
-    }
-    var applyForward by rememberSaveable(state.currentMonth) { mutableStateOf(false) }
-    var editingIncome by remember(state.currentMonth) { mutableStateOf(false) }
+    var showAddPlannedIncomeDialog by remember(state.currentMonth) { mutableStateOf(false) }
     var selectedDonutCategoryId by remember(state.currentMonth) { mutableStateOf<String?>(null) }
     var partialDialogBill by remember(state.currentMonth) { mutableStateOf<OpenCardBillSummary?>(null) }
     var activeConceptHelp by remember(state.currentMonth) { mutableStateOf<Pair<FinancialConcept, String?>?>(null) }
@@ -246,16 +240,7 @@ internal fun ResumoTab(
                             remaining = remaining,
                             incomeStatusPill = incomeStatusPill,
                             dailyPaceHint = dailyPaceHint,
-                            editingIncome = editingIncome,
-                            onToggleEditIncome = { editingIncome = !editingIncome },
-                            budgetCentsDigits = budgetCentsDigits,
-                            onBudgetCentsDigits = { budgetCentsDigits = it.ifBlank { "0" } },
-                            applyForward = applyForward,
-                            onApplyForwardChange = { applyForward = it },
-                            onSaveBudget = {
-                                onSaveIncome((budgetCentsDigits.toLongOrNull() ?: 0L).coerceAtLeast(0L), applyForward)
-                                editingIncome = false
-                            },
+                            onAddPlannedIncome = { showAddPlannedIncomeDialog = true },
                             onHelpClick = {
                                 activeConceptHelp =
                                     FinancialConcept.PROJECTED_BALANCE to
@@ -418,16 +403,7 @@ internal fun ResumoTab(
                         remaining = remaining,
                         incomeStatusPill = incomeStatusPill,
                         dailyPaceHint = dailyPaceHint,
-                        editingIncome = editingIncome,
-                        onToggleEditIncome = { editingIncome = !editingIncome },
-                        budgetCentsDigits = budgetCentsDigits,
-                        onBudgetCentsDigits = { budgetCentsDigits = it.ifBlank { "0" } },
-                        applyForward = applyForward,
-                        onApplyForwardChange = { applyForward = it },
-                        onSaveBudget = {
-                            onSaveIncome((budgetCentsDigits.toLongOrNull() ?: 0L).coerceAtLeast(0L), applyForward)
-                            editingIncome = false
-                        },
+                        onAddPlannedIncome = { showAddPlannedIncomeDialog = true },
                         onHelpClick = {
                             activeConceptHelp =
                                 FinancialConcept.PROJECTED_BALANCE to
@@ -562,6 +538,20 @@ internal fun ResumoTab(
         )
     }
 
+    if (showAddPlannedIncomeDialog) {
+        PlannedIncomeFormDialog(
+            s = s,
+            title = s.v38.plannedIncomeDialogTitle,
+            submitLabel = s.save,
+            currentMonth = state.currentMonth,
+            onDismiss = { showAddPlannedIncomeDialog = false },
+            onSave = { name, amountCents, recurringMonthly, expectedDay, startYearMonth, endYearMonth, note ->
+                onAddPlannedIncome(name, amountCents, recurringMonthly, expectedDay, startYearMonth, endYearMonth, note)
+                showAddPlannedIncomeDialog = false
+            },
+        )
+    }
+
     activeConceptHelp?.let { (concept, liveCalculation) ->
         ConceptHelpDialog(
             s = s,
@@ -584,13 +574,7 @@ private fun EditorialPulseHero(
     remaining: Long,
     incomeStatusPill: Pair<String, Color>?,
     dailyPaceHint: String?,
-    editingIncome: Boolean,
-    onToggleEditIncome: () -> Unit,
-    budgetCentsDigits: String,
-    onBudgetCentsDigits: (String) -> Unit,
-    applyForward: Boolean,
-    onApplyForwardChange: (Boolean) -> Unit,
-    onSaveBudget: () -> Unit,
+    onAddPlannedIncome: () -> Unit,
     onHelpClick: (() -> Unit)? = null,
 ) {
     val palette = LocalGystPalette.current
@@ -601,12 +585,12 @@ private fun EditorialPulseHero(
         onHelpClick = onHelpClick,
         helpContentDescription = s.help.howItWorksA11y,
         trailing = {
-            IconCompactButton(
-                onClick = onToggleEditIncome,
-                icon = Icons.Default.Edit,
-                contentDescription = s.v38.editPlannedIncomeTitle,
+            CompactPrimaryButton(
+                text = "+ ${s.v38.addPlannedIncomeAction}",
                 compact = true,
                 subtle = true,
+                squared = true,
+                onClick = onAddPlannedIncome,
             )
         },
     ) {
@@ -640,37 +624,6 @@ private fun EditorialPulseHero(
                         label = label,
                         accentColor = accent,
                         showDot = false,
-                    )
-                }
-            }
-        }
-        if (editingIncome) {
-            PanelCard(title = s.v38.editPlannedIncomeTitle) {
-                Text(
-                    text = s.v38.editPlannedIncomeHint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                CompactMoneyInput(
-                    centsDigits = budgetCentsDigits,
-                    onCentsDigitsChange = onBudgetCentsDigits,
-                    label = s.amount,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AppToggleChip(
-                        selected = applyForward,
-                        onClick = { onApplyForwardChange(!applyForward) },
-                        text = s.applyToNextMonths,
-                    )
-                    CompactPrimaryButton(
-                        text = s.save,
-                        compact = true,
-                        squared = true,
-                        onClick = onSaveBudget,
                     )
                 }
             }

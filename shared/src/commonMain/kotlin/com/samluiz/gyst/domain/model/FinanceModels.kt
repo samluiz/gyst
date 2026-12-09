@@ -155,6 +155,36 @@ data class PlannedExpense(
     val isCardBillPartial: Boolean = false,
 )
 
+data class PlannedIncome(
+    val id: String,
+    val name: String,
+    val amountCents: Long,
+    val recurringMonthly: Boolean,
+    val expectedDay: Int,
+    val startYearMonth: YearMonth,
+    val endYearMonth: YearMonth? = null,
+    val receivedYearMonths: Set<YearMonth> = emptySet(),
+    val note: String? = null,
+    val active: Boolean = true,
+    val createdAt: Instant,
+) {
+    fun appliesToMonth(yearMonth: YearMonth): Boolean {
+        if (!active || amountCents <= 0L) return false
+        return if (recurringMonthly) {
+            yearMonth >= startYearMonth && (endYearMonth == null || yearMonth <= endYearMonth)
+        } else {
+            yearMonth == startYearMonth
+        }
+    }
+
+    fun isReceivedForMonth(yearMonth: YearMonth): Boolean = yearMonth in receivedYearMonths
+
+    fun expectedDateForMonth(yearMonth: YearMonth): LocalDate {
+        val lastDay = BrazilianHolidays.daysInMonth(yearMonth.year, yearMonth.month)
+        return LocalDate(yearMonth.year, yearMonth.month, expectedDay.coerceIn(1, lastDay))
+    }
+}
+
 enum class ScheduleKind { SUBSCRIPTION, INSTALLMENT, PLANNED }
 
 enum class ScheduleStatus { DUE, PAID, SKIPPED }

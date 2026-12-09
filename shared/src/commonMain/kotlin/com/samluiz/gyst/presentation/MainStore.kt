@@ -94,6 +94,7 @@ class MainStore(
     private val savingsRepository: SavingsRepository? = null,
     private val openFinanceRepository: OpenFinanceRepository? = null,
     private val plannedExpenseRepository: PlannedExpenseRepository? = null,
+    private val plannedIncomeRepository: PlannedIncomeRepository? = null,
     private val nowProvider: () -> Instant = { Clock.System.now() },
 ) {
     private companion object {
@@ -1430,6 +1431,103 @@ class MainStore(
         }
     }
 
+    fun addPlannedIncome(
+        name: String,
+        amountCents: Long,
+        recurringMonthly: Boolean,
+        expectedDay: Int,
+        startYearMonth: YearMonth,
+        endYearMonth: YearMonth? = null,
+        note: String? = null,
+    ) {
+        scope.launchSafely {
+            val repo = plannedIncomeRepository ?: return@launchSafely
+            val safeName = name.trim().take(MAX_TEXT_FIELD_LENGTH)
+            require(safeName.isNotBlank()) { ERROR_REQUIRED_DESCRIPTION }
+            require(amountCents > 0L) { "Valor deve ser maior que zero" }
+            val safeEnd = endYearMonth?.takeIf { recurringMonthly && it >= startYearMonth }
+            repo.upsert(
+                PlannedIncome(
+                    id = id("pinc"),
+                    name = safeName,
+                    amountCents = amountCents,
+                    recurringMonthly = recurringMonthly,
+                    expectedDay = expectedDay.coerceIn(1, 31),
+                    startYearMonth = startYearMonth,
+                    endYearMonth = safeEnd,
+                    note = sanitizeOptionalNote(note),
+                    active = true,
+                    createdAt = Clock.System.now(),
+                ),
+            )
+            refreshInternal()
+        }
+    }
+
+    fun updatePlannedIncome(
+        plannedIncomeId: String,
+        name: String,
+        amountCents: Long,
+        recurringMonthly: Boolean,
+        expectedDay: Int,
+        startYearMonth: YearMonth,
+        endYearMonth: YearMonth? = null,
+        note: String? = null,
+    ) {
+        scope.launchSafely {
+            val repo = plannedIncomeRepository ?: return@launchSafely
+            val current = repo.findById(plannedIncomeId) ?: return@launchSafely
+            val safeName = name.trim().take(MAX_TEXT_FIELD_LENGTH)
+            require(safeName.isNotBlank()) { ERROR_REQUIRED_DESCRIPTION }
+            require(amountCents > 0L) { "Valor deve ser maior que zero" }
+            val safeEnd = endYearMonth?.takeIf { recurringMonthly && it >= startYearMonth }
+            repo.upsert(
+                current.copy(
+                    name = safeName,
+                    amountCents = amountCents,
+                    recurringMonthly = recurringMonthly,
+                    expectedDay = expectedDay.coerceIn(1, 31),
+                    startYearMonth = startYearMonth,
+                    endYearMonth = safeEnd,
+                    note = sanitizeOptionalNote(note),
+                ),
+            )
+            refreshInternal()
+        }
+    }
+
+    fun markPlannedIncomeReceived(
+        plannedIncomeId: String,
+        yearMonth: YearMonth,
+    ) {
+        scope.launchSafely {
+            val repo = plannedIncomeRepository ?: return@launchSafely
+            val current = repo.findById(plannedIncomeId) ?: return@launchSafely
+            if (current.isReceivedForMonth(yearMonth)) return@launchSafely
+            repo.upsert(current.copy(receivedYearMonths = current.receivedYearMonths + yearMonth))
+            if (_state.value.ledgerMode != LedgerMode.OPEN_FINANCE) {
+                incomeRepository.upsert(
+                    IncomeEntry(
+                        id = id("inc"),
+                        receivedAt = current.expectedDateForMonth(yearMonth),
+                        amountCents = current.amountCents,
+                        description = current.name,
+                        kind = IncomeKind.INCOME,
+                        createdAt = Clock.System.now(),
+                    ),
+                )
+            }
+            refreshInternal()
+        }
+    }
+
+    fun deletePlannedIncome(plannedIncomeId: String) {
+        scope.launchSafely {
+            plannedIncomeRepository?.delete(plannedIncomeId)
+            refreshInternal()
+        }
+    }
+
     fun setCardBillPartial(
         cardId: String,
         yearMonth: YearMonth,
@@ -1884,6 +1982,8 @@ class MainStore(
                 val subsDeferred = async { profiled("list_subscriptions") { subscriptionRepository.list() } }
                 val installmentsDeferred = async { profiled("list_installments") { installmentRepository.list() } }
                 val plannedDeferred = async { profiled("list_planned_expenses") { plannedExpenseRepository?.listActive().orEmpty() } }
+                val plannedIncomesDeferred =
+                    async { profiled("list_planned_incomes") { plannedIncomeRepository?.listActive().orEmpty() } }
                 val metadataDeferred =
                     async {
                         openFinanceRepository?.listAllEntityMetadata().orEmpty()
@@ -1916,6 +2016,7 @@ class MainStore(
                     subscriptions = subsDeferred.await(),
                     installments = installmentsDeferred.await(),
                     plannedExpenses = plannedDeferred.await(),
+                    plannedIncomes = plannedIncomesDeferred.await(),
                     entityMetadata = metadataDeferred.await(),
                     selectedMonthSchedules = futureSchedulesDeferred.await(),
                     recentCardLookupExpenses = cardLookupExpensesDeferred.await(),
@@ -1931,6 +2032,7 @@ class MainStore(
         val subs = trailingBaseData.subscriptions
         val installments = trailingBaseData.installments
         val plannedExpenses = trailingBaseData.plannedExpenses
+        val plannedIncomes = trailingBaseData.plannedIncomes
         val entityMetadataMap = trailingBaseData.entityMetadata
         val selectedMonthSchedules = trailingBaseData.selectedMonthSchedules
         val variableSpendBaselineCents =
@@ -2254,6 +2356,7 @@ class MainStore(
                 subscriptions = subs,
                 installments = effectiveInstallments,
                 plannedExpenses = plannedExpenses,
+                plannedIncomes = plannedIncomes,
                 selectedMonthSchedules = selectedMonthSchedules,
                 savingsReserves = visibleReserves,
                 savingsGoals = savingsGoals,
@@ -2361,6 +2464,7 @@ private data class PreRefreshBundle(
     val subscriptions: List<Subscription>,
     val installments: List<InstallmentPlan>,
     val plannedExpenses: List<PlannedExpense>,
+    val plannedIncomes: List<PlannedIncome>,
     val entityMetadata: Map<String, OpenFinanceEntityMetadata>,
     val selectedMonthSchedules: List<PaymentScheduleItem>,
     val recentCardLookupExpenses: List<Expense>,

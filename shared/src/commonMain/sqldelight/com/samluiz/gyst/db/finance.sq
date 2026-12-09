@@ -135,6 +135,23 @@ CREATE INDEX IF NOT EXISTS idx_planned_expense_credit_card
 ON planned_expense(credit_card_id)
 WHERE credit_card_id IS NOT NULL;
 
+CREATE TABLE planned_income (
+    id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL CHECK(amount_cents >= 0),
+    recurring_monthly INTEGER NOT NULL DEFAULT 0 CHECK(recurring_monthly IN (0, 1)),
+    expected_day INTEGER NOT NULL CHECK(expected_day >= 1 AND expected_day <= 31),
+    start_year_month TEXT NOT NULL,
+    end_year_month TEXT,
+    received_year_months TEXT NOT NULL DEFAULT '',
+    note TEXT,
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_planned_income_active
+ON planned_income(active, start_year_month);
+
 CREATE TABLE payment_schedule_item (
     id TEXT NOT NULL PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -847,6 +864,40 @@ SELECT * FROM planned_expense WHERE active = 1 ORDER BY due_date ASC, name ASC;
 
 deleteAllPlannedExpenses:
 DELETE FROM planned_expense;
+
+upsertPlannedIncome {
+UPDATE planned_income
+SET name = ?,
+    amount_cents = ?,
+    recurring_monthly = ?,
+    expected_day = ?,
+    start_year_month = ?,
+    end_year_month = ?,
+    received_year_months = ?,
+    note = ?,
+    active = ?
+WHERE id = ?;
+
+INSERT OR IGNORE INTO planned_income(
+    id, name, amount_cents, recurring_monthly, expected_day, start_year_month, end_year_month, received_year_months, note, active, created_at
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+}
+
+deletePlannedIncome:
+DELETE FROM planned_income WHERE id = ?;
+
+selectPlannedIncomeById:
+SELECT * FROM planned_income WHERE id = ? LIMIT 1;
+
+selectAllPlannedIncomes:
+SELECT * FROM planned_income ORDER BY recurring_monthly DESC, expected_day ASC, name ASC;
+
+selectActivePlannedIncomes:
+SELECT * FROM planned_income WHERE active = 1 ORDER BY recurring_monthly DESC, expected_day ASC, name ASC;
+
+deleteAllPlannedIncomes:
+DELETE FROM planned_income;
 
 upsertScheduleItem {
 UPDATE payment_schedule_item

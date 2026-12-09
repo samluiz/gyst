@@ -411,6 +411,7 @@ fun GystRoot() {
                                                             navigator.selectTab(MainTab.PLANNING)
                                                             navigator.selectPlanningSection(PlanningSection.GOALS)
                                                         },
+                                                        onAddPlannedIncome = store::addPlannedIncome,
                                                     )
                                                 MainTab.EXPENSES ->
                                                     DespesasTab(
@@ -427,6 +428,10 @@ fun GystRoot() {
                                                         onAddIncomeEntry = store::addIncomeEntry,
                                                         onUpdateIncomeEntry = store::updateIncomeEntry,
                                                         onDeleteIncomeEntry = store::deleteIncomeEntry,
+                                                        onAddPlannedIncome = store::addPlannedIncome,
+                                                        onUpdatePlannedIncome = store::updatePlannedIncome,
+                                                        onMarkPlannedIncomeReceived = store::markPlannedIncomeReceived,
+                                                        onDeletePlannedIncome = store::deletePlannedIncome,
                                                         onAddCreditCard = store::addCreditCard,
                                                         onAddCategory = store::addCategory,
                                                         onUpdateCategory = store::updateCategoryName,
