@@ -61,3 +61,19 @@ All graphics follow Google Play dimensions & safe zones:
 - [ ] Complete Play Console declarations: **Data Safety**, **Financial Features**, **App Access** (no login required), **Content Rating (IARC)**, **Target Audience (13+)**, and **No Ads**.
 - [ ] Set Privacy Policy URL to `https://gyst.samluiz.com/legal/privacy-policy.html` and Support Email to `saursdev@gmail.com`.
 - [ ] Verify the Google Cloud OAuth consent screen (`drive.appdata` & `spreadsheets` scopes) with `saursdev@gmail.com` and `https://gyst.samluiz.com/legal/privacy-policy.html`.
+
+## 9. Automated Deploy to Google Play (GitHub Actions)
+After the **first manual `.aab` upload** creates the app in the Saurs Play Console:
+1. In **Google Cloud Console**, enable **Google Play Android Developer API** (`androidpublisher.googleapis.com`).
+2. Create a Service Account (e.g. `gyst-play-deployer`) and generate a JSON key.
+3. In **Google Play Console (Saurs)** → *Users and permissions* → *Invite new users*, invite the Service Account email with permission to **Manage production releases** and **Manage testing track releases** for **Gyst**.
+4. In GitHub repo *Settings → Secrets and variables → Actions*, add the secret `PLAY_STORE_SERVICE_ACCOUNT_JSON` with the full contents of the JSON key.
+5. Dispatch future releases with automatic Play Store upload:
+   ```bash
+   gh workflow run ci-cd-release.yml --ref v3.19.1 \
+     -f skip_quality_gate=true \
+     -f build_android=true \
+     -f publish_play_store=true \
+     -f play_track=internal \
+     -f play_status=completed
+   ```

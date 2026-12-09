@@ -33,6 +33,29 @@ on:
         required: true
         default: false
         type: boolean
+      publish_play_store:
+        description: "Upload AAB to Google Play Console"
+        required: true
+        default: false
+        type: boolean
+      play_track:
+        description: "Google Play release track"
+        required: true
+        default: internal
+        type: choice
+        options:
+          - internal
+          - alpha
+          - beta
+          - production
+      play_status:
+        description: "Google Play release status (use draft until first Play Console review passes)"
+        required: true
+        default: completed
+        type: choice
+        options:
+          - completed
+          - draft
 
 permissions:
   contents: write
@@ -681,3 +704,34 @@ jobs:
             release-assets/**/*.AppImage
             release-assets/**/*.dmg
             release-assets/**/*.ipa
+
+  publish_play_store:
+    name: Publish to Google Play
+    runs-on: ubuntu-latest
+    needs: [validate_release_ref, build_release_android]
+    if: ${{ github.event.inputs.publish_play_store == 'true' && github.event.inputs.build_android == 'true' }}
+    steps:
+      - name: Verify Play Store service account secret
+        env:
+          PLAY_SA_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$PLAY_SA_JSON" ]; then
+            echo "::error::Secret PLAY_STORE_SERVICE_ACCOUNT_JSON is not configured. See docs/play-store-release-guide.md."
+            exit 1
+          fi
+
+      - name: Download Android AAB artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: play-assets
+
+      - name: Upload AAB to Google Play Console
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+          packageName: com.samluiz.gyst
+          releaseFiles: play-assets/gyst-*-play.aab
+          track: ${{ github.event.inputs.play_track || 'internal' }}
+          status: ${{ github.event.inputs.play_status || 'completed' }}
+          releaseName: ${{ github.ref_name }}
