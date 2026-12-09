@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -76,126 +75,125 @@ internal fun ConnectAiMcpGuideDialog(
             }
         }
 
-    AlertDialog(
+    AppDialog(
+        title = mcp.dialogTitle,
+        onClose = onDismiss,
+        closeLabel = s.close,
         onDismissRequest = onDismiss,
-        title = {
+        maxWidth = 460.dp,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Text(
-                text = mcp.dialogTitle,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                text = mcp.dialogIntro,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        },
-        text = {
+
+            McpGuideStep(title = mcp.step1Title, body = mcp.step1Body)
+            McpGuideStep(title = mcp.step2Title, body = mcp.step2Body)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CompactPrimaryButton(
+                    text = "Stdio (Local)",
+                    compact = true,
+                    subtle = httpMode,
+                    squared = true,
+                    onClick = {
+                        httpMode = false
+                        copied = false
+                    },
+                )
+                CompactPrimaryButton(
+                    text = "Streamable HTTP",
+                    compact = true,
+                    subtle = !httpMode,
+                    squared = true,
+                    onClick = {
+                        httpMode = true
+                        copied = false
+                    },
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = mcp.readOnlyToggleLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = readOnly,
+                    onCheckedChange = {
+                        readOnly = it
+                        copied = false
+                    },
+                    modifier = Modifier.scale(0.82f),
+                    colors = appSwitchColors(),
+                )
+            }
+
             Column(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 480.dp)
-                        .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .background(
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            RoundedCornerShape(8.dp),
+                        )
+                        .border(1.dp, palette.hairline, RoundedCornerShape(8.dp))
+                        .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = mcp.dialogIntro,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = configSnippet,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
-
-                McpGuideStep(title = mcp.step1Title, body = mcp.step1Body)
-                McpGuideStep(title = mcp.step2Title, body = mcp.step2Body)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CompactPrimaryButton(
-                        text = "Stdio (Local)",
-                        compact = true,
-                        subtle = httpMode,
-                        squared = true,
-                        onClick = {
-                            httpMode = false
-                            copied = false
-                        },
-                    )
-                    CompactPrimaryButton(
-                        text = "Streamable HTTP",
-                        compact = true,
-                        subtle = !httpMode,
-                        squared = true,
-                        onClick = {
-                            httpMode = true
-                            copied = false
-                        },
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = mcp.readOnlyToggleLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Switch(
-                        checked = readOnly,
-                        onCheckedChange = {
-                            readOnly = it
-                            copied = false
-                        },
-                        modifier = Modifier.scale(0.82f),
-                        colors = appSwitchColors(),
-                    )
-                }
-
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                            .border(1.dp, palette.hairline, RoundedCornerShape(8.dp))
-                            .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = configSnippet,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    CompactPrimaryButton(
-                        text = if (copied) mcp.copiedFeedback else mcp.copyConfigButton,
-                        compact = true,
-                        subtle = copied,
-                        squared = true,
-                        onClick = {
-                            clipboard.setText(AnnotatedString(configSnippet))
-                            copied = true
-                        },
-                    )
-                }
-
-                McpGuideStep(title = mcp.step3Title, body = mcp.step3Body)
-                McpGuideStep(title = mcp.capabilitiesTitle, body = mcp.capabilitiesBody)
-
-                Text(
-                    text = mcp.mobileSyncNote,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                CompactPrimaryButton(
+                    text = if (copied) mcp.copiedFeedback else mcp.copyConfigButton,
+                    compact = true,
+                    subtle = copied,
+                    squared = true,
+                    onClick = {
+                        clipboard.setText(AnnotatedString(configSnippet))
+                        copied = true
+                    },
                 )
             }
-        },
-        confirmButton = {
-            CompactPrimaryButton(
-                text = s.close,
-                compact = true,
-                squared = true,
-                onClick = onDismiss,
+
+            McpGuideStep(title = mcp.step3Title, body = mcp.step3Body)
+            McpGuideStep(title = mcp.capabilitiesTitle, body = mcp.capabilitiesBody)
+
+            Text(
+                text = mcp.mobileSyncNote,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        },
-    )
+        }
+        CompactPrimaryButton(
+            text = s.close,
+            compact = true,
+            subtle = true,
+            squared = true,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onDismiss,
+        )
+    }
 }
 
 @Composable

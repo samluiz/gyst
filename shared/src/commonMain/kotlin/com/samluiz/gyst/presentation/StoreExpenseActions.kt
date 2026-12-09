@@ -103,19 +103,26 @@ internal class StoreExpenseActions(
         val monthlyAmountCents = installmentAmountAt(draft.amountCents, safeInstallments, 0)
         val start = getState().currentMonth
         val end = start.plusMonths(safeInstallments - 1)
+        val resolvedCardId = draft.creditCardId?.takeIf(String::isNotBlank)
+        val linkedCardDueDay =
+            resolvedCardId?.let { cardId ->
+                getState().creditCards.firstOrNull { it.id == cardId }?.dueDay
+            } ?: 1
         createInstallmentPlanUseCase(
-            InstallmentPlan(
-                id = id("inst"),
-                name = safeName,
-                totalInstallments = safeInstallments,
-                totalAmountCents = draft.amountCents,
-                monthlyAmountCents = monthlyAmountCents,
-                startYearMonth = start,
-                endYearMonth = end,
-                categoryId = draft.categoryId,
-                active = true,
-                creditCardId = draft.creditCardId?.takeIf(String::isNotBlank),
-            ),
+            plan =
+                InstallmentPlan(
+                    id = id("inst"),
+                    name = safeName,
+                    totalInstallments = safeInstallments,
+                    totalAmountCents = draft.amountCents,
+                    monthlyAmountCents = monthlyAmountCents,
+                    startYearMonth = start,
+                    endYearMonth = end,
+                    categoryId = draft.categoryId,
+                    active = true,
+                    creditCardId = resolvedCardId,
+                ),
+            dueDayOfMonth = linkedCardDueDay,
         )
         refresh(false)
     }
@@ -267,19 +274,26 @@ internal class StoreExpenseActions(
         val start = current.startYearMonth
         val monthStart = LocalDate(currentMonth.year, currentMonth.month, 1)
         scheduleRepository.deleteByRefAndKindFromDate(installmentId, ScheduleKind.INSTALLMENT, monthStart)
+        val resolvedCardId = creditCardId?.takeIf(String::isNotBlank)
+        val linkedCardDueDay =
+            resolvedCardId?.let { cardId ->
+                getState().creditCards.firstOrNull { it.id == cardId }?.dueDay
+            } ?: 1
         createInstallmentPlanUseCase(
-            InstallmentPlan(
-                id = installmentId,
-                name = safeName,
-                totalInstallments = safeInstallments,
-                totalAmountCents = amountCents,
-                monthlyAmountCents = monthlyAmountCents,
-                startYearMonth = start,
-                endYearMonth = start.plusMonths(safeInstallments - 1),
-                categoryId = categoryId,
-                active = true,
-                creditCardId = creditCardId?.takeIf(String::isNotBlank),
-            ),
+            plan =
+                InstallmentPlan(
+                    id = installmentId,
+                    name = safeName,
+                    totalInstallments = safeInstallments,
+                    totalAmountCents = amountCents,
+                    monthlyAmountCents = monthlyAmountCents,
+                    startYearMonth = start,
+                    endYearMonth = start.plusMonths(safeInstallments - 1),
+                    categoryId = categoryId,
+                    active = true,
+                    creditCardId = resolvedCardId,
+                ),
+            dueDayOfMonth = linkedCardDueDay,
         )
         refresh(false)
     }

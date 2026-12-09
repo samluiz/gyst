@@ -356,7 +356,10 @@ class CreateInstallmentPlanUseCase(
     private val installmentRepository: InstallmentRepository,
     private val scheduleRepository: ScheduleRepository,
 ) {
-    suspend operator fun invoke(plan: InstallmentPlan) {
+    suspend operator fun invoke(
+        plan: InstallmentPlan,
+        dueDayOfMonth: Int = 1,
+    ) {
         requireNonNegative(plan.totalAmountCents)
         require(plan.totalInstallments > 0)
 
@@ -364,7 +367,8 @@ class CreateInstallmentPlanUseCase(
 
         repeat(plan.totalInstallments) { index ->
             val month = plan.startYearMonth.plusMonths(index)
-            val due = LocalDate(month.year, month.month, 1)
+            val safeDay = dueDayOfMonth.coerceIn(1, monthBounds(month).second.day)
+            val due = LocalDate(month.year, month.month, safeDay)
             val existing = scheduleRepository.findByRefAndDate(plan.id, due)
             if (existing == null) {
                 scheduleRepository.upsert(
