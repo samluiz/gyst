@@ -1,0 +1,106 @@
+package com.samluiz.gyst.data.advisor
+
+import com.samluiz.gyst.domain.model.YearMonth
+import com.samluiz.gyst.domain.service.AdvisorActionProposal
+import com.samluiz.gyst.domain.service.deriveAutoConversationTitle
+import com.samluiz.gyst.domain.service.parseAdvisorMessage
+import kotlinx.datetime.LocalDate
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+class AdvisorActionProposalTest {
+    @Test
+    fun parsesAllSupportedActionBlocksAndStripsFenceFromMarkdown() {
+        val raw =
+            """
+            Perfeito! Preparei o lançamento do seu 13º salário e a meta de viagem:
+
+            ```gyst-action
+            {"type":"add_planned_income","name":"13º Salário","amount":4000.0,"recurring_monthly":false,"expected_day":20,"start_month":"2026-12"}
+            ```
+
+            ```gyst-action
+            {"type":"create_savings_goal","name":"Viagem Japão","target_amount":18000.0,"target_month":"2027-12","monthly_allocation_percent":12}
+            ```
+            """.trimIndent()
+
+        val parsed = parseAdvisorMessage(raw, fallbackMonth = YearMonth(2026, 12))
+        assertFalse(parsed.hasPendingActionBlock)
+        assertFalse(parsed.markdownContent.contains("gyst-action"))
+        assertTrue(parsed.markdownContent.contains("13º salário"))
+        assertEquals(2, parsed.actions.size)
+
+        val income = assertIs<AdvisorActionProposal.AddPlannedIncome>(parsed.actions[0])
+        assertEquals("13º Salário", income.name)
+        assertEquals(400_000L, income.amountCents)
+        assertFalse(income.recurringMonthly)
+        assertEquals(20, income.expectedDay)
+        assertEquals(YearMonth(2026, 12), income.startYearMonth)
+
+        val goal = assertIs<AdvisorActionProposal.CreateSavingsGoal>(parsed.actions[1])
+        assertEquals("Viagem Japão", goal.name)
+        assertEquals(1_800_000L, goal.targetCents)
+        assertEquals(YearMonth(2027, 12), goal.targetMonth)
+        assertEquals(1200, goal.monthlyAllocationPercentBps)
+    }
+
+    @Test
+    fun hidesIncompleteActionFenceWhileStreaming() {
+        val streaming =
+            """
+            Vou agendar seu IPVA para janeiro.
+
+            ```gyst-action
+            {"type":"add_planned_expense","name":"IPVA
+            """.trimIndent()
+
+        val parsed = parseAdvisorMessage(streaming, fallbackMonth = YearMonth(2026, 12))
+        assertTrue(parsed.hasPendingActionBlock)
+        assertTrue(parsed.actions.isEmpty())
+        assertEquals("Vou agendar seu IPVA para janeiro.", parsed.markdownContent)
+    }
+
+    @Test
+    fun ignoresMalformedJsonGracefullyAndParsesExpenseAndInstallment() {
+        val raw =
+            """
+            Aqui está o plano:
+
+            ```gyst-action
+            {not valid json}
+            ```
+
+            ```gyst-action
+            {"type":"add_planned_expense","name":"IPVA","amount":1250.5,"due_date":"2027-01-15","category":"Transporte"}
+            ```
+
+            ```gyst-action
+            {"type":"add_installment","name":"Notebook","total_amount":4500.0,"total_installments":10,"category":"Compras"}
+            ```
+            """.trimIndent()
+
+        val parsed = parseAdvisorMessage(raw, fallbackMonth = YearMonth(2026, 12))
+        assertEquals(2, parsed.actions.size)
+        val expense = assertIs<AdvisorActionProposal.AddPlannedExpense>(parsed.actions[0])
+        assertEquals(125_050L, expense.amountCents)
+        assertEquals(LocalDate(2027, 1, 15), expense.dueDate)
+        val installment = assertIs<AdvisorActionProposal.AddInstallment>(parsed.actions[1])
+        assertEquals(450_000L, installment.totalAmountCents)
+        assertEquals(10, installment.totalInstallments)
+    }
+
+    @Test
+    fun derivesCleanAutoConversationTitle() {
+        assertEquals(
+            "Posso parcelar um notebook de R$ 4.500?",
+            deriveAutoConversationTitle("  Posso parcelar um notebook de R$ 4.500?\n"),
+        )
+        val longPrompt = "Analise minha previsão dos próximos 12 meses: onde estão os meses de maior risco?"
+        val title = deriveAutoConversationTitle(longPrompt)
+        assertTrue(title.length <= 43)
+        assertTrue(title.endsWith("…"))
+    }
+}

@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoGraph
 import androidx.compose.material.icons.filled.CreditCardOff
 import androidx.compose.material.icons.filled.Edit
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.domain.model.GoalCategory
 import com.samluiz.gyst.domain.model.ReserveKind
 import com.samluiz.gyst.domain.model.YearMonth
+import com.samluiz.gyst.domain.service.AdvisorActionProposal
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.usecase.DetectedRecurringBill
 import com.samluiz.gyst.domain.usecase.ReplanResult
@@ -86,6 +88,8 @@ internal fun PlanningTab(
     onRetryAdvisorMessage: (String, String) -> Unit,
     onCancelAdvisorResponse: () -> Unit,
     onDisconnectAdvisor: () -> Unit,
+    onSwitchAdvisorProfile: (String) -> Unit = {},
+    onApplyAdvisorAction: (AdvisorActionProposal) -> Unit = {},
     onSaveReserve: (String?, String, ReserveKind, Long, String?, String?, String?) -> Unit = { _, _, _, _, _, _, _ -> },
     onLinkReserveToGoal: (String, String?) -> Unit = { _, _ -> },
     onDeleteReserve: (String) -> Unit = {},
@@ -122,6 +126,12 @@ internal fun PlanningTab(
                         onAcceptDetectedRecurringBill = onAcceptDetectedRecurringBill,
                         onDismissDetectedRecurringBill = onDismissDetectedRecurringBill,
                         onSetVariableBudgetTarget = onSetVariableBudgetTarget,
+                        onAskAdvisor = { prompt ->
+                            onSelectSection(PlanningSection.ADVISOR)
+                            if (state.advisor.isConfigured) {
+                                onAskAdvisor(prompt, s.languageCode)
+                            }
+                        },
                     )
                 PlanningSection.GOALS ->
                     SavingsGoalsTab(
@@ -150,6 +160,8 @@ internal fun PlanningTab(
                         onRetryMessage = onRetryAdvisorMessage,
                         onCancelResponse = onCancelAdvisorResponse,
                         onDisconnect = onDisconnectAdvisor,
+                        onSwitchProfile = onSwitchAdvisorProfile,
+                        onApplyAction = onApplyAdvisorAction,
                     )
             }
         }
@@ -163,6 +175,7 @@ private fun FuturePlanningTab(
     onAcceptDetectedRecurringBill: (DetectedRecurringBill) -> Unit,
     onDismissDetectedRecurringBill: (String) -> Unit,
     onSetVariableBudgetTarget: (Long?) -> Unit,
+    onAskAdvisor: ((String) -> Unit)? = null,
 ) {
     var activeConceptHelp by remember { mutableStateOf<Pair<FinancialConcept, String?>?>(null) }
     var showVariableCapDialog by remember { mutableStateOf(false) }
@@ -327,13 +340,38 @@ private fun FuturePlanningTab(
             },
             helpContentDescription = s.help.howItWorksA11y,
             headerTrailing = {
-                CompactPrimaryButton(
-                    text = s.v32.variableCapAction,
-                    compact = true,
-                    subtle = !hasCustomVariableCap,
-                    squared = true,
-                    onClick = { showVariableCapDialog = true },
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onAskAdvisor != null) {
+                        IconCompactButton(
+                            onClick = {
+                                val isPt = s.languageCode.equals("pt", ignoreCase = true)
+                                val q =
+                                    if (isPt) {
+                                        "Analise minha previsão dos próximos 12 meses: onde estão os meses de maior risco " +
+                                            "e quando meu caixa fica mais folgado?"
+                                    } else {
+                                        "Analyze my 12-month forecast: which months carry the highest risk " +
+                                            "and when does my cash flow loosen up?"
+                                    }
+                                onAskAdvisor(q)
+                            },
+                            icon = Icons.Default.AutoAwesome,
+                            contentDescription = s.v38.advisorAskAiAction,
+                            compact = true,
+                            subtle = true,
+                        )
+                    }
+                    CompactPrimaryButton(
+                        text = s.v32.variableCapAction,
+                        compact = true,
+                        subtle = !hasCustomVariableCap,
+                        squared = true,
+                        onClick = { showVariableCapDialog = true },
+                    )
+                }
             },
         ) {
             if (hasAnyVariableForecast) {

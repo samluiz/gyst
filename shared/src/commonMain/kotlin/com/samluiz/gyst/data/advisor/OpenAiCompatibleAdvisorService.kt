@@ -31,6 +31,7 @@ import com.samluiz.gyst.domain.service.AiProviderClient
 import com.samluiz.gyst.domain.service.AiProviderException
 import com.samluiz.gyst.domain.service.AiProviderFailureCode
 import com.samluiz.gyst.domain.service.DEFAULT_ADVISOR_PROFILE_ID
+import com.samluiz.gyst.domain.service.deriveAutoConversationTitle
 import com.samluiz.gyst.domain.usecase.id
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
@@ -151,6 +152,40 @@ class OpenAiCompatibleAdvisorService(
         }
     }
 
+    override suspend fun switchProfile(profileId: String) {
+        val profile =
+            mutableState.value.providerProfiles.firstOrNull { it.id == profileId }
+                ?: providerProfileRepository?.get(profileId)
+                ?: return
+        val preset = AdvisorProviderPreset.entries.firstOrNull { it.config?.providerId == profile.providerId }
+        val apiFormat =
+            when {
+                profile.apiFormat.equals("RESPONSES", ignoreCase = true) -> AdvisorApiFormat.RESPONSES
+                preset?.config?.apiFormat != null -> preset.config.apiFormat
+                else -> AdvisorApiFormat.CHAT_COMPLETIONS
+            }
+        val caps =
+            buildSet {
+                add(AiCapability.TEXT_GENERATION)
+                if (profile.capabilities.streaming) add(AiCapability.STREAMING)
+                if (profile.capabilities.visionInput) add(AiCapability.VISION_INPUT)
+                if (profile.capabilities.structuredOutput) add(AiCapability.STRUCTURED_OUTPUT)
+                if (profile.capabilities.toolCalling) add(AiCapability.TOOL_CALLING)
+            }
+        configure(
+            config =
+                AdvisorConfig(
+                    baseUrl = profile.baseUrl,
+                    model = profile.model,
+                    apiFormat = apiFormat,
+                    providerId = profile.providerId,
+                    profileId = profile.id,
+                    capabilities = caps,
+                ),
+            apiKey = null,
+        )
+    }
+
     override suspend fun ask(
         prompt: String,
         context: AdvisorFinancialContext,
@@ -167,6 +202,19 @@ class OpenAiCompatibleAdvisorService(
         }
         val conversationId = snapshot.selectedConversationId ?: createConversation()
         if (conversationId.isBlank()) return
+        val existingConversation = mutableState.value.conversations.firstOrNull { it.id == conversationId }
+        if (existingConversation?.title.isNullOrBlank()) {
+            val autoTitle = deriveAutoConversationTitle(question)
+            if (autoTitle.isNotBlank()) {
+                runCatching {
+                    conversationRepository?.rename(
+                        id = conversationId,
+                        title = autoTitle,
+                        updatedAt = Clock.System.now(),
+                    )
+                }
+            }
+        }
         val config = mutableState.value.config
         val now = Clock.System.now()
         mutableState.update { it.copy(isLoading = true, lastError = null) }

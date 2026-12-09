@@ -8,6 +8,8 @@ import com.samluiz.gyst.domain.service.AdvisorCommitmentContext
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.service.AdvisorExpenseContext
 import com.samluiz.gyst.domain.service.AdvisorGoalContext
+import com.samluiz.gyst.domain.service.AdvisorPlannedExpenseContext
+import com.samluiz.gyst.domain.service.AdvisorPlannedIncomeContext
 import com.samluiz.gyst.domain.service.AdvisorReserveContext
 import com.samluiz.gyst.domain.service.AdvisorService
 
@@ -20,6 +22,10 @@ internal class StoreAdvisorActions(
         apiKey: String?,
     ) {
         advisorService.configure(config, apiKey)
+    }
+
+    suspend fun switchProfile(profileId: String) {
+        advisorService.switchProfile(profileId)
     }
 
     suspend fun ask(
@@ -191,6 +197,36 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
                     creditLimitCents = bill.creditLimitCents,
                 )
             }
+    val cardsById = creditCards.associateBy { it.id }
+    val plannedIncomeContexts =
+        plannedIncomes
+            .filter { it.appliesToMonth(currentMonth) }
+            .sortedByDescending { it.amountCents }
+            .map { item ->
+                AdvisorPlannedIncomeContext(
+                    name = item.name,
+                    amountCents = item.amountCents,
+                    recurringMonthly = item.recurringMonthly,
+                    expectedDay = item.expectedDay,
+                    startYearMonth = item.startYearMonth,
+                    endYearMonth = item.endYearMonth,
+                    receivedThisMonth = item.isReceivedForMonth(currentMonth),
+                )
+            }
+    val plannedExpenseContexts =
+        plannedExpenses
+            .filter { it.active }
+            .sortedByDescending { it.amountCents }
+            .take(15)
+            .map { item ->
+                AdvisorPlannedExpenseContext(
+                    name = item.name,
+                    amountCents = item.amountCents,
+                    dueDate = item.dueDate.toString(),
+                    categoryName = categoriesById[item.categoryId]?.name.orEmpty().ifBlank { "Outros" },
+                    cardName = item.creditCardId?.let { cardsById[it]?.name },
+                )
+            }
     return com.samluiz.gyst.domain.service.AdvisorFinancialContext(
         month = currentMonth,
         summary = summary,
@@ -213,5 +249,7 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
         reserves = reserveContexts,
         goals = goalContexts,
         openCardBills = cardBillContexts,
+        plannedIncomes = plannedIncomeContexts,
+        plannedExpenses = plannedExpenseContexts,
     )
 }

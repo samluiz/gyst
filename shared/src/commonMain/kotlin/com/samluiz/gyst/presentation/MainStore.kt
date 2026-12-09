@@ -989,6 +989,70 @@ class MainStore(
         scope.launchSafely(serialized = false) { advisorActions.configure(config, apiKey) }
     }
 
+    fun switchAdvisorProfile(profileId: String) {
+        scope.launchSafely(serialized = false) { advisorActions.switchProfile(profileId) }
+    }
+
+    fun applyAdvisorAction(proposal: com.samluiz.gyst.domain.service.AdvisorActionProposal) {
+        when (proposal) {
+            is com.samluiz.gyst.domain.service.AdvisorActionProposal.AddPlannedIncome ->
+                addPlannedIncome(
+                    name = proposal.name,
+                    amountCents = proposal.amountCents,
+                    recurringMonthly = proposal.recurringMonthly,
+                    expectedDay = proposal.expectedDay,
+                    startYearMonth = proposal.startYearMonth,
+                    endYearMonth = proposal.endYearMonth,
+                    note = proposal.note,
+                )
+            is com.samluiz.gyst.domain.service.AdvisorActionProposal.AddPlannedExpense -> {
+                val categories = _state.value.categories
+                val matchedCatId =
+                    proposal.categoryName?.let { target ->
+                        categories.firstOrNull { it.name.equals(target, ignoreCase = true) }?.id
+                            ?: categories.firstOrNull { it.name.contains(target, ignoreCase = true) }?.id
+                    } ?: categories.firstOrNull()?.id.orEmpty()
+                if (matchedCatId.isNotBlank()) {
+                    addPlannedExpense(
+                        name = proposal.name,
+                        amountCents = proposal.amountCents,
+                        dueDate = proposal.dueDate,
+                        categoryId = matchedCatId,
+                        note = proposal.note,
+                        creditCardId = null,
+                    )
+                }
+            }
+            is com.samluiz.gyst.domain.service.AdvisorActionProposal.CreateSavingsGoal ->
+                saveGoal(
+                    existingId = null,
+                    name = proposal.name,
+                    category = com.samluiz.gyst.domain.model.GoalCategory.CUSTOM,
+                    targetAmountCents = proposal.targetCents,
+                    allocatedCents = 0L,
+                    monthlyAllocationPercentBps = proposal.monthlyAllocationPercentBps,
+                    targetMonth = proposal.targetMonth,
+                )
+            is com.samluiz.gyst.domain.service.AdvisorActionProposal.AddInstallment -> {
+                val categories = _state.value.categories
+                val matchedCatId =
+                    proposal.categoryName?.let { target ->
+                        categories.firstOrNull { it.name.equals(target, ignoreCase = true) }?.id
+                            ?: categories.firstOrNull { it.name.contains(target, ignoreCase = true) }?.id
+                    } ?: categories.firstOrNull()?.id.orEmpty()
+                if (matchedCatId.isNotBlank()) {
+                    addInstallment(
+                        name = proposal.name,
+                        amountCents = proposal.totalAmountCents,
+                        totalInstallments = proposal.totalInstallments,
+                        categoryId = matchedCatId,
+                        creditCardId = null,
+                    )
+                }
+            }
+        }
+    }
+
     fun askAdvisor(
         prompt: String,
         languageCode: String,

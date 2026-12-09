@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
@@ -73,6 +74,7 @@ internal fun ResumoTab(
     onSetCardBillPartial: (String, YearMonth, Long?) -> Unit = { _, _, _ -> },
     onOpenGoals: () -> Unit = {},
     onAddPlannedIncome: (String, Long, Boolean, Int, YearMonth, YearMonth?, String?) -> Unit = { _, _, _, _, _, _, _ -> },
+    onAskAdvisor: ((String) -> Unit)? = null,
 ) {
     val summary = state.summary
     var showAddPlannedIncomeDialog by remember(state.currentMonth) { mutableStateOf(false) }
@@ -427,6 +429,7 @@ internal fun ResumoTab(
                             s = s,
                             points = burnPoints,
                             onOpenReplan = onOpenReplan,
+                            onAskAdvisor = onAskAdvisor,
                             onHelpClick = {
                                 activeConceptHelp =
                                     FinancialConcept.SPENDING_PACE to
@@ -660,6 +663,7 @@ private fun BurnPaceSection(
     s: AppStrings,
     points: List<DailyBurnPoint>,
     onOpenReplan: () -> Unit,
+    onAskAdvisor: ((String) -> Unit)? = null,
     onHelpClick: (() -> Unit)? = null,
 ) {
     val palette = LocalGystPalette.current
@@ -676,13 +680,38 @@ private fun BurnPaceSection(
         onHelpClick = onHelpClick,
         helpContentDescription = s.help.howItWorksA11y,
         trailing = {
-            if (deltaCents != null && deltaCents > 0L) {
-                CompactPrimaryButton(
-                    text = s.v3.openReplanCta,
-                    compact = true,
-                    subtle = true,
-                    onClick = onOpenReplan,
-                )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onAskAdvisor != null) {
+                    IconCompactButton(
+                        onClick = {
+                            val isPt = s.languageCode.equals("pt", ignoreCase = true)
+                            val q =
+                                if (isPt) {
+                                    "Analise meu ritmo de gastos neste mês: o que está puxando a curva " +
+                                        "e o que devo ajustar até o fim do ciclo?"
+                                } else {
+                                    "Analyze my spending pace this cycle: what is driving the curve " +
+                                        "and what should I adjust before the cycle ends?"
+                                }
+                            onAskAdvisor(q)
+                        },
+                        icon = Icons.Default.AutoAwesome,
+                        contentDescription = s.v38.advisorAskAiAction,
+                        compact = true,
+                        subtle = true,
+                    )
+                }
+                if (deltaCents != null && deltaCents > 0L) {
+                    CompactPrimaryButton(
+                        text = s.v3.openReplanCta,
+                        compact = true,
+                        subtle = true,
+                        onClick = onOpenReplan,
+                    )
+                }
             }
         },
     ) {

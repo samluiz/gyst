@@ -109,6 +109,21 @@ internal object AdvisorPromptBuilder {
                     "closes=\"${bill.closingDate ?: locale.none}\" " +
                     "due=\"${bill.dueDate ?: locale.none}\"$limitAttrs />"
             }.ifBlank { "    <none />" }
+        val plannedIncomesXml =
+            context.plannedIncomes.joinToString("\n") { item ->
+                val kind = if (item.recurringMonthly) "fixed_monthly" else "one_time"
+                val endAttr = item.endYearMonth?.let { " ends=\"${formatMonth(it, locale)}\"" }.orEmpty()
+                "    <planned_income name=\"${xmlEscape(item.name)}\" kind=\"$kind\" " +
+                    "amount=\"${formatMoney(item.amountCents, locale)}\" expected_day=\"${item.expectedDay}\" " +
+                    "received_this_month=\"${item.receivedThisMonth}\"$endAttr />"
+            }.ifBlank { "    <none />" }
+        val plannedExpensesXml =
+            context.plannedExpenses.joinToString("\n") { item ->
+                val cardAttr = item.cardName?.let { " card=\"${xmlEscape(it)}\"" }.orEmpty()
+                "    <planned_expense name=\"${xmlEscape(item.name)}\" " +
+                    "amount=\"${formatMoney(item.amountCents, locale)}\" due=\"${item.dueDate}\" " +
+                    "category=\"${xmlEscape(item.categoryName)}\"$cardAttr />"
+            }.ifBlank { "    <none />" }
         val comparison =
             context.previousMonthComparison?.let { previous ->
                 "  <previous_month date=\"${formatMonth(previous.previousMonth, locale)}\" " +
@@ -172,6 +187,12 @@ internal object AdvisorPromptBuilder {
             appendLine("  <active_commitments>")
             appendLine(commitments)
             appendLine("  </active_commitments>")
+            appendLine("  <planned_incomes>")
+            appendLine(plannedIncomesXml)
+            appendLine("  </planned_incomes>")
+            appendLine("  <planned_expenses>")
+            appendLine(plannedExpensesXml)
+            appendLine("  </planned_expenses>")
             appendLine("  <twelve_month_forecast>")
             appendLine(forecast)
             appendLine("  </twelve_month_forecast>")
@@ -256,6 +277,13 @@ private enum class AdvisorPromptLocale(
 
                 # Forma da resposta
                 Escreva em Markdown simples, com parágrafos curtos e listas apenas quando ajudarem. Evite títulos genéricos como “Padrão geral”, “O que vai bem” ou “Sugestões”.
+
+                # Ações confirmáveis no Gyst (opcional)
+                SOMENTE quando o usuário pedir explicitamente para adicionar, cadastrar, agendar ou criar uma receita prevista, despesa prevista, meta ou parcelamento, inclua ao final da resposta um bloco JSON cercado por ```gyst-action ... ``` para que o app mostre um card de confirmação com um clique. Nunca emita esse bloco em análises gerais ou sem pedido claro do usuário. Formatos aceitos:
+                - Receita prevista: `{"type":"add_planned_income","name":"13º Salário","amount":4000.0,"recurring_monthly":false,"expected_day":20,"start_month":"2026-12"}`
+                - Despesa prevista: `{"type":"add_planned_expense","name":"IPVA","amount":1200.0,"due_date":"2027-01-15","category":"Transporte"}`
+                - Meta financeira: `{"type":"create_savings_goal","name":"Viagem","target_amount":15000.0,"target_month":"2027-12","monthly_allocation_percent":10}`
+                - Parcelamento: `{"type":"add_installment","name":"Notebook","total_amount":4500.0,"total_installments":10,"category":"Compras"}`
                 """.trimIndent()
             ENGLISH ->
                 """
@@ -280,6 +308,13 @@ private enum class AdvisorPromptLocale(
 
                 # Response shape
                 Use simple Markdown, short paragraphs, and lists only when useful. Avoid generic headings such as “Overall Pattern,” “What Is Going Well,” or “Suggestions.”
+
+                # Confirmable Gyst actions (optional)
+                ONLY when the user explicitly asks to add, create, or schedule a planned income, planned expense, savings goal, or installment plan, append a fenced ```gyst-action ... ``` JSON block at the end of your reply so the app renders a 1-click confirmation card. Never emit this block unsolicited. Supported schemas:
+                - Planned income: `{"type":"add_planned_income","name":"Year-end bonus","amount":4000.0,"recurring_monthly":false,"expected_day":20,"start_month":"2026-12"}`
+                - Planned expense: `{"type":"add_planned_expense","name":"Car tax","amount":1200.0,"due_date":"2027-01-15","category":"Transport"}`
+                - Savings goal: `{"type":"create_savings_goal","name":"Trip","target_amount":15000.0,"target_month":"2027-12","monthly_allocation_percent":10}`
+                - Installment: `{"type":"add_installment","name":"Laptop","total_amount":4500.0,"total_installments":10,"category":"Shopping"}`
                 """.trimIndent()
         }
 

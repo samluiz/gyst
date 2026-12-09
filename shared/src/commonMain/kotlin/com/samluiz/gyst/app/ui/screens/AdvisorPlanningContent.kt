@@ -1,38 +1,46 @@
 package com.samluiz.gyst.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -42,14 +50,20 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -58,12 +72,16 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.domain.model.AdvisorConversation
 import com.samluiz.gyst.domain.model.ConversationMessageStatus
+import com.samluiz.gyst.domain.model.ProviderProfile
+import com.samluiz.gyst.domain.model.YearMonth
+import com.samluiz.gyst.domain.service.AdvisorActionProposal
 import com.samluiz.gyst.domain.service.AdvisorApiFormat
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.service.AdvisorFailure
@@ -74,7 +92,10 @@ import com.samluiz.gyst.domain.service.AdvisorProviderPresetId
 import com.samluiz.gyst.domain.service.AdvisorRole
 import com.samluiz.gyst.domain.service.AdvisorState
 import com.samluiz.gyst.domain.service.AiCapability
+import com.samluiz.gyst.domain.service.parseAdvisorMessage
 import com.samluiz.gyst.presentation.MainState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun AdvisorPlanningContent(
@@ -90,6 +111,8 @@ internal fun AdvisorPlanningContent(
     onRetryMessage: (String, String) -> Unit,
     onCancelResponse: () -> Unit,
     onDisconnect: () -> Unit,
+    onSwitchProfile: (String) -> Unit = {},
+    onApplyAction: (AdvisorActionProposal) -> Unit = {},
     autoPromptConfig: Boolean = true,
 ) {
     val advisor = state.advisor
@@ -101,14 +124,18 @@ internal fun AdvisorPlanningContent(
     var pendingConfig by remember { mutableStateOf<AdvisorConfig?>(null) }
     var pendingOpenId by remember { mutableStateOf<String?>(null) }
     var createBaseline by remember { mutableStateOf<Pair<String?, Int>?>(null) }
-    androidx.compose.runtime.LaunchedEffect(advisor.config, advisor.hasApiKey, pendingConfig) {
+    var appliedActionKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var renameTarget by remember { mutableStateOf<AdvisorConversation?>(null) }
+    var deleteTarget by remember { mutableStateOf<AdvisorConversation?>(null) }
+
+    LaunchedEffect(advisor.config, advisor.hasApiKey, pendingConfig) {
         if (advisor.hasApiKey && pendingConfig == advisor.config) {
             pendingConfig = null
             showConfig = false
         }
     }
 
-    androidx.compose.runtime.LaunchedEffect(advisor.selectedConversationId, advisor.conversations.size, pendingOpenId, createBaseline) {
+    LaunchedEffect(advisor.selectedConversationId, advisor.conversations.size, pendingOpenId, createBaseline) {
         val target = pendingOpenId
         if (target != null && advisor.selectedConversationId == target) {
             pendingOpenId = null
@@ -123,45 +150,181 @@ internal fun AdvisorPlanningContent(
         }
     }
 
-    if (showConversationList) {
-        AdvisorConversationList(
-            s = s,
-            conversations = advisor.conversations,
-            selectedConversationId = advisor.selectedConversationId,
-            isLoading = advisor.isConversationListLoading,
-            failure = advisor.lastError,
-            onBack = { showConversationList = false },
-            onCreate = {
-                createBaseline = advisor.selectedConversationId to advisor.conversations.size
-                onCreateConversation(null)
-            },
-            onOpen = { conversationId ->
-                if (advisor.selectedConversationId == conversationId) {
-                    showConversationList = false
-                } else {
-                    pendingOpenId = conversationId
-                    onSelectConversation(conversationId)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 760.dp
+        val palette = LocalGystPalette.current
+        if (isWide) {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Column(
+                    modifier =
+                        Modifier
+                            .width(248.dp)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .border(1.dp, palette.hairline, RoundedCornerShape(14.dp))
+                            .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = s.advisorConversations,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        IconCompactButton(
+                            onClick = { onCreateConversation(null) },
+                            icon = Icons.Default.Add,
+                            contentDescription = s.advisorNewConversation,
+                            compact = true,
+                            subtle = true,
+                            enabled = !advisor.isLoading && !advisor.isOverviewLoading,
+                        )
+                    }
+                    HorizontalDivider(color = palette.hairline)
+                    if (advisor.conversations.isEmpty()) {
+                        Text(
+                            text = s.advisorNoConversationsBody,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            itemsIndexed(advisor.conversations, key = { _, c -> c.id }) { _, conversation ->
+                                ConversationListRow(
+                                    s = s,
+                                    conversation = conversation,
+                                    selected = conversation.id == advisor.selectedConversationId,
+                                    enabled = !advisor.isConversationListLoading,
+                                    onOpen = { onSelectConversation(conversation.id) },
+                                    onRename = { renameTarget = conversation },
+                                    onDelete = { deleteTarget = conversation },
+                                    compact = true,
+                                )
+                            }
+                        }
+                    }
                 }
-            },
-            onRename = onRenameConversation,
-            onDelete = onDeleteConversation,
-        )
-    } else {
-        AdvisorConversationContent(
+                VerticalDivider(color = palette.hairline.copy(alpha = 0.5f))
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    AdvisorConversationContent(
+                        s = s,
+                        state = state,
+                        advisor = advisor,
+                        prompt = prompt,
+                        onPromptChange = { prompt = it },
+                        showConversationsButton = false,
+                        onShowConversations = {},
+                        onCreateConversation = { onCreateConversation(null) },
+                        onShowConfig = { showConfig = true },
+                        onSwitchProfile = onSwitchProfile,
+                        onAsk = {
+                            onAsk(prompt, s.languageCode)
+                            prompt = ""
+                        },
+                        onQuickAsk = { quick ->
+                            onAsk(quick, s.languageCode)
+                        },
+                        onRefreshOverview = { onEnsureOverview(true, s.languageCode) },
+                        onRetryMessage = { onRetryMessage(it, s.languageCode) },
+                        onCancelResponse = onCancelResponse,
+                        appliedActionKeys = appliedActionKeys,
+                        onApplyAction = { proposal ->
+                            appliedActionKeys = appliedActionKeys + proposal.key
+                            onApplyAction(proposal)
+                        },
+                        modifier = Modifier.fillMaxHeight().widthIn(max = 820.dp).fillMaxWidth(),
+                    )
+                }
+            }
+        } else if (showConversationList) {
+            AdvisorConversationList(
+                s = s,
+                conversations = advisor.conversations,
+                selectedConversationId = advisor.selectedConversationId,
+                isLoading = advisor.isConversationListLoading,
+                failure = advisor.lastError,
+                onBack = { showConversationList = false },
+                onCreate = {
+                    createBaseline = advisor.selectedConversationId to advisor.conversations.size
+                    onCreateConversation(null)
+                },
+                onOpen = { conversationId ->
+                    if (advisor.selectedConversationId == conversationId) {
+                        showConversationList = false
+                    } else {
+                        pendingOpenId = conversationId
+                        onSelectConversation(conversationId)
+                    }
+                },
+                onRename = onRenameConversation,
+                onDelete = onDeleteConversation,
+            )
+        } else {
+            AdvisorConversationContent(
+                s = s,
+                state = state,
+                advisor = advisor,
+                prompt = prompt,
+                onPromptChange = { prompt = it },
+                showConversationsButton = true,
+                onShowConversations = { showConversationList = true },
+                onCreateConversation = { onCreateConversation(null) },
+                onShowConfig = { showConfig = true },
+                onSwitchProfile = onSwitchProfile,
+                onAsk = {
+                    onAsk(prompt, s.languageCode)
+                    prompt = ""
+                },
+                onQuickAsk = { quick ->
+                    onAsk(quick, s.languageCode)
+                },
+                onRefreshOverview = { onEnsureOverview(true, s.languageCode) },
+                onRetryMessage = { onRetryMessage(it, s.languageCode) },
+                onCancelResponse = onCancelResponse,
+                appliedActionKeys = appliedActionKeys,
+                onApplyAction = { proposal ->
+                    appliedActionKeys = appliedActionKeys + proposal.key
+                    onApplyAction(proposal)
+                },
+            )
+        }
+    }
+
+    renameTarget?.let { conversation ->
+        RenameConversationDialog(
             s = s,
-            advisor = advisor,
-            prompt = prompt,
-            onPromptChange = { prompt = it },
-            onShowConversations = { showConversationList = true },
-            onCreateConversation = { onCreateConversation(null) },
-            onShowConfig = { showConfig = true },
-            onAsk = {
-                onAsk(prompt, s.languageCode)
-                prompt = ""
+            conversation = conversation,
+            onClose = { renameTarget = null },
+            onRename = { title ->
+                onRenameConversation(conversation.id, title)
+                renameTarget = null
             },
-            onRefreshOverview = { onEnsureOverview(true, s.languageCode) },
-            onRetryMessage = { onRetryMessage(it, s.languageCode) },
-            onCancelResponse = onCancelResponse,
+        )
+    }
+    deleteTarget?.let { conversation ->
+        DeleteConversationDialog(
+            s = s,
+            onClose = { deleteTarget = null },
+            onDelete = {
+                onDeleteConversation(conversation.id)
+                deleteTarget = null
+            },
         )
     }
 
@@ -190,102 +353,164 @@ internal fun AdvisorPlanningContent(
 @Composable
 private fun AdvisorConversationContent(
     s: AppStrings,
+    state: MainState,
     advisor: AdvisorState,
     prompt: String,
     onPromptChange: (String) -> Unit,
+    showConversationsButton: Boolean,
     onShowConversations: () -> Unit,
     onCreateConversation: () -> Unit,
     onShowConfig: () -> Unit,
+    onSwitchProfile: (String) -> Unit,
     onAsk: () -> Unit,
+    onQuickAsk: (String) -> Unit,
     onRefreshOverview: () -> Unit,
     onRetryMessage: (String) -> Unit,
     onCancelResponse: () -> Unit,
+    appliedActionKeys: Set<String>,
+    onApplyAction: (AdvisorActionProposal) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val selectedConversation = advisor.conversations.firstOrNull { it.id == advisor.selectedConversationId }
     val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
     val lastMessage = advisor.messages.lastOrNull()
+    var briefingExpanded by remember(advisor.selectedConversationId) {
+        mutableStateOf(advisor.messages.isEmpty())
+    }
+    val quickPrompts =
+        remember(state.currentMonth, state.categoryDrifts, state.openCardBills, state.installments, s.languageCode) {
+            buildAdvisorQuickPrompts(state, s)
+        }
+    val isNearBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total == 0 || lastVisible >= total - 2
+        }
+    }
 
-    androidx.compose.runtime.LaunchedEffect(
+    LaunchedEffect(
         advisor.selectedConversationId,
         advisor.messages.size,
         lastMessage?.content,
         lastMessage?.status,
     ) {
-        if (listState.layoutInfo.totalItemsCount > 0) {
+        if (isNearBottom && listState.layoutInfo.totalItemsCount > 0) {
             listState.scrollToItem(listState.layoutInfo.totalItemsCount - 1)
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val lastCompletedAssistantId =
+        remember(advisor.messages) {
+            advisor.messages.lastOrNull {
+                it.role == AdvisorRole.ADVISOR && it.status == ConversationMessageStatus.COMPLETED
+            }?.id
+        }
+
+    Column(modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         AdvisorConversationHeader(
             s = s,
             conversation = selectedConversation,
             model = advisor.config.model.takeIf { advisor.isConfigured },
+            activeProfileId = advisor.config.profileId,
+            configuredProfiles = advisor.providerProfiles.filter { it.id in advisor.configuredProfileIds },
             interactionEnabled = !advisor.isLoading && !advisor.isOverviewLoading,
+            showConversationsButton = showConversationsButton,
             onShowConversations = onShowConversations,
             onCreateConversation = onCreateConversation,
+            onSwitchProfile = onSwitchProfile,
             onShowConfig = onShowConfig,
         )
 
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (!advisor.isConfigured) {
-                item(key = "advisor-disconnected") {
-                    PanelCard(
-                        title = s.advisorDisconnectedTitle,
-                        icon = Icons.Default.Key,
-                    ) {
-                        Text(
-                            text = s.advisorDisconnectedBody,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        CompactPrimaryButton(
-                            text = s.advisorConnectCta,
-                            squared = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = onShowConfig,
-                        )
-                    }
-                }
-            }
-            if (advisor.isOverviewLoading || advisor.overview != null) {
-                item(key = "advisor-welcome") {
-                    AdvisorOpeningMessage(
-                        s = s,
-                        advisor = advisor,
-                        onRefresh = onRefreshOverview,
-                    )
-                }
-            }
-            if (advisor.isConfigured && advisor.messages.isEmpty() && !advisor.isLoading) {
-                item(key = "advisor-suggestions") {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        listOf(
-                            s.advisorSuggestionExplain,
-                            s.advisorSuggestionChange,
-                            s.advisorSuggestionPurchase,
-                        ).forEach { suggestion ->
-                            AppToggleChip(selected = false, onClick = { onPromptChange(suggestion) }, text = suggestion)
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (!advisor.isConfigured) {
+                    item(key = "advisor-disconnected") {
+                        PanelCard(
+                            title = s.advisorDisconnectedTitle,
+                            icon = Icons.Default.Key,
+                        ) {
+                            Text(
+                                text = s.advisorDisconnectedBody,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            CompactPrimaryButton(
+                                text = s.advisorConnectCta,
+                                squared = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = onShowConfig,
+                            )
                         }
                     }
                 }
+                if (advisor.isOverviewLoading || advisor.overview != null) {
+                    item(key = "advisor-welcome") {
+                        AdvisorBriefingCard(
+                            s = s,
+                            state = state,
+                            advisor = advisor,
+                            expanded = briefingExpanded,
+                            onToggleExpanded = { briefingExpanded = !briefingExpanded },
+                            onRefresh = onRefreshOverview,
+                        )
+                    }
+                }
+                if (advisor.isConfigured && advisor.messages.isEmpty() && !advisor.isLoading) {
+                    item(key = "advisor-suggestions") {
+                        AdvisorSuggestionChipsRow(
+                            prompts = quickPrompts,
+                            onSelectPrompt = onQuickAsk,
+                        )
+                    }
+                }
+                itemsIndexed(
+                    items = advisor.messages,
+                    key = { index, message -> message.id.ifBlank { "${message.role}-$index" } },
+                ) { _, message ->
+                    AdvisorMessageBubble(
+                        message = message,
+                        currentMonth = state.currentMonth,
+                        s = s,
+                        canRegenerate = !advisor.isLoading && message.id.isNotBlank() && message.id == lastCompletedAssistantId,
+                        onRetry = { onRetryMessage(message.id) },
+                        appliedActionKeys = appliedActionKeys,
+                        onApplyAction = onApplyAction,
+                    )
+                }
             }
-            itemsIndexed(
-                items = advisor.messages,
-                key = { index, message -> message.id.ifBlank { "${message.role}-$index" } },
-            ) { _, message ->
-                AdvisorMessageBubble(
-                    message = message,
-                    s = s,
-                    onRetry = { onRetryMessage(message.id) },
-                )
+
+            if (!isNearBottom && advisor.messages.isNotEmpty()) {
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 6.dp, bottom = 6.dp)
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .border(1.dp, LocalGystPalette.current.hairline, CircleShape)
+                            .clickable {
+                                coroutineScope.launch {
+                                    val lastIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                                    listState.animateScrollToItem(lastIdx)
+                                }
+                            },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ArrowDownward,
+                        contentDescription = s.v38.advisorScrollToBottom,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
         }
 
@@ -297,46 +522,17 @@ private fun AdvisorConversationContent(
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = prompt,
-                onValueChange = onPromptChange,
-                placeholder = { Text(if (advisor.isConfigured) s.advisorAsk else s.advisorAskDisabledPlaceholder) },
-                modifier = Modifier.weight(1f),
-                enabled = advisor.isConfigured && !advisor.isLoading && !advisor.isOverviewLoading,
-                maxLines = 4,
-            )
-            when {
-                !advisor.isConfigured -> {
-                    IconButton(onClick = onShowConfig) {
-                        Icon(
-                            Icons.Default.Key,
-                            contentDescription = s.advisorConnectCta,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-                advisor.isLoading -> {
-                    IconButton(onClick = onCancelResponse) {
-                        Icon(Icons.Default.StopCircle, contentDescription = s.advisorCancelResponse)
-                    }
-                }
-                advisor.isOverviewLoading -> {
-                    CircularProgressIndicator(
-                        modifier = Modifier.padding(12.dp).size(20.dp),
-                        strokeWidth = 2.dp,
-                    )
-                }
-                else -> {
-                    IconButton(
-                        enabled = prompt.isNotBlank(),
-                        onClick = onAsk,
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = s.advisorAsk)
-                    }
-                }
-            }
-        }
+        AdvisorEditorialComposer(
+            s = s,
+            prompt = prompt,
+            onPromptChange = onPromptChange,
+            isConfigured = advisor.isConfigured,
+            isLoading = advisor.isLoading,
+            isOverviewLoading = advisor.isOverviewLoading,
+            onAsk = onAsk,
+            onCancelResponse = onCancelResponse,
+            onShowConfig = onShowConfig,
+        )
     }
 }
 
@@ -345,87 +541,138 @@ private fun AdvisorConversationHeader(
     s: AppStrings,
     conversation: AdvisorConversation?,
     model: String?,
+    activeProfileId: String,
+    configuredProfiles: List<ProviderProfile>,
     interactionEnabled: Boolean,
+    showConversationsButton: Boolean,
     onShowConversations: () -> Unit,
     onCreateConversation: () -> Unit,
+    onSwitchProfile: (String) -> Unit,
     onShowConfig: () -> Unit,
 ) {
+    var modelMenuExpanded by remember { mutableStateOf(false) }
+    val palette = LocalGystPalette.current
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 displayConversationTitle(conversation?.title, s.advisorUntitledConversation),
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            model?.let {
-                Text(
-                    "${s.advisorConfiguredWith} $it",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (model != null) {
+                Box {
+                    Row(
+                        modifier =
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .border(1.dp, palette.hairline, RoundedCornerShape(6.dp))
+                                .clickable(enabled = interactionEnabled) { modelMenuExpanded = true }
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.positive),
+                        )
+                        Text(
+                            text = model,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(
+                            imageVector = Icons.Default.ExpandMore,
+                            contentDescription = s.v38.advisorSwitchModelHint,
+                            modifier = Modifier.size(13.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = modelMenuExpanded,
+                        onDismissRequest = { modelMenuExpanded = false },
+                    ) {
+                        configuredProfiles.forEach { profile ->
+                            val isActive = profile.id == activeProfileId
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "${profile.displayName} • ${profile.model}",
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                },
+                                trailingIcon =
+                                    if (isActive) {
+                                        {
+                                            Icon(
+                                                Icons.Default.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                onClick = {
+                                    modelMenuExpanded = false
+                                    if (!isActive) onSwitchProfile(profile.id)
+                                },
+                            )
+                        }
+                        if (configuredProfiles.isNotEmpty()) {
+                            HorizontalDivider()
+                        }
+                        DropdownMenuItem(
+                            text = { Text(s.v38.advisorConfigureNewModel) },
+                            leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                modelMenuExpanded = false
+                                onShowConfig()
+                            },
+                        )
+                    }
+                }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(enabled = interactionEnabled, onClick = onShowConversations) {
-                Icon(Icons.Default.ChatBubbleOutline, contentDescription = s.advisorManageConversations)
+            if (showConversationsButton) {
+                IconButton(enabled = interactionEnabled, onClick = onShowConversations) {
+                    Icon(
+                        Icons.Default.ChatBubbleOutline,
+                        contentDescription = s.advisorManageConversations,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             IconButton(enabled = interactionEnabled, onClick = onCreateConversation) {
-                Icon(Icons.Default.Add, contentDescription = s.advisorNewConversation)
+                Icon(
+                    Icons.Default.Add,
+                    contentDescription = s.advisorNewConversation,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             IconButton(enabled = interactionEnabled, onClick = onShowConfig) {
                 Icon(
                     if (model != null) Icons.Default.Settings else Icons.Default.Key,
                     contentDescription = s.advisorSetupTitle,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun AdvisorOpeningMessage(
-    s: AppStrings,
-    advisor: AdvisorState,
-    onRefresh: () -> Unit,
-) {
-    val overview = advisor.overview
-    when {
-        advisor.isOverviewLoading -> AdvisorOverviewLoading(s)
-        overview?.status == ConversationMessageStatus.COMPLETED && overview.content.isNotBlank() -> {
-            AdvisorMessageBubble(
-                message = overview,
-                s = s,
-                onRetry = onRefresh,
-                showRetryForFailure = false,
-            )
-        }
-        overview?.status in setOf(ConversationMessageStatus.FAILED, ConversationMessageStatus.CANCELLED) -> {
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(
-                    advisorErrorText(AdvisorFailure(AdvisorFailureCode.REQUEST_FAILED), s),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                CompactPrimaryButton(
-                    text = s.advisorRefreshOverview,
-                    compact = true,
-                    subtle = true,
-                    leadingContent = {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
-                    },
-                    onClick = onRefresh,
-                )
-            }
-        }
-        else -> Unit
     }
 }
 
@@ -576,6 +823,7 @@ private fun ConversationListRow(
     onOpen: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    compact: Boolean = false,
 ) {
     var menuExpanded by remember(conversation.id) { mutableStateOf(false) }
     val title = displayConversationTitle(conversation.title, s.advisorUntitledConversation)
@@ -585,31 +833,40 @@ private fun ConversationListRow(
         } else {
             "${s.advisorOpenConversation}: $title"
         }
+    val rowBg =
+        if (compact && selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+        } else {
+            Color.Transparent
+        }
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .clip(RoundedCornerShape(if (compact) 8.dp else 0.dp))
+                .background(rowBg)
                 .clickable(enabled = enabled, onClick = onOpen)
                 .semantics {
                     this.selected = selected
                     role = Role.Button
                     contentDescription = rowDescription
                 }
-                .padding(vertical = 13.dp, horizontal = 4.dp),
+                .padding(vertical = if (compact) 8.dp else 13.dp, horizontal = if (compact) 8.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
     ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     title,
                     modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyLarge,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (compact && selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (selected) {
+                if (selected && !compact) {
                     Icon(
                         Icons.Default.CheckCircle,
                         contentDescription = null,
@@ -626,9 +883,9 @@ private fun ConversationListRow(
             conversation.lastMessagePreview?.takeIf(String::isNotBlank)?.let { preview ->
                 Text(
                     preview,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = if (compact) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -956,23 +1213,7 @@ private fun CapabilityToggle(
     )
 }
 
-@Composable
-private fun AdvisorOverviewLoading(s: AppStrings) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-        Text(
-            s.advisorPreparingOverview,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-private fun advisorErrorText(
+internal fun advisorErrorText(
     failure: AdvisorFailure,
     s: AppStrings,
 ): String {
@@ -1000,44 +1241,111 @@ private fun advisorErrorText(
 @Composable
 private fun AdvisorMessageBubble(
     message: AdvisorMessage,
+    currentMonth: YearMonth,
     s: AppStrings,
+    canRegenerate: Boolean,
     onRetry: () -> Unit,
+    appliedActionKeys: Set<String>,
+    onApplyAction: (AdvisorActionProposal) -> Unit,
     showRetryForFailure: Boolean = true,
 ) {
     val advisor = message.role == AdvisorRole.ADVISOR
+    val palette = LocalGystPalette.current
+
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    var copied by remember(message.id) { mutableStateOf(false) }
+
+    val parsed =
+        remember(message.content, currentMonth, advisor) {
+            if (advisor) {
+                parseAdvisorMessage(message.content, currentMonth)
+            } else {
+                null
+            }
+        }
+
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (advisor) Arrangement.Start else Arrangement.End) {
         Column(
             modifier =
                 Modifier
-                    .fillMaxWidth(if (advisor) 1f else 0.88f)
-                    .background(
-                        if (advisor) Color.Transparent else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.58f),
-                        RoundedCornerShape(12.dp),
+                    .fillMaxWidth(if (advisor) 1f else 0.84f)
+                    .then(
+                        if (!advisor) {
+                            Modifier
+                                .clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f))
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                    RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp),
+                                )
+                                .padding(horizontal = 13.dp, vertical = 10.dp)
+                        } else {
+                            Modifier.padding(vertical = 2.dp)
+                        },
                     )
-                    .padding(if (advisor) 0.dp else 11.dp)
                     .semantics {
                         if (message.status in setOf(ConversationMessageStatus.PENDING, ConversationMessageStatus.STREAMING)) {
                             liveRegion = LiveRegionMode.Polite
                         }
                     },
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (message.content.isNotBlank()) {
-                if (advisor) {
-                    AdvisorMarkdown(
-                        content = message.content,
-                        textStyle = MaterialTheme.typography.bodyMedium,
+            if (advisor) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GystBrandMark(size = 18.dp)
+                    Text(
+                        text = s.planningAdvisor,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
-                } else {
-                    Text(message.content, style = MaterialTheme.typography.bodyMedium)
+                    message.modelId?.takeIf(String::isNotBlank)?.let { modelId ->
+                        Text(
+                            text = "• $modelId",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
+
+            if (advisor && parsed != null) {
+                if (parsed.markdownContent.isNotBlank()) {
+                    AdvisorMarkdown(
+                        content = parsed.markdownContent,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                parsed.actions.forEach { proposal ->
+                    AdvisorActionProposalCard(
+                        s = s,
+                        proposal = proposal,
+                        applied = proposal.key in appliedActionKeys,
+                        onApply = { onApplyAction(proposal) },
+                    )
+                }
+            } else if (message.content.isNotBlank()) {
+                Text(
+                    text = message.content,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
             when (message.status) {
                 ConversationMessageStatus.PENDING -> {
-                    AdvisorMessageProgress(label = s.advisorMessagePending)
+                    AdvisorPulsingIndicator(label = s.v38.advisorThinkingStatus)
                 }
                 ConversationMessageStatus.STREAMING -> {
-                    AdvisorMessageProgress(label = s.advisorMessageStreaming)
+                    AdvisorPulsingIndicator(label = s.v38.advisorWritingStatus)
                 }
                 ConversationMessageStatus.FAILED,
                 ConversationMessageStatus.CANCELLED,
@@ -1073,23 +1381,67 @@ private fun AdvisorMessageBubble(
                         }
                     }
                 }
-                ConversationMessageStatus.COMPLETED -> Unit
+                ConversationMessageStatus.COMPLETED -> {
+                    if (advisor && parsed != null && parsed.markdownContent.isNotBlank()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            clipboard.setText(AnnotatedString(parsed.markdownContent))
+                                            copied = true
+                                            scope.launch {
+                                                delay(1800)
+                                                copied = false
+                                            }
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                                    contentDescription = s.v38.advisorCopyAction,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = if (copied) palette.positive else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = if (copied) s.v38.advisorCopiedFeedback else s.v38.advisorCopyAction,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (copied) palette.positive else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (canRegenerate) {
+                                Row(
+                                    modifier =
+                                        Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable(onClick = onRetry)
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = s.v38.advisorRegenerateAction,
+                                        modifier = Modifier.size(13.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = s.v38.advisorRegenerateAction,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun AdvisorMessageProgress(label: String) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.5.dp)
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }

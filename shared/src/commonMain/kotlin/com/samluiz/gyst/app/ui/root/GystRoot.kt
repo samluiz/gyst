@@ -412,6 +412,13 @@ fun GystRoot() {
                                                             navigator.selectPlanningSection(PlanningSection.GOALS)
                                                         },
                                                         onAddPlannedIncome = store::addPlannedIncome,
+                                                        onAskAdvisor = { prompt ->
+                                                            navigator.selectTab(MainTab.PLANNING)
+                                                            navigator.selectPlanningSection(PlanningSection.ADVISOR)
+                                                            if (state.advisor.isConfigured) {
+                                                                store.askAdvisor(prompt, s.languageCode)
+                                                            }
+                                                        },
                                                     )
                                                 MainTab.EXPENSES ->
                                                     DespesasTab(
@@ -520,6 +527,8 @@ fun GystRoot() {
                                                         onRetryAdvisorMessage = store::retryAdvisorMessage,
                                                         onCancelAdvisorResponse = store::cancelAdvisorResponse,
                                                         onDisconnectAdvisor = store::disconnectAdvisor,
+                                                        onSwitchAdvisorProfile = store::switchAdvisorProfile,
+                                                        onApplyAdvisorAction = store::applyAdvisorAction,
                                                         onSaveReserve = store::saveManualReserve,
                                                         onLinkReserveToGoal = store::linkReserveToGoal,
                                                         onDeleteReserve = store::deleteReserve,

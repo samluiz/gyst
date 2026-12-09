@@ -112,6 +112,24 @@ data class AdvisorCardBillContext(
     val creditLimitCents: Long? = null,
 )
 
+data class AdvisorPlannedIncomeContext(
+    val name: String,
+    val amountCents: Long,
+    val recurringMonthly: Boolean,
+    val expectedDay: Int,
+    val startYearMonth: YearMonth,
+    val endYearMonth: YearMonth? = null,
+    val receivedThisMonth: Boolean = false,
+)
+
+data class AdvisorPlannedExpenseContext(
+    val name: String,
+    val amountCents: Long,
+    val dueDate: String,
+    val categoryName: String,
+    val cardName: String? = null,
+)
+
 data class AdvisorFinancialContext(
     val month: YearMonth,
     val summary: MonthlySummary?,
@@ -134,6 +152,8 @@ data class AdvisorFinancialContext(
     val reserves: List<AdvisorReserveContext> = emptyList(),
     val goals: List<AdvisorGoalContext> = emptyList(),
     val openCardBills: List<AdvisorCardBillContext> = emptyList(),
+    val plannedIncomes: List<AdvisorPlannedIncomeContext> = emptyList(),
+    val plannedExpenses: List<AdvisorPlannedExpenseContext> = emptyList(),
 )
 
 data class AdvisorState(
@@ -190,6 +210,8 @@ interface AdvisorService {
         config: AdvisorConfig,
         apiKey: String?,
     )
+
+    suspend fun switchProfile(profileId: String) = Unit
 
     suspend fun ask(
         prompt: String,
