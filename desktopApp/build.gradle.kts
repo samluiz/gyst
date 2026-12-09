@@ -47,7 +47,7 @@ compose.desktop {
                 "jdk.httpserver",
             )
             linux {
-                iconFile.set(rootProject.file("docs/assets/favicon/favicon-512x512.png"))
+                iconFile.set(rootProject.file("desktopApp/src/desktopMain/resources/app_icon.png"))
             }
             windows {
                 iconFile.set(rootProject.file("docs/assets/favicon/favicon.ico"))

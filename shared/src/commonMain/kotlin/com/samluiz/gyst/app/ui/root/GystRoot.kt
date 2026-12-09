@@ -865,17 +865,19 @@ internal fun SideNavRail(
             }
         } else {
             NavigationRail(
-                modifier = Modifier.fillMaxHeight().padding(vertical = 8.dp),
+                modifier = Modifier.fillMaxHeight(),
                 containerColor = MaterialTheme.colorScheme.surface,
                 header =
                     if (canToggle) {
                         {
-                            IconCompactButton(
-                                onClick = onToggleExpanded,
-                                icon = Icons.Default.ChevronRight,
-                                contentDescription = "Expand sidebar",
-                                compact = true,
-                            )
+                            Box(modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)) {
+                                IconCompactButton(
+                                    onClick = onToggleExpanded,
+                                    icon = Icons.Default.ChevronRight,
+                                    contentDescription = "Expand sidebar",
+                                    compact = true,
+                                )
+                            }
                         }
                     } else {
                         null

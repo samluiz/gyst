@@ -6,10 +6,13 @@ import com.samluiz.gyst.data.repository.DatabaseHolder
 import com.samluiz.gyst.data.repository.SqlCategoryRepository
 import com.samluiz.gyst.data.repository.SqlCreditCardRepository
 import com.samluiz.gyst.data.repository.SqlDriverFactory
+import com.samluiz.gyst.data.repository.SqlSettingsRepository
 import com.samluiz.gyst.db.GystDatabase
+import com.samluiz.gyst.domain.model.BudgetCycleMode
 import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.CategoryType
 import com.samluiz.gyst.domain.model.CreditCard
+import com.samluiz.gyst.domain.model.FinanceSettingKeys
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
@@ -214,6 +217,35 @@ class McpStdioServerTest {
                     McpStdioServer.LATEST_PROTOCOL_VERSION,
                     json.parseToJsonElement(replyUnknown).jsonObject["result"]!!.jsonObject["protocolVersion"]!!.jsonPrimitive.content,
                 )
+            } finally {
+                Files.deleteIfExists(dbPath)
+            }
+        }
+
+    @Test
+    fun monthlySummaryHonorsPersistedFinancialCycleMode() =
+        runBlocking {
+            val dbPath = createSeededTempDb()
+            try {
+                val driver = JdbcSqliteDriver("jdbc:sqlite:${dbPath.toAbsolutePath()}")
+                val holder = DatabaseHolder(object : SqlDriverFactory { override fun createDriver(): SqlDriver = driver })
+                SqlSettingsRepository(holder).setString(
+                    FinanceSettingKeys.CYCLE_MODE,
+                    BudgetCycleMode.PENULTIMATE_BUSINESS_DAY.id,
+                )
+                driver.close()
+
+                val server = McpStdioServer(GystMcpBackend.openFile(dbPath, readOnly = true))
+                val reply =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_monthly_summary","arguments":{"month":"2026-12"}}}""",
+                    )!!
+                val text =
+                    json.parseToJsonElement(reply).jsonObject["result"]!!.jsonObject["content"]!!.jsonArray[0]
+                        .jsonObject["text"]!!.jsonPrimitive.content
+                val payload = json.parseToJsonElement(text).jsonObject
+                assertEquals("2026-11-27", payload["cycleStartDate"]!!.jsonPrimitive.content)
+                assertEquals("2026-12-29", payload["cycleEndDate"]!!.jsonPrimitive.content)
             } finally {
                 Files.deleteIfExists(dbPath)
             }

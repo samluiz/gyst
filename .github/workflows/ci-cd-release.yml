@@ -458,8 +458,8 @@ jobs:
           StartupWMClass=com-samluiz-gyst-desktop-MainKt
           EOF
 
-          cp docs/assets/favicon/favicon-512x512.png "$APPDIR/gyst.png"
-          cp docs/assets/favicon/favicon-512x512.png "$APPDIR/.DirIcon"
+          cp desktopApp/src/desktopMain/resources/app_icon.png "$APPDIR/gyst.png"
+          cp desktopApp/src/desktopMain/resources/app_icon.png "$APPDIR/.DirIcon"
 
           APPIMAGETOOL="$RUNNER_TEMP/appimagetool-x86_64.AppImage"
           curl -fSL -o "$APPIMAGETOOL" \

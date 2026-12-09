@@ -131,6 +131,12 @@ object BrazilianHolidays {
         }
 }
 
+object FinanceSettingKeys {
+    const val CYCLE_MODE = "finance.cycle_mode"
+    const val CYCLE_CUSTOM_DAY = "finance.cycle_custom_day"
+    const val INCLUDE_REFUNDS_AS_INCOME = "finance.include_refunds_as_income"
+}
+
 enum class BudgetCycleMode(val id: String) {
     CALENDAR_MONTH("calendar_month"),
     PENULTIMATE_BUSINESS_DAY("penultimate_business_day"),

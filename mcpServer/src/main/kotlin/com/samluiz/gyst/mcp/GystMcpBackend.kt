@@ -18,6 +18,7 @@ import com.samluiz.gyst.data.repository.SqlSubscriptionRepository
 import com.samluiz.gyst.db.GystDatabase
 import com.samluiz.gyst.domain.model.BudgetCycleMode
 import com.samluiz.gyst.domain.model.Expense
+import com.samluiz.gyst.domain.model.FinanceSettingKeys
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.IncomeEntry
@@ -28,6 +29,8 @@ import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
+import com.samluiz.gyst.domain.openfinance.LedgerMode
+import com.samluiz.gyst.domain.openfinance.OpenFinanceSettingKeys
 import com.samluiz.gyst.domain.usecase.AddOrUpdateExpenseUseCase
 import com.samluiz.gyst.domain.usecase.ComputeCashFlowForecastUseCase
 import com.samluiz.gyst.domain.usecase.ComputeMonthlySummaryUseCase
@@ -107,11 +110,12 @@ class GystMcpBackend(
             add(
                 toolDef(
                     name = "list_expenses",
-                    description = "List expenses for a given cycle month (or current month), optionally filtered by category name.",
+                    description = "List expenses for a given cycle month (or current month), optionally filtered by category name or text query.",
                     properties =
                         buildJsonObject {
                             put("month", stringProp("Optional cycle month in YYYY-MM format."))
                             put("category", stringProp("Optional case-insensitive category name filter."))
+                            put("query", stringProp("Optional case-insensitive substring filter matching title, merchant, or notes."))
                             put("limit", intProp("Optional max number of expenses to return (default 50, max 200)."))
                         },
                 ),
@@ -320,13 +324,19 @@ class GystMcpBackend(
     }
 
     private suspend fun loadCycleConfig(): FinancialCycleConfig {
-        val mode =
-            settingsRepository.getString("budget_cycle_mode")
-                ?.let { raw -> BudgetCycleMode.entries.firstOrNull { it.name == raw } }
-                ?: BudgetCycleMode.CALENDAR_MONTH
-        val customDay = settingsRepository.getString("budget_cycle_custom_day")?.toIntOrNull() ?: 1
+        val mode = BudgetCycleMode.fromId(settingsRepository.getString(FinanceSettingKeys.CYCLE_MODE))
+        val customDay = settingsRepository.getString(FinanceSettingKeys.CYCLE_CUSTOM_DAY)?.toIntOrNull()?.coerceIn(1, 31) ?: 1
         return FinancialCycleConfig(mode = mode, customDay = customDay)
     }
+
+    private suspend fun loadIncludeRefundsAsIncome(): Boolean =
+        settingsRepository.getString(FinanceSettingKeys.INCLUDE_REFUNDS_AS_INCOME)?.let { it != "false" } ?: true
+
+    private suspend fun loadLedgerMode(): LedgerMode =
+        when (settingsRepository.getString(OpenFinanceSettingKeys.LEDGER_MODE)) {
+            LedgerMode.OPEN_FINANCE.name -> LedgerMode.OPEN_FINANCE
+            else -> LedgerMode.MANUAL
+        }
 
     private suspend fun resolveMonth(raw: String?): YearMonth {
         if (!raw.isNullOrBlank()) {
@@ -355,7 +365,12 @@ class GystMcpBackend(
         val month = resolveMonth(arguments.stringArg("month"))
         val cycleConfig = loadCycleConfig()
         val categoriesById = categoryRepository.list().associateBy { it.id }
-        val summary = computeMonthlySummary(yearMonth = month, cycleConfig = cycleConfig)
+        val summary =
+            computeMonthlySummary(
+                yearMonth = month,
+                cycleConfig = cycleConfig,
+                includeRefundsAsIncome = loadIncludeRefundsAsIncome(),
+            )
         return buildJsonObject {
             put("month", month.toString())
             put("cycleStartDate", summary.cycleStartDate?.toString() ?: "")
@@ -395,6 +410,7 @@ class GystMcpBackend(
         val (cycleStart, cycleEnd) = FinancialCycle.bounds(month, cycleConfig)
         val limit = (arguments.intArg("limit") ?: 50).coerceIn(1, 200)
         val categoryFilter = arguments.stringArg("category")?.trim()?.lowercase()
+        val queryFilter = arguments.stringArg("query")?.trim()?.lowercase()
         val categoriesById = categoryRepository.list().associateBy { it.id }
         val cardsById = creditCardRepository.list().associateBy { it.id }
 
@@ -407,12 +423,22 @@ class GystMcpBackend(
         val filtered =
             all
                 .filter { expense ->
-                    if (categoryFilter.isNullOrBlank()) {
-                        true
-                    } else {
-                        val catName = categoriesById[expense.categoryId]?.name?.lowercase().orEmpty()
-                        catName.contains(categoryFilter)
-                    }
+                    val matchesCategory =
+                        if (categoryFilter.isNullOrBlank()) {
+                            true
+                        } else {
+                            val catName = categoriesById[expense.categoryId]?.name?.lowercase().orEmpty()
+                            catName.contains(categoryFilter)
+                        }
+                    val matchesQuery =
+                        if (queryFilter.isNullOrBlank()) {
+                            true
+                        } else {
+                            val title = expense.displayDescription()?.lowercase().orEmpty()
+                            val note = expense.note?.lowercase().orEmpty()
+                            title.contains(queryFilter) || note.contains(queryFilter)
+                        }
+                    matchesCategory && matchesQuery
                 }
                 .take(limit)
 
@@ -576,11 +602,14 @@ class GystMcpBackend(
     private suspend fun handleGetForecast12m(arguments: JsonObject): JsonObject {
         val startMonth = resolveMonth(arguments.stringArg("startMonth"))
         val cycleConfig = loadCycleConfig()
+        val cycleStart = FinancialCycle.bounds(startMonth, cycleConfig).first
         val forecast =
             computeCashFlowForecast(
-                fromDate = LocalDate(startMonth.year, startMonth.month, 1),
+                fromDate = cycleStart,
                 monthsAhead = 12,
                 cycleConfig = cycleConfig,
+                includeRecurringExpenses = loadLedgerMode() != LedgerMode.OPEN_FINANCE,
+                includeRefundsAsIncome = loadIncludeRefundsAsIncome(),
             )
         return buildJsonObject {
             put("startMonth", startMonth.toString())
@@ -606,12 +635,21 @@ class GystMcpBackend(
     private suspend fun handleSimulateReplan(arguments: JsonObject): JsonObject {
         val month = resolveMonth(arguments.stringArg("month"))
         val cycleConfig = loadCycleConfig()
-        val summary = computeMonthlySummary(yearMonth = month, cycleConfig = cycleConfig)
+        val includeRefunds = loadIncludeRefundsAsIncome()
+        val summary =
+            computeMonthlySummary(
+                yearMonth = month,
+                cycleConfig = cycleConfig,
+                includeRefundsAsIncome = includeRefunds,
+            )
+        val cycleStart = FinancialCycle.bounds(month, cycleConfig).first
         val forecast =
             computeCashFlowForecast(
-                fromDate = LocalDate(month.year, month.month, 1),
+                fromDate = cycleStart,
                 monthsAhead = 12,
                 cycleConfig = cycleConfig,
+                includeRecurringExpenses = loadLedgerMode() != LedgerMode.OPEN_FINANCE,
+                includeRefundsAsIncome = includeRefunds,
             )
         val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
         val cycleEnd = summary.cycleEndDate ?: LocalDate(month.year, month.month, 28)

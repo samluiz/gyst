@@ -458,6 +458,7 @@ class DesktopGoogleAuthSyncService(
                     remoteBytes.fill(0)
                 }
                 val syncedCloudIso = remote.modifiedAt?.toString() ?: Clock.System.now().toString()
+                Files.createDirectories(backupPath.parent)
                 Files.copy(dbPath, backupPath, StandardCopyOption.REPLACE_EXISTING)
                 internal.update {
                     it.copy(

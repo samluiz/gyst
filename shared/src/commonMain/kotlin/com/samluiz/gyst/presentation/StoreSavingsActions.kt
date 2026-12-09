@@ -1,6 +1,7 @@
 package com.samluiz.gyst.presentation
 
 import com.samluiz.gyst.domain.model.BudgetCycleMode
+import com.samluiz.gyst.domain.model.FinanceSettingKeys
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.GoalCategory
@@ -221,8 +222,8 @@ internal class StoreSavingsActions(
     }
 
     companion object {
-        const val KEY_CYCLE_MODE = "finance.cycle_mode"
-        const val KEY_CYCLE_CUSTOM_DAY = "finance.cycle_custom_day"
-        const val KEY_INCLUDE_REFUNDS_AS_INCOME = "finance.include_refunds_as_income"
+        const val KEY_CYCLE_MODE = FinanceSettingKeys.CYCLE_MODE
+        const val KEY_CYCLE_CUSTOM_DAY = FinanceSettingKeys.CYCLE_CUSTOM_DAY
+        const val KEY_INCLUDE_REFUNDS_AS_INCOME = FinanceSettingKeys.INCLUDE_REFUNDS_AS_INCOME
     }
 }
