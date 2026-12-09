@@ -23,7 +23,8 @@ All graphics follow Google Play dimensions & safe zones:
 - **Privacy Policy URL (required):** `https://gyst.samluiz.com/legal/privacy-policy.html`
 - **Data Deletion URL (if asked):** `https://gyst.samluiz.com/legal/privacy-policy.html#data-deletion`
 - **Terms of Service:** `https://gyst.samluiz.com/legal/terms-of-service.html`
-- **Support Email:** `samuelluizrl7@gmail.com`
+- **Publisher / Developer Account:** Saurs
+- **Support Email:** `saursdev@gmail.com`
 - **App Category:** Finance
 - **Ads:** No (`This app does not contain ads`)
 - **In-app purchases:** No (100% free)
@@ -52,3 +53,11 @@ All graphics follow Google Play dimensions & safe zones:
 ## 7. Recommended Play Store Short & Full Description
 - **Short description (EN, ≤80 chars):** `Offline-first personal finance: real cycles, card bills, and 12-month forecast.`
 - **Short description (PT-BR, ≤80 chars):** `Finanças pessoais offline: ciclos reais, faturas e previsão de 12 meses.`
+
+## 8. Final Pre-Submission Checklist (Saurs Play Console)
+- [ ] Publish a release tag (e.g. `v3.19.1`) so `gyst-<version>-play.aab` includes the in-app **Privacy & Terms** card in Profile.
+- [ ] Upload `gyst-<version>-play.aab` to the **Saurs** Play Console account (Internal Testing or Production track).
+- [ ] Copy the **App Signing key SHA-1** from Play Console (*Setup → App signing*) and add it to the Android OAuth client in Firebase / Google Cloud Console so Google Sign-In works on Play Store installs.
+- [ ] Complete Play Console declarations: **Data Safety**, **Financial Features**, **App Access** (no login required), **Content Rating (IARC)**, **Target Audience (13+)**, and **No Ads**.
+- [ ] Set Privacy Policy URL to `https://gyst.samluiz.com/legal/privacy-policy.html` and Support Email to `saursdev@gmail.com`.
+- [ ] Verify the Google Cloud OAuth consent screen (`drive.appdata` & `spreadsheets` scopes) with `saursdev@gmail.com` and `https://gyst.samluiz.com/legal/privacy-policy.html`.
