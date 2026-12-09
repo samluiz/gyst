@@ -91,7 +91,6 @@ internal fun ProfileTab(
     var showRestoreConfirm by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
-    var showHowGystCalculates by remember { mutableStateOf(false) }
     var showMcpGuide by remember { mutableStateOf(false) }
     var showGoogleActions by remember { mutableStateOf(false) }
 
@@ -310,25 +309,13 @@ internal fun ProfileTab(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CompactPrimaryButton(
-                        text = s.help.guideButton,
-                        compact = true,
-                        subtle = true,
-                        squared = true,
-                        onClick = { showHowGystCalculates = true },
-                    )
-                    CompactPrimaryButton(
-                        text = s.v38.onboardingReviewFromProfile,
-                        compact = true,
-                        subtle = true,
-                        squared = true,
-                        onClick = onReopenOnboarding,
-                    )
-                }
+                CompactPrimaryButton(
+                    text = s.v38.onboardingReviewFromProfile,
+                    compact = true,
+                    subtle = true,
+                    squared = true,
+                    onClick = onReopenOnboarding,
+                )
             }
         }
         item {
@@ -496,12 +483,6 @@ internal fun ProfileTab(
         }
     }
 
-    if (showHowGystCalculates) {
-        HowGystCalculatesDialog(
-            s = s,
-            onDismiss = { showHowGystCalculates = false },
-        )
-    }
     if (showMcpGuide) {
         ConnectAiMcpGuideDialog(
             s = s,

@@ -7,10 +7,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -238,57 +241,15 @@ internal fun ConceptHelpDialog(
         onDismissRequest = onDismiss,
         maxWidth = 430.dp,
     ) {
-        ConceptHelpBody(
-            s = s,
-            entry = entry,
-            liveCalculation = liveCalculation,
-        )
-        CompactPrimaryButton(
-            text = s.close,
-            compact = true,
-            subtle = true,
-            squared = true,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onDismiss,
-        )
-    }
-}
-
-@Composable
-internal fun HowGystCalculatesDialog(
-    s: AppStrings,
-    onDismiss: () -> Unit,
-) {
-    val palette = LocalGystPalette.current
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val concepts = FinancialConcept.entries
-    AppDialog(
-        title = s.help.guideTitle,
-        onClose = onDismiss,
-        closeLabel = s.close,
-        onDismissRequest = onDismiss,
-        maxWidth = 480.dp,
-    ) {
-        Text(
-            text = s.help.guideSubtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        concepts.forEachIndexed { idx, concept ->
-            val entry = buildConceptHelpEntry(concept, s, palette, primaryColor, mutedColor)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = entry.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                ConceptHelpBody(s = s, entry = entry, liveCalculation = null)
-            }
-            if (idx < concepts.lastIndex) {
-                HairlineDivider(color = palette.hairline)
-            }
+        Column(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 500.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ConceptHelpBody(
+                s = s,
+                entry = entry,
+                liveCalculation = liveCalculation,
+            )
         }
         CompactPrimaryButton(
             text = s.close,
