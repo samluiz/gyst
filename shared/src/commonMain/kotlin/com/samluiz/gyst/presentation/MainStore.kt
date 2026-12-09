@@ -1369,7 +1369,7 @@ class MainStore(
         scope.launchSafely {
             val item = scheduleRepository.findById(scheduleItemId) ?: return@launchSafely
             if (item.status != ScheduleStatus.DUE) return@launchSafely
-            if (_state.value.ledgerMode == LedgerMode.OPEN_FINANCE && item.kind == ScheduleKind.PLANNED) {
+            if (_state.value.ledgerMode == LedgerMode.OPEN_FINANCE) {
                 scheduleRepository.markStatus(
                     id = item.id,
                     status = ScheduleStatus.PAID,

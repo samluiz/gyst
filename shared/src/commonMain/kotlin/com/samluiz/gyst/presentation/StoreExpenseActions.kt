@@ -1,6 +1,7 @@
 package com.samluiz.gyst.presentation
 
 import com.samluiz.gyst.domain.model.*
+import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.repository.ExpenseRepository
 import com.samluiz.gyst.domain.repository.InstallmentRepository
 import com.samluiz.gyst.domain.repository.RecurringExpenseRepository
@@ -42,7 +43,8 @@ internal class StoreExpenseActions(
         val targetMonth = getState().currentMonth
         val day = nowDate.day.coerceAtMost(monthBounds(targetMonth).second.day)
         val occurredAt = draft.occurredAt ?: LocalDate(targetMonth.year, targetMonth.month, day)
-        val recurrenceSeriesId = id("rec").takeIf { draft.recurringMonthly }
+        val isOpenFinance = getState().ledgerMode == LedgerMode.OPEN_FINANCE
+        val recurrenceSeriesId = id("rec").takeIf { draft.recurringMonthly && !isOpenFinance }
         val resolvedCardId = draft.creditCardId.takeIf { draft.paymentMethod == PaymentMethod.CREDIT }
         val expense =
             Expense(
@@ -61,6 +63,9 @@ internal class StoreExpenseActions(
             recurringExpenseRepository.upsert(expense.toRecurringSeries(recurrenceSeriesId))
         }
         addOrUpdateExpenseUseCase(expense)
+        if (isOpenFinance && draft.recurringMonthly) {
+            promoteExpenseToSubscription(expense)
+        }
         refresh(false)
     }
 
@@ -159,7 +164,20 @@ internal class StoreExpenseActions(
                 recurrenceType = if (recurringMonthly) RecurrenceType.MONTHLY else RecurrenceType.ONE_TIME,
                 creditCardId = resolvedCardId,
             )
+        val isOpenFinance = getState().ledgerMode == LedgerMode.OPEN_FINANCE
         val currentSeriesId = current.recurrenceSeriesId
+        if (isOpenFinance) {
+            if (currentSeriesId != null) {
+                recurringExpenseRepository.endBefore(currentSeriesId, YearMonth.fromDate(current.occurredAt).plusMonths(-1))
+                updated = updated.copy(recurrenceSeriesId = null)
+            }
+            addOrUpdateExpenseUseCase(updated)
+            if (recurringMonthly) {
+                promoteExpenseToSubscription(updated)
+            }
+            refresh(false)
+            return
+        }
         when {
             recurringMonthly && currentSeriesId != null -> {
                 val existingSeries = recurringExpenseRepository.findById(currentSeriesId)
@@ -192,6 +210,45 @@ internal class StoreExpenseActions(
         }
         addOrUpdateExpenseUseCase(updated)
         refresh(false)
+    }
+
+    private suspend fun promoteExpenseToSubscription(expense: Expense) {
+        val state = getState()
+        val rawName =
+            expense.displayDescription()?.trim()?.takeIf(String::isNotBlank)
+                ?: state.categories.firstOrNull { it.id == expense.categoryId }?.name
+                ?: return
+        val normalizedName = rawName.lowercase()
+        val existing =
+            subscriptionRepository.listActive().firstOrNull { sub ->
+                sub.name.trim().lowercase() == normalizedName ||
+                    sub.matchKeyword?.trim()?.lowercase() == normalizedName
+            }
+        val billingMode =
+            if (expense.paymentMethod == PaymentMethod.CREDIT && !expense.creditCardId.isNullOrBlank()) {
+                SubscriptionBillingMode.CARD
+            } else {
+                SubscriptionBillingMode.ACCOUNT
+            }
+        val nextMonth = YearMonth.fromDate(expense.occurredAt).plusMonths(1)
+        val subscriptionId = existing?.id ?: id("sub")
+        upsertSubscriptionUseCase(
+            Subscription(
+                id = subscriptionId,
+                name = existing?.name ?: rawName,
+                amountCents = expense.amountCents,
+                billingDay = expense.occurredAt.day.coerceIn(1, 31),
+                categoryId = expense.categoryId,
+                active = true,
+                startYearMonth = existing?.startYearMonth ?: nextMonth,
+                endYearMonth = existing?.endYearMonth,
+                matchKeyword = existing?.matchKeyword ?: rawName,
+                billingMode = billingMode,
+                creditCardId = expense.creditCardId.takeIf { billingMode == SubscriptionBillingMode.CARD },
+            ),
+            monthsAhead = 12,
+            scheduleStartYearMonth = nextMonth,
+        )
     }
 
     suspend fun deleteExpense(expenseId: String) {

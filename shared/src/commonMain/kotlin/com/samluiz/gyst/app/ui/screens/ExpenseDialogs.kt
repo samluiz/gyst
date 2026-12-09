@@ -130,7 +130,7 @@ internal fun ExpenseDialogs(
             ExpenseFormDialog(
                 s = s,
                 state = state,
-                title = s.newExpense,
+                title = s.ledger.editExpense,
                 submitLabel = s.edit,
                 initialDescription = current.displayDescription().orEmpty(),
                 initialAmountCents = current.amountCents.toString(),
@@ -178,7 +178,7 @@ internal fun ExpenseDialogs(
         if (current != null) {
             IncomeFormDialog(
                 s = s,
-                title = s.ledger.newInflow,
+                title = s.ledger.editInflow,
                 submitLabel = s.edit,
                 initialDescription = current.description,
                 initialAmountCents = current.amountCents.toString(),

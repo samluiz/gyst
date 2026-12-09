@@ -503,6 +503,8 @@ data class StatementImportStrings(
 data class LedgerStrings(
     val inflows: String,
     val newInflow: String,
+    val editInflow: String,
+    val editExpense: String,
     val inflowKindIncome: String,
     val inflowKindRefund: String,
     val inflowKindOther: String,
@@ -1659,6 +1661,8 @@ private val ptBr =
             LedgerStrings(
                 inflows = "Receitas",
                 newInflow = "Nova receita",
+                editInflow = "Editar receita",
+                editExpense = "Editar despesa",
                 inflowKindIncome = "Receita / Salário",
                 inflowKindRefund = "Reembolso",
                 inflowKindOther = "Outro",
@@ -2681,6 +2685,8 @@ private val enUs =
             LedgerStrings(
                 inflows = "Income",
                 newInflow = "New income",
+                editInflow = "Edit income",
+                editExpense = "Edit expense",
                 inflowKindIncome = "Income / Salary",
                 inflowKindRefund = "Refund",
                 inflowKindOther = "Other",

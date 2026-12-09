@@ -34,9 +34,7 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreditCard
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
@@ -381,101 +379,117 @@ internal fun DespesasTab(
                         remember(state.installments) {
                             state.installments.filter { it.active }.associateBy { it.id }
                         }
-                    val duePlannedSchedules =
-                        remember(state.selectedMonthSchedules, installmentsById) {
-                            state.selectedMonthSchedules.filter { sched ->
-                                if (sched.status != com.samluiz.gyst.domain.model.ScheduleStatus.DUE) return@filter false
+                    val allProjectedItems =
+                        remember(state.selectedMonthSchedules, plannedById, installmentsById, state.currentMonth) {
+                            state.selectedMonthSchedules.mapNotNull { sched ->
+                                if (sched.status != com.samluiz.gyst.domain.model.ScheduleStatus.DUE) return@mapNotNull null
                                 when (sched.kind) {
-                                    com.samluiz.gyst.domain.model.ScheduleKind.PLANNED -> true
-                                    com.samluiz.gyst.domain.model.ScheduleKind.INSTALLMENT ->
-                                        !installmentsById[sched.refId]?.creditCardId.isNullOrBlank()
-                                    else -> false
+                                    com.samluiz.gyst.domain.model.ScheduleKind.PLANNED -> {
+                                        val planned = plannedById[sched.refId] ?: return@mapNotNull null
+                                        if (planned.isCardBillPartial) return@mapNotNull null
+                                        ProjectedLedgerItem(
+                                            scheduleId = sched.id,
+                                            title = planned.name,
+                                            amountCents = sched.amountCents,
+                                            dueDate = sched.dueDate,
+                                            categoryId = sched.categoryId,
+                                            creditCardId = planned.creditCardId,
+                                            deletablePlannedId = planned.id,
+                                        )
+                                    }
+                                    com.samluiz.gyst.domain.model.ScheduleKind.INSTALLMENT -> {
+                                        val installment = installmentsById[sched.refId] ?: return@mapNotNull null
+                                        val cardId = installment.creditCardId?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                                        val totalMonths =
+                                            (
+                                                (installment.endYearMonth.year - installment.startYearMonth.year) * 12 +
+                                                    (installment.endYearMonth.month - installment.startYearMonth.month) + 1
+                                            ).coerceAtLeast(1)
+                                        val elapsed =
+                                            (
+                                                (state.currentMonth.year - installment.startYearMonth.year) * 12 +
+                                                    (state.currentMonth.month - installment.startYearMonth.month) + 1
+                                            ).coerceIn(1, totalMonths)
+                                        ProjectedLedgerItem(
+                                            scheduleId = sched.id,
+                                            title = "${installment.name} $elapsed/$totalMonths",
+                                            amountCents = sched.amountCents,
+                                            dueDate = sched.dueDate,
+                                            categoryId = sched.categoryId,
+                                            creditCardId = cardId,
+                                            deletablePlannedId = null,
+                                        )
+                                    }
+                                    else -> null
                                 }
                             }
                         }
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (duePlannedSchedules.isNotEmpty()) {
-                            PlannedExpensesDueCard(
-                                s = s,
-                                currentMonth = state.currentMonth,
-                                dueSchedules = duePlannedSchedules,
-                                plannedById = plannedById,
-                                installmentsById = installmentsById,
-                                categoryById = categoryById,
-                                cardById = cardById,
-                                onMarkPaid = onMarkSchedulePaid,
-                                onDelete = onDeletePlannedExpense,
-                                onHelpClick = {
-                                    val totalPlanned = duePlannedSchedules.sumOf { it.amountCents }
-                                    val isPt = s.languageCode.equals("pt", ignoreCase = true)
-                                    val live =
-                                        if (isPt) {
-                                            "${duePlannedSchedules.size} item(ns) somando ${formatBrl(
-                                                totalPlanned,
-                                            )} em Cobranças deste ciclo."
-                                        } else {
-                                            "${duePlannedSchedules.size} item(s) totaling ${formatBrl(
-                                                totalPlanned,
-                                            )} in upcoming bills for this cycle."
-                                        }
-                                    activeConceptHelp = FinancialConcept.PLANNED_EXPENSES to live
-                                },
-                            )
+                    val filteredProjectedItems =
+                        remember(allProjectedItems, selectedCategoryFilter, selectedCardFilter, searchQuery, categoryById, cardById) {
+                            val q = searchQuery.trim().lowercase()
+                            allProjectedItems.filter { item ->
+                                val matchesCategory = selectedCategoryFilter == null || item.categoryId == selectedCategoryFilter
+                                val matchesCard = selectedCardFilter == null || item.creditCardId == selectedCardFilter
+                                val matchesQuery =
+                                    q.isBlank() ||
+                                        item.title.lowercase().contains(q) ||
+                                        (categoryById[item.categoryId]?.name?.lowercase()?.contains(q) == true) ||
+                                        (item.creditCardId?.let { cardById[it]?.name?.lowercase()?.contains(q) } == true)
+                                matchesCategory && matchesCard && matchesQuery
+                            }
                         }
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                            ExpensesSectionList(
-                                s = s,
-                                isOpenFinanceMode = isOpenFinanceMode,
-                                hideInstallmentsBanner = isOpenFinanceMode && state.openFinance.config.autoImportWithoutReview,
-                                allExpenses = state.expenses,
-                                filteredExpenses = filteredExpenses,
-                                openCardBills = state.openCardBills,
-                                categoryById = categoryById,
-                                categoryIndexById = categoryIndexById,
-                                cardById = cardById,
-                                creditCards = state.creditCards,
-                                metadataFor = { id -> state.metadataFor(OpenFinanceEntityKind.EXPENSE, id) },
-                                selectedCategoryFilter = selectedCategoryFilter,
-                                onSelectCategoryFilter = { selectedCategoryFilter = it },
-                                selectedCardFilter = selectedCardFilter,
-                                onSelectCardFilter = { selectedCardFilter = it },
-                                onEditCardBillPartial = { partialDialogBill = it },
-                                onBillsHelpClick = {
-                                    val totalBills = state.openCardBills.sumOf { it.displayAmountCents }
-                                    val countBills = state.openCardBills.count { it.displayAmountCents > 0L }
-                                    val isPt = s.languageCode.equals("pt", ignoreCase = true)
-                                    val live =
-                                        if (isPt) {
-                                            "Total nas faturas deste ciclo: ${formatBrl(totalBills)} ($countBills cartões com fatura)."
-                                        } else {
-                                            "Total card bills in this cycle: ${formatBrl(totalBills)} ($countBills active cards)."
-                                        }
-                                    activeConceptHelp = FinancialConcept.MONTHLY_CARD_BILLS to live
-                                },
-                                bulkPrompt = state.bulkRecategorizePrompt,
-                                onApplyBulkRecategorization = onApplyBulkRecategorization,
-                                onDismissBulkRecategorization = onDismissBulkRecategorization,
-                                detectedInstallments = state.detectedInstallments,
-                                onAcceptDetectedInstallment = onAcceptDetectedInstallment,
-                                onAcceptAllDetectedInstallments = onAcceptAllDetectedInstallments,
-                                onDismissDetectedInstallment = onDismissDetectedInstallment,
-                                hasMoreExpenses = state.hasMoreExpenses && !hasActiveExpenseFilter,
-                                isLoadingMoreExpenses = state.isLoadingMoreExpenses,
-                                onLoadMoreExpenses = onLoadMoreExpenses,
-                                listState = expensesListState,
-                                rowMenuId = rowMenuId,
-                                onRowMenuChange = { rowMenuId = it },
-                                onInspect = { inspectingExpenseId = it },
-                                onEdit = { dialogs.editingExpenseId = it },
-                                onDuplicate = onDuplicateExpense,
-                                onDelete = onDeleteExpense,
-                                onIgnore = onIgnoreExpense,
-                            )
-                        }
-                    }
+                    ExpensesSectionList(
+                        s = s,
+                        isOpenFinanceMode = isOpenFinanceMode,
+                        hideInstallmentsBanner = isOpenFinanceMode && state.openFinance.config.autoImportWithoutReview,
+                        allExpenses = state.expenses,
+                        filteredExpenses = filteredExpenses,
+                        allProjectedItems = allProjectedItems,
+                        filteredProjectedItems = filteredProjectedItems,
+                        openCardBills = state.openCardBills,
+                        categoryById = categoryById,
+                        categoryIndexById = categoryIndexById,
+                        cardById = cardById,
+                        creditCards = state.creditCards,
+                        metadataFor = { id -> state.metadataFor(OpenFinanceEntityKind.EXPENSE, id) },
+                        selectedCategoryFilter = selectedCategoryFilter,
+                        onSelectCategoryFilter = { selectedCategoryFilter = it },
+                        selectedCardFilter = selectedCardFilter,
+                        onSelectCardFilter = { selectedCardFilter = it },
+                        onEditCardBillPartial = { partialDialogBill = it },
+                        onBillsHelpClick = {
+                            val totalBills = state.openCardBills.sumOf { it.displayAmountCents }
+                            val countBills = state.openCardBills.count { it.displayAmountCents > 0L }
+                            val isPt = s.languageCode.equals("pt", ignoreCase = true)
+                            val live =
+                                if (isPt) {
+                                    "Total nas faturas deste ciclo: ${formatBrl(totalBills)} ($countBills cartões com fatura)."
+                                } else {
+                                    "Total card bills in this cycle: ${formatBrl(totalBills)} ($countBills active cards)."
+                                }
+                            activeConceptHelp = FinancialConcept.MONTHLY_CARD_BILLS to live
+                        },
+                        bulkPrompt = state.bulkRecategorizePrompt,
+                        onApplyBulkRecategorization = onApplyBulkRecategorization,
+                        onDismissBulkRecategorization = onDismissBulkRecategorization,
+                        detectedInstallments = state.detectedInstallments,
+                        onAcceptDetectedInstallment = onAcceptDetectedInstallment,
+                        onAcceptAllDetectedInstallments = onAcceptAllDetectedInstallments,
+                        onDismissDetectedInstallment = onDismissDetectedInstallment,
+                        hasMoreExpenses = state.hasMoreExpenses && !hasActiveExpenseFilter,
+                        isLoadingMoreExpenses = state.isLoadingMoreExpenses,
+                        onLoadMoreExpenses = onLoadMoreExpenses,
+                        listState = expensesListState,
+                        rowMenuId = rowMenuId,
+                        onRowMenuChange = { rowMenuId = it },
+                        onInspect = { inspectingExpenseId = it },
+                        onEdit = { dialogs.editingExpenseId = it },
+                        onDuplicate = onDuplicateExpense,
+                        onDelete = onDeleteExpense,
+                        onIgnore = onIgnoreExpense,
+                        onMarkProjectedPaid = onMarkSchedulePaid,
+                        onDeleteProjected = onDeletePlannedExpense,
+                    )
                 }
                 ExpensesSection.RECEITAS ->
                     IncomesSectionList(
@@ -833,6 +847,16 @@ private fun EditorialLedgerToolbar(
     }
 }
 
+private data class ProjectedLedgerItem(
+    val scheduleId: String,
+    val title: String,
+    val amountCents: Long,
+    val dueDate: LocalDate,
+    val categoryId: String,
+    val creditCardId: String?,
+    val deletablePlannedId: String?,
+)
+
 @Composable
 private fun ExpensesSectionList(
     s: AppStrings,
@@ -840,6 +864,8 @@ private fun ExpensesSectionList(
     hideInstallmentsBanner: Boolean,
     allExpenses: List<Expense>,
     filteredExpenses: List<Expense>,
+    allProjectedItems: List<ProjectedLedgerItem>,
+    filteredProjectedItems: List<ProjectedLedgerItem>,
     openCardBills: List<OpenCardBillSummary>,
     categoryById: Map<String, Category>,
     categoryIndexById: Map<String, Int>,
@@ -870,10 +896,18 @@ private fun ExpensesSectionList(
     onDuplicate: (String) -> Unit,
     onDelete: (String) -> Unit,
     onIgnore: (String) -> Unit,
+    onMarkProjectedPaid: (String) -> Unit,
+    onDeleteProjected: (String) -> Unit,
 ) {
     val palette = LocalGystPalette.current
-    val activeCategoryIds = remember(allExpenses) { allExpenses.map { it.categoryId }.distinct() }
-    val activeCardIds = remember(allExpenses) { allExpenses.mapNotNull { it.creditCardId }.distinct() }
+    val activeCategoryIds =
+        remember(allExpenses, allProjectedItems) {
+            (allExpenses.map { it.categoryId } + allProjectedItems.map { it.categoryId }).distinct()
+        }
+    val activeCardIds =
+        remember(allExpenses, allProjectedItems) {
+            (allExpenses.mapNotNull { it.creditCardId } + allProjectedItems.mapNotNull { it.creditCardId }).distinct()
+        }
     val sortedBills =
         remember(openCardBills) {
             openCardBills.sortedWith(compareByDescending<OpenCardBillSummary> { it.displayAmountCents }.thenBy { it.displayName })
@@ -881,10 +915,15 @@ private fun ExpensesSectionList(
     var billsExpanded by remember { mutableStateOf(true) }
     val groupedExpenses =
         remember(filteredExpenses) {
-            filteredExpenses
-                .groupBy { it.occurredAt }
-                .entries
-                .sortedByDescending { it.key }
+            filteredExpenses.groupBy { it.occurredAt }
+        }
+    val groupedProjected =
+        remember(filteredProjectedItems) {
+            filteredProjectedItems.groupBy { it.dueDate }
+        }
+    val allDates =
+        remember(groupedExpenses, groupedProjected) {
+            (groupedExpenses.keys + groupedProjected.keys).distinct().sortedDescending()
         }
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1024,12 +1063,17 @@ private fun ExpensesSectionList(
                     )
                 }
             }
-            if (filteredExpenses.isEmpty()) {
+            if (allDates.isEmpty()) {
                 item { EmptyListPlaceholder(s.noRecords) }
             } else {
-                groupedExpenses.forEach { (date, dayItems) ->
-                    val daySubtotal = dayItems.sumOf { it.amountCents }
-                    val allCreditItems = dayItems.isNotEmpty() && dayItems.all { it.paymentMethod == PaymentMethod.CREDIT }
+                allDates.forEach { date ->
+                    val dayItems = groupedExpenses[date].orEmpty()
+                    val dayProjected = groupedProjected[date].orEmpty()
+                    val daySubtotal = dayItems.sumOf { it.amountCents } + dayProjected.sumOf { it.amountCents }
+                    val allCreditItems =
+                        (dayItems.isNotEmpty() || dayProjected.isNotEmpty()) &&
+                            dayItems.all { it.paymentMethod == PaymentMethod.CREDIT } &&
+                            dayProjected.all { !it.creditCardId.isNullOrBlank() }
                     val hasDistinctPurchaseDate =
                         allCreditItems &&
                             dayItems.any { item ->
@@ -1049,6 +1093,46 @@ private fun ExpensesSectionList(
                             subtotalText = formatBrl(daySubtotal),
                             subtotalColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    itemsIndexed(dayProjected, key = { _, item -> "proj-${item.scheduleId}" }) { index, item ->
+                        val catName = categoryById[item.categoryId]?.name ?: s.category
+                        val cardName = item.creditCardId?.let { cardById[it]?.name }
+                        val sourceLabel =
+                            if (cardName != null) {
+                                "${paymentMethodLabel(PaymentMethod.CREDIT, s)} ($cardName)"
+                            } else {
+                                s.v38.plannedExpenseNoCard
+                            }
+                        val catIndex = categoryIndexById[item.categoryId] ?: 0
+                        val dotColor = palette.chartSeries[catIndex % palette.chartSeries.size]
+                        EditorialProjectedLedgerRow(
+                            title = item.title,
+                            subtitle = "$catName • $sourceLabel",
+                            amountText = formatBrl(item.amountCents),
+                            dotColor = dotColor,
+                            badgeLabel = s.v38.plannedTag,
+                            s = s,
+                            menuExpanded = rowMenuId == "proj-${item.scheduleId}",
+                            onToggleMenu = {
+                                val key = "proj-${item.scheduleId}"
+                                onRowMenuChange(if (rowMenuId == key) null else key)
+                            },
+                            onDismissMenu = { onRowMenuChange(null) },
+                            onMarkPaid = {
+                                onRowMenuChange(null)
+                                onMarkProjectedPaid(item.scheduleId)
+                            },
+                            onDelete =
+                                item.deletablePlannedId?.let { plannedId ->
+                                    {
+                                        onRowMenuChange(null)
+                                        onDeleteProjected(plannedId)
+                                    }
+                                },
+                        )
+                        if (index < dayProjected.lastIndex || dayItems.isNotEmpty()) {
+                            HairlineDivider(color = palette.hairline.copy(alpha = 0.55f))
+                        }
                     }
                     itemsIndexed(dayItems, key = { _, item -> item.id }) { index, item ->
                         val meta = metadataFor(item.id)
@@ -1099,10 +1183,15 @@ private fun ExpensesSectionList(
                                 onRowMenuChange(null)
                                 onEdit(item.id)
                             },
-                            onDuplicate = {
-                                onRowMenuChange(null)
-                                onDuplicate(item.id)
-                            },
+                            onDuplicate =
+                                if (!isOpenFinanceMode) {
+                                    {
+                                        onRowMenuChange(null)
+                                        onDuplicate(item.id)
+                                    }
+                                } else {
+                                    null
+                                },
                             onIgnore =
                                 if (isOpenFinanceMode) {
                                     {
@@ -1883,104 +1972,93 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.EmptyListPlaceholder(
 }
 
 @Composable
-private fun PlannedExpensesDueCard(
+private fun EditorialProjectedLedgerRow(
+    title: String,
+    subtitle: String,
+    amountText: String,
+    dotColor: Color,
+    badgeLabel: String,
     s: AppStrings,
-    currentMonth: YearMonth,
-    dueSchedules: List<com.samluiz.gyst.domain.model.PaymentScheduleItem>,
-    plannedById: Map<String, com.samluiz.gyst.domain.model.PlannedExpense>,
-    installmentsById: Map<String, InstallmentPlan> = emptyMap(),
-    categoryById: Map<String, Category>,
-    cardById: Map<String, CreditCard> = emptyMap(),
-    onMarkPaid: (String) -> Unit,
-    onDelete: (String) -> Unit,
-    onHelpClick: (() -> Unit)? = null,
+    menuExpanded: Boolean,
+    onToggleMenu: () -> Unit,
+    onDismissMenu: () -> Unit,
+    onMarkPaid: () -> Unit,
+    onDelete: (() -> Unit)? = null,
 ) {
     val palette = LocalGystPalette.current
-    val totalCents = remember(dueSchedules) { dueSchedules.sumOf { it.amountCents } }
-    PanelCard(
-        title = "${s.v38.plannedExpensesTitle} • ${formatBrl(totalCents)}",
-        icon = Icons.Default.Event,
-        onHelpClick = onHelpClick,
-        helpContentDescription = s.help.howItWorksA11y,
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleMenu)
+                .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        dueSchedules.forEachIndexed { idx, sched ->
-            val isInstallment = sched.kind == com.samluiz.gyst.domain.model.ScheduleKind.INSTALLMENT
-            val planned = if (!isInstallment) plannedById[sched.refId] else null
-            val installment = if (isInstallment) installmentsById[sched.refId] else null
-            val title =
-                when {
-                    installment != null -> {
-                        val totalMonths =
-                            (
-                                (installment.endYearMonth.year - installment.startYearMonth.year) * 12 +
-                                    (installment.endYearMonth.month - installment.startYearMonth.month) + 1
-                            ).coerceAtLeast(1)
-                        val elapsed =
-                            (
-                                (currentMonth.year - installment.startYearMonth.year) * 12 +
-                                    (currentMonth.month - installment.startYearMonth.month) + 1
-                            ).coerceIn(1, totalMonths)
-                        "${installment.name} $elapsed/$totalMonths"
-                    }
-                    planned != null -> planned.name
-                    else -> s.v38.plannedExpensesTitle
-                }
-            val catName = categoryById[sched.categoryId]?.name
-            val cardName = (planned?.creditCardId ?: installment?.creditCardId)?.let { cardById[it]?.name }
+        Box(
+            modifier =
+                Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .border(width = 1.5.dp, color = dotColor, shape = CircleShape),
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text =
-                            listOfNotNull(
-                                formatLocalDateHuman(sched.dueDate, s.languageCode),
-                                catName,
-                                cardName,
-                            ).joinToString(" • "),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Box(
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(palette.warning.copy(alpha = 0.14f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
                 ) {
                     Text(
-                        text = formatBrl(sched.amountCents),
-                        style = MaterialTheme.typography.labelLarge,
+                        text = badgeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.warning,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
                     )
-                    CompactPrimaryButton(
-                        text = s.v38.markAlreadyPaid,
-                        compact = true,
-                        subtle = true,
-                        squared = true,
-                        onClick = { onMarkPaid(sched.id) },
-                    )
-                    if (!isInstallment) {
-                        IconCompactButton(
-                            icon = Icons.Default.Delete,
-                            contentDescription = s.delete,
-                            compact = true,
-                            subtle = true,
-                            onClick = { onDelete(sched.refId) },
-                        )
-                    }
                 }
             }
-            if (idx < dueSchedules.lastIndex) {
-                HairlineDivider(color = palette.hairline.copy(alpha = 0.5f))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = amountText,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Box {
+            IconCompactButton(
+                onClick = onToggleMenu,
+                icon = Icons.Default.MoreVert,
+                contentDescription = s.settings,
+                compact = true,
+                subtle = true,
+            )
+            DropdownMenu(expanded = menuExpanded, onDismissRequest = onDismissMenu) {
+                DropdownMenuItem(text = { Text(s.v38.markAlreadyPaid) }, onClick = onMarkPaid)
+                if (onDelete != null) {
+                    DropdownMenuItem(text = { Text(s.delete) }, onClick = onDelete)
+                }
             }
         }
     }
