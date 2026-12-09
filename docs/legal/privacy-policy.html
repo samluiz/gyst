@@ -3,82 +3,303 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="Política de privacidade do Gyst 1.5.0, incluindo consultor BYOK, importação por imagem e detecção opcional de transações no Android." />
-  <title>Política de Privacidade - Gyst</title>
+  <meta name="description" content="Política de Privacidade do Gyst (v3.19) — aplicativo offline-first de finanças pessoais com Open Finance BYOK, Google Drive/Sheets, IA BYOK e MCP." />
+  <title>Política de Privacidade / Privacy Policy — Gyst</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 40px auto; max-width: 860px; padding: 0 16px; line-height: 1.6; color: #1a1a1a; }
-    h1, h2 { line-height: 1.3; }
-    li + li { margin-top: .35rem; }
-    code { background: #f2f4f6; border-radius: 4px; padding: .08rem .28rem; }
+    :root {
+      --bg: #faf8f4;
+      --surface: #f2efe8;
+      --text: #161614;
+      --muted: #4b4a44;
+      --border: #dcd8ce;
+      --accent: #1d5b42;
+      --accent-soft: #e6f0eb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111110;
+        --surface: #1a1a18;
+        --text: #f3f1eb;
+        --muted: #b8b5ab;
+        --border: #2c2b27;
+        --accent: #c8a86b;
+        --accent-soft: #262218;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      background: var(--accent);
+      color: #fff;
+      padding: 8px 14px;
+      z-index: 100;
+    }
+    .skip-link:focus { left: 12px; top: 12px; }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .header-inner, main, footer {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+    .header-inner {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-decoration: none;
+      color: var(--text);
+    }
+    .lang-switch {
+      display: flex;
+      gap: 8px;
+    }
+    .lang-btn {
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.9rem;
+      font-weight: 600;
+    }
+    .lang-btn[aria-pressed="true"] {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #111110;
+    }
+    @media (prefers-color-scheme: light) {
+      .lang-btn[aria-pressed="true"] { color: #ffffff; }
+    }
+    a { color: var(--accent); }
+    a:focus-visible, button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    h1 { font-size: 1.9rem; line-height: 1.25; margin-top: 8px; }
+    h2 { font-size: 1.25rem; line-height: 1.3; margin-top: 2rem; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+    .meta { color: var(--muted); font-size: 0.95rem; }
+    .callout {
+      background: var(--accent-soft);
+      border-left: 3px solid var(--accent);
+      padding: 12px 16px;
+      border-radius: 6px;
+      margin: 16px 0;
+    }
+    li + li { margin-top: 0.4rem; }
+    code {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 0.08rem 0.3rem;
+      font-size: 0.9em;
+    }
+    [hidden] { display: none !important; }
+    footer {
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin-top: 32px;
+    }
   </style>
 </head>
 <body>
-  <h1>Política de Privacidade - Gyst</h1>
-  <p><strong>Vigência:</strong> 14 de julho de 2026<br /><strong>Versão da política:</strong> 1.5.0</p>
-  <p>O Gyst é um aplicativo de controle financeiro pessoal com funcionamento local por padrão (<code>offline-first</code>). Recursos de Google Drive e inteligência artificial são opcionais e iniciados/configurados pelo usuário.</p>
+  <a class="skip-link" href="#content">Pular para o conteúdo / Skip to content</a>
+  <header>
+    <div class="header-inner">
+      <a class="brand" href="https://gyst.samluiz.com/">GYST</a>
+      <div class="lang-switch" role="group" aria-label="Language selector">
+        <button type="button" class="lang-btn" id="btn-pt" aria-pressed="true">Português (BR)</button>
+        <button type="button" class="lang-btn" id="btn-en" aria-pressed="false">English</button>
+      </div>
+    </div>
+  </header>
 
-  <h2>1. Dados tratados no dispositivo</h2>
-  <p>O aplicativo pode tratar:</p>
-  <ul>
-    <li>orçamento mensal, categorias, despesas, assinaturas, parcelamentos e preferências;</li>
-    <li>conversas com o consultor, incluindo títulos, mensagens, estados de envio/erro e provedor/modelo usados;</li>
-    <li>perfis de provedor, endereço de API, modelo e capacidades declaradas, sem armazenar a chave no banco financeiro;</li>
-    <li>imagens de comprovantes, faturas ou extratos selecionadas ou capturadas expressamente para uma importação;</li>
-    <li>rascunhos extraídos, avisos de validação, hashes de origem e metadados de procedência;</li>
-    <li>no Android, com a detecção ativada e a origem permitida: pacote de origem, chave/identificador da notificação, horário, título, texto principal/expandido e categoria/canal necessários à filtragem e deduplicação;</li>
-    <li>dados básicos da conta Google (nome, e-mail e foto) somente após login e metadados de sincronização.</li>
-  </ul>
-  <p>A detecção Android descarta localmente, antes do armazenamento durável, notificações identificadas como mensagens, chamadas, mídia, conteúdo irrelevante ou códigos de autenticação/OTP. Sequências longas semelhantes a números de cartão/conta são ocultadas, mantendo no máximo os quatro últimos dígitos quando necessário para revisão.</p>
+  <main id="content">
+    <!-- PORTUGUESE -->
+    <article id="lang-pt" lang="pt-BR">
+      <h1>Política de Privacidade — Gyst</h1>
+      <p class="meta">
+        <strong>Última atualização:</strong> 9 de dezembro de 2026 &nbsp;|&nbsp;
+        <strong>Versão:</strong> 3.19.0<br />
+        <strong>Responsável / Controlador:</strong> Samuel Luiz &nbsp;|&nbsp;
+        <strong>Contato:</strong> <a href="mailto:samuelluizrl7@gmail.com">samuelluizrl7@gmail.com</a>
+      </p>
 
-  <h2>2. Finalidades</h2>
-  <ul>
-    <li>calcular e exibir o planejamento financeiro;</li>
-    <li>manter registros e conversas entre reinicializações e atualizações;</li>
-    <li>extrair rascunhos de imagens escolhidas e detectar localmente possíveis transações Android;</li>
-    <li>apresentar rascunhos editáveis, duplicidades e alertas de revisão;</li>
-    <li>inserir uma despesa somente após confirmação explícita;</li>
-    <li>sincronizar/restaurar um backup no Google Drive quando solicitado.</li>
-  </ul>
+      <div class="callout">
+        <strong>Resumo direto:</strong> o Gyst é um aplicativo de finanças pessoais <code>offline-first</code>. Não possuímos servidor próprio com seus dados financeiros, não exibimos anúncios, não vendemos dados e não usamos SDKs de rastreamento ou analytics. Todo dado sai do seu dispositivo <strong>apenas</strong> nos recursos opcionais que você configurar explicitamente.
+      </div>
 
-  <h2>3. Provedores de inteligência artificial (BYOK)</h2>
-  <p>O Gyst não escolhe nem chama um provedor ocultamente. O usuário informa sua própria chave, seleciona o provedor/modelo e inicia o uso.</p>
-  <ul>
-    <li><strong>Consultor:</strong> pode enviar pergunta/mensagens da conversa selecionada, instruções de segurança e contexto financeiro relevante.</li>
-    <li><strong>Importação por imagem:</strong> pode enviar os bytes completos das imagens recém-selecionadas, tipo de arquivo, idioma/moeda, instruções e esquema de extração.</li>
-    <li><strong>Análise opcional de notificação:</strong> pode enviar o pacote de origem, texto financeiro relevante normalizado e limitado, idioma/contexto e esquema estruturado. Não envia chave/ID Android da notificação, lista de apps, outras notificações, banco completo, OTP ou números completos de conta/cartão.</li>
-  </ul>
-  <p>Regras locais em português e inglês eliminam conteúdo irrelevante ou sensível antes de qualquer chamada de notificação. O Gyst não troca silenciosamente de provedor. O tratamento e a retenção pelo provedor seguem a política dele; revise-a antes do uso.</p>
+      <h2>1. Dados tratados localmente no dispositivo</h2>
+      <p>Por padrão, todos os seus dados ficam armazenados exclusivamente no banco SQLite local do dispositivo (<code>gyst.db</code>):</p>
+      <ul>
+        <li>orçamentos mensais, ciclo financeiro, categorias, despesas, receitas, assinaturas (fixos), parcelamentos, despesas previstas, cartões, metas e reservas;</li>
+        <li>conversas com o Consultor de IA, títulos, mensagens e metadados do provedor/modelo escolhido;</li>
+        <li>imagens de comprovantes/faturas ou extratos (OFX/CSV) selecionados expressamente para importação;</li>
+        <li>metadados de sincronização do Open Finance (Pluggy), contas/cartões mapeados e histórico de transações importadas;</li>
+        <li>no Android, apenas se a detecção opcional de notificações estiver ativada: pacote do app de origem permitido, título/texto financeiro filtrado e impressão digital (hash) para evitar duplicidades;</li>
+        <li>dados básicos da conta Google (nome, e-mail e foto de perfil) somente após login voluntário.</li>
+      </ul>
+      <p>Chaves de API (provedores de IA e credenciais Pluggy) ficam armazenadas em cofre seguro do sistema operacional, fora do banco financeiro e fora do backup do Google Drive.</p>
 
-  <h2>4. Armazenamento, retenção e backup</h2>
-  <ul>
-    <li>Dados duráveis ficam no banco local.</li>
-    <li>Imagens ficam em cache privado temporário e são removidas ao concluir/cancelar ou após 24 horas. Rascunhos não confirmados expirados também são apagados; importações concluídas mantêm somente hash/procedência, nunca a imagem.</li>
-    <li>Conteúdo de notificação é limitado e mantido durante processamento/revisão; texto bruto é apagado/redigido quando deixa de ser necessário, enquanto impressão digital e campos do rascunho podem permanecer para evitar duplicidades.</li>
-    <li>Chaves de provedor ficam fora do banco em armazenamento protegido pela plataforma e não entram no backup do Google Drive.</li>
-    <li>Com Google Drive habilitado, o banco durável — inclusive registros, conversas e rascunhos/metadados existentes — pode ser copiado para o <code>appDataFolder</code>. Imagens temporárias e chaves não fazem parte desse banco.</li>
-  </ul>
+      <h2>2. Integrações opcionais iniciadas pelo usuário</h2>
+      <ul>
+        <li><strong>Open Finance (Pluggy BYOK):</strong> você fornece seu próprio <code>Client ID</code>, <code>Client Secret</code> e <code>Item IDs</code>. O app se comunica diretamente via HTTPS/TLS com a API da Pluggy para importar contas, saldos, transações e faturas de cartão. Nenhum servidor do desenvolvedor do Gyst intermedia ou armazena essas credenciais ou transações.</li>
+        <li><strong>Google Drive (Backup) e Google Sheets (Planilha):</strong> quando você faz login com Google e solicita sincronização, o Gyst grava um backup do banco local na pasta privada <code>appDataFolder</code> do seu próprio Google Drive e, se ativado, exporta um resumo para uma planilha Google Sheets na sua conta. O uso de dados recebidos das APIs do Google segue a <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Google API Services User Data Policy</a>, incluindo os requisitos de Uso Limitado (Limited Use).</li>
+        <li><strong>Provedores de IA (BYOK):</strong> você escolhe o provedor/modelo (ex.: Gemini, OpenAI, Anthropic ou endpoint compatível) e informa sua própria chave. O Gyst envia apenas o contexto necessário para responder à conversa do Consultor ou extrair rascunhos da imagem selecionada. O tratamento e retenção seguem a política do provedor escolhido.</li>
+        <li><strong>Servidor MCP (Desktop):</strong> recurso opcional para conectar assistentes de IA externos (como Gemini CLI, Claude Desktop ou Cursor) ao seu banco local via <code>stdio</code> ou HTTP local protegido por token Bearer. Desativado por padrão até você executá-lo.</li>
+      </ul>
 
-  <h2>5. Permissões Android</h2>
-  <p><strong>Acesso às notificações</strong> autoriza o <code>NotificationListenerService</code> a receber notificações elegíveis dos apps permitidos. <strong>Mostrar notificações</strong> (<code>POST_NOTIFICATIONS</code>, Android 13+) autoriza o Gyst a exibir o aviso de revisão. Sem a segunda permissão, o rascunho ainda pode aparecer dentro do app.</p>
-  <p>O Gyst não usa serviço de acessibilidade, API privada ou varredura periódica. Veja o <a href="../android-transaction-detection.md">guia de detecção automática</a>.</p>
+      <h2>3. Permissões no Android</h2>
+      <ul>
+        <li><strong>Internet (<code>INTERNET</code>):</strong> necessária apenas quando você usa Open Finance (Pluggy), Google Drive/Sheets ou Consultor de IA BYOK.</li>
+        <li><strong>Acesso às notificações (<code>BIND_NOTIFICATION_LISTENER_SERVICE</code>, opcional):</strong> desativada por padrão. Quando ativada manualmente pelo usuário, lê apenas notificações dos apps financeiros que você autorizar, descartando localmente mensagens, chamadas, mídia e códigos OTP antes de qualquer persistência.</li>
+        <li><strong>Exibir notificações (<code>POST_NOTIFICATIONS</code>, opcional):</strong> exibe avisos locais de revisão de transações detectadas.</li>
+      </ul>
+      <p>O backup automático do sistema Android (<code>android:allowBackup</code>) é desativado para evitar cópias não solicitadas dos seus dados financeiros.</p>
 
-  <h2>6. Compartilhamento</h2>
-  <p>O Gyst não vende dados nem os compartilha para publicidade. Dados saem do dispositivo somente nos fluxos opcionais escolhidos: backup no Google Drive ou requisição ao provedor BYOK configurado.</p>
-  <p>O backup automático do sistema Android é desativado. A transferência para o Google Drive acontece somente quando você usa a sincronização do Gyst.</p>
+      <h2>4. Site (gyst.samluiz.com), cookies e terceiros</h2>
+      <ul>
+        <li>A página oficial (<a href="https://gyst.samluiz.com/">gyst.samluiz.com</a>) <strong>não utiliza cookies de rastreamento, Google Analytics, pixels ou publicidade</strong>.</li>
+        <li>A página carrega fontes tipográficas via Google Fonts e consulta a API pública do GitHub para exibir links de download da versão mais recente; esses serviços recebem o endereço IP padrão da requisição HTTP conforme suas respectivas políticas.</li>
+      </ul>
 
-  <h2>7. Segurança e diagnóstico</h2>
-  <p>São usadas chaves separadas do banco, integridade por chaves estrangeiras, idempotência, filtragem local e notificações privadas na tela bloqueada. Logs podem conter identificadores locais, estado e tipo de erro, mas nunca chave de API, payload completo, imagem completa, corpo completo de notificação, OTP, número completo de conta/cartão ou stack trace exibido ao usuário. Nenhum sistema é totalmente isento de risco.</p>
+      <h2>5. Compartilhamento, retenção e segurança</h2>
+      <ul>
+        <li>O Gyst <strong>não vende, aluga nem compartilha</strong> seus dados para marketing ou publicidade.</li>
+        <li>Todas as transmissões opcionais (Pluggy, Google APIs, provedores de IA) utilizam criptografia em trânsito (HTTPS/TLS).</li>
+        <li>Imagens temporárias de importação ficam em cache privado e são apagadas ao concluir/cancelar ou automaticamente após 24 horas.</li>
+      </ul>
 
-  <h2>8. Controles do usuário</h2>
-  <p>Você pode editar/excluir registros e conversas, cancelar importações, aprovar/rejeitar/excluir rascunhos, apagar dados derivados de notificações e sua proveniência, desativar IA/alertas/detecção, revogar permissões Android, remover sua chave BYOK, desconectar Google, remover backups e apagar dados locais ou desinstalar o app. Despesas já aprovadas permanecem como registros comuns até serem excluídas normalmente.</p>
+      <h2>6. Seus direitos (LGPD — Lei nº 13.709/2018 e GDPR)</h2>
+      <p>Você tem total controle sobre seus dados pessoais, incluindo os direitos de confirmação, acesso, correção, portabilidade (exportação CSV e Google Sheets), eliminação e revogação de consentimento (art. 18 da LGPD). As bases legais aplicáveis são a execução do serviço solicitado pelo usuário e o consentimento explícito para integrações opcionais. Ao optar por provedores de nuvem ou IA hospedados fora do Brasil (como Google ou provedores de IA BYOK), pode ocorrer transferência internacional sob a política do respectivo provedor.</p>
 
-  <h2>9. Crianças</h2>
-  <p>O app não é direcionado a menores de 13 anos.</p>
+      <h2 id="exclusao-dados">7. Exclusão de dados e desconexão de conta</h2>
+      <p>Como o Gyst não mantém servidor próprio de contas, você pode excluir todos os seus dados imediatamente e sem intermediação:</p>
+      <ul>
+        <li><strong>Dados locais no dispositivo:</strong> em <em>Configurações do Android → Apps → Gyst → Armazenamento → Limpar dados</em> (ou desinstalando o app). No Desktop, removendo a pasta <code>~/.gyst</code>.</li>
+        <li><strong>Backup no Google Drive e Google Sheets:</strong> desconecte sua conta Google na aba <em>Perfil</em> do Gyst e, se desejar, remova o acesso do Gyst em <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">myaccount.google.com/permissions</a> e apague a planilha no seu Google Drive.</li>
+        <li><strong>Credenciais Open Finance / IA:</strong> remova suas chaves dentro da aba <em>Perfil</em> do app e revogue conexões bancárias diretamente no painel da Pluggy ou no aplicativo do seu banco.</li>
+      </ul>
+      <p>Para dúvidas ou solicitações relacionadas à privacidade, escreva para <a href="mailto:samuelluizrl7@gmail.com">samuelluizrl7@gmail.com</a>.</p>
 
-  <h2>10. Alterações</h2>
-  <p>Esta política pode ser atualizada quando recursos ou práticas mudarem. A versão vigente ficará neste repositório e na página pública.</p>
+      <h2>8. Público infantil e alterações</h2>
+      <p>O Gyst não é direcionado a menores de 13 anos. Esta política pode ser atualizada quando novos recursos forem lançados; a versão vigente estará sempre disponível neste endereço.</p>
+    </article>
 
-  <h2>11. Contato</h2>
-  <p>Use os canais do projeto (issues/discussões do repositório).</p>
+    <!-- ENGLISH -->
+    <article id="lang-en" lang="en" hidden>
+      <h1>Privacy Policy — Gyst</h1>
+      <p class="meta">
+        <strong>Last updated:</strong> December 9, 2026 &nbsp;|&nbsp;
+        <strong>Version:</strong> 3.19.0<br />
+        <strong>Controller / Developer:</strong> Samuel Luiz &nbsp;|&nbsp;
+        <strong>Contact:</strong> <a href="mailto:samuelluizrl7@gmail.com">samuelluizrl7@gmail.com</a>
+      </p>
+
+      <div class="callout">
+        <strong>Plain-English summary:</strong> Gyst is an <code>offline-first</code> personal finance app. We do not operate a developer backend storing your financial data, we do not show ads, we do not sell data, and we do not embed analytics or tracking SDKs. Data leaves your device <strong>only</strong> for optional features you explicitly configure.
+      </div>
+
+      <h2>1. Data processed locally on your device</h2>
+      <p>By default, all data is stored exclusively in a local SQLite database on your device (<code>gyst.db</code>):</p>
+      <ul>
+        <li>monthly budgets, custom financial cycles, categories, expenses, income entries, subscriptions, installment plans, planned expenses, credit cards, goals, and reserves;</li>
+        <li>AI Advisor conversations, messages, and selected provider/model metadata;</li>
+        <li>receipt/statement images or OFX/CSV files explicitly picked by you for import;</li>
+        <li>Open Finance (Pluggy) sync metadata, mapped accounts/cards, and imported transaction history;</li>
+        <li>on Android, only if optional notification detection is enabled: allowed source app package, locally filtered transaction text, and a deduplication hash;</li>
+        <li>basic Google account profile info (name, email, avatar) only after voluntary sign-in.</li>
+      </ul>
+      <p>API keys (AI providers and Pluggy credentials) are kept in platform-protected credential storage, separate from the financial database and excluded from Google Drive backups.</p>
+
+      <h2>2. Optional user-initiated integrations</h2>
+      <ul>
+        <li><strong>Open Finance (Pluggy BYOK):</strong> you supply your own <code>Client ID</code>, <code>Client Secret</code>, and <code>Item IDs</code>. The app connects directly over HTTPS/TLS to Pluggy's API to import accounts, balances, transactions, and card bills. No Gyst developer server proxies or stores these credentials or transactions.</li>
+        <li><strong>Google Drive (Backup) &amp; Google Sheets:</strong> when you sign in with Google and trigger sync, Gyst stores an encrypted-in-transit backup of your local database in your own Google Drive <code>appDataFolder</code> and, if enabled, exports a summary to a Google Sheet in your Drive. Gyst's use of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements.</li>
+        <li><strong>AI Providers (BYOK):</strong> you choose the provider/model (e.g., Gemini, OpenAI, Anthropic, or compatible endpoint) and supply your own API key. Gyst sends only the context needed to answer your Advisor prompt or parse your chosen receipt image. Processing and retention are governed by your chosen provider's policy.</li>
+        <li><strong>MCP Server (Desktop):</strong> optional local bridge allowing external AI assistants (Gemini CLI, Claude Desktop, Cursor) to access your local database via <code>stdio</code> or Bearer-authenticated local HTTP. Off unless launched by you.</li>
+      </ul>
+
+      <h2>3. Android permissions</h2>
+      <ul>
+        <li><strong>Internet (<code>INTERNET</code>):</strong> used only for optional Open Finance (Pluggy), Google Drive/Sheets sync, or BYOK AI requests.</li>
+        <li><strong>Notification Access (<code>BIND_NOTIFICATION_LISTENER_SERVICE</code>, optional):</strong> disabled by default. When opted in, reads only notifications from financial apps you select, discarding chat messages, calls, media, and OTP codes locally before persistence.</li>
+        <li><strong>Post Notifications (<code>POST_NOTIFICATIONS</code>, optional):</strong> displays local review alerts for detected transactions.</li>
+      </ul>
+      <p>Android system auto-backup (<code>android:allowBackup</code>) is disabled to prevent unrequested copies of financial data.</p>
+
+      <h2>4. Website (gyst.samluiz.com), cookies, and third-party requests</h2>
+      <ul>
+        <li>The official website (<a href="https://gyst.samluiz.com/">gyst.samluiz.com</a>) sets <strong>no tracking cookies, analytics, pixels, or ads</strong>.</li>
+        <li>The landing page loads fonts from Google Fonts and queries the public GitHub Releases API to link the latest binaries; those services receive standard HTTP request metadata (such as IP address) under their own privacy policies.</li>
+      </ul>
+
+      <h2>5. Sharing, retention, and security</h2>
+      <ul>
+        <li>Gyst <strong>never sells, rents, or shares</strong> your data for advertising or marketing.</li>
+        <li>All optional network transfers use encryption in transit (HTTPS/TLS).</li>
+        <li>Temporary import images live in private cache and are deleted upon completion/cancellation or automatically after 24 hours.</li>
+      </ul>
+
+      <h2>6. Your privacy rights (LGPD &amp; GDPR)</h2>
+      <p>You retain full control over your data, including access, correction, portability (CSV / Google Sheets export), deletion, and withdrawal of consent. Processing relies on user-requested functionality and explicit opt-in consent. Optional cloud or AI providers you configure may process data outside your country under their own policies.</p>
+
+      <h2 id="data-deletion">7. Data deletion &amp; disconnecting accounts</h2>
+      <p>Because Gyst has no developer-hosted user accounts, you can delete all your data immediately at any time:</p>
+      <ul>
+        <li><strong>Local device data:</strong> via <em>Android Settings → Apps → Gyst → Storage → Clear data</em> (or uninstalling the app). On Desktop, delete the <code>~/.gyst</code> folder.</li>
+        <li><strong>Google Drive backup &amp; Google Sheets:</strong> sign out in Gyst's <em>Profile</em> tab, optionally revoke Gyst access at <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">myaccount.google.com/permissions</a>, and delete any exported spreadsheet in your Drive.</li>
+        <li><strong>Open Finance / AI credentials:</strong> clear your keys inside Gyst's <em>Profile</em> tab and revoke bank connections directly in Pluggy or your bank's app.</li>
+      </ul>
+      <p>For any privacy question or request, contact <a href="mailto:samuelluizrl7@gmail.com">samuelluizrl7@gmail.com</a>.</p>
+
+      <h2>8. Children &amp; updates</h2>
+      <p>Gyst is not directed to children under 13. We may update this policy when features change; the current version is always published at this URL.</p>
+    </article>
+  </main>
+
+  <footer>
+    <p>© 2026 Samuel Luiz — Gyst &nbsp;|&nbsp; <a href="./terms-of-service.html">Termos de Uso / Terms of Service</a> &nbsp;|&nbsp; <a href="mailto:samuelluizrl7@gmail.com">samuelluizrl7@gmail.com</a></p>
+  </footer>
+
+  <script>
+    (function () {
+      var pt = document.getElementById("lang-pt");
+      var en = document.getElementById("lang-en");
+      var btnPt = document.getElementById("btn-pt");
+      var btnEn = document.getElementById("btn-en");
+      function setLang(lang) {
+        var isEn = lang === "en";
+        pt.hidden = isEn;
+        en.hidden = !isEn;
+        btnPt.setAttribute("aria-pressed", String(!isEn));
+        btnEn.setAttribute("aria-pressed", String(isEn));
+        document.documentElement.lang = isEn ? "en" : "pt-BR";
+      }
+      btnPt.addEventListener("click", function () { setLang("pt"); });
+      btnEn.addEventListener("click", function () { setLang("en"); });
+      var params = new URLSearchParams(window.location.search);
+      var preferred = params.get("lang") || (navigator.language && navigator.language.toLowerCase().startsWith("pt") ? "pt" : "en");
+      setLang(preferred === "en" ? "en" : "pt");
+    })();
+  </script>
 </body>
 </html>

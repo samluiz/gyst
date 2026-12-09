@@ -1,13 +1,13 @@
 # Google Play Store Release Guide — Gyst
 
-Everything required to publish Gyst (`com.samluiz.gyst`) on Google Play Console is now prepared in this repository.
+Everything required to publish Gyst (`com.samluiz.gyst`) on Google Play Console is prepared in this repository.
 
 ## 1. Signed Play Store Bundle (`.aab`)
-Gyst has a dedicated **`playRelease`** Android build type in [androidApp/build.gradle.kts](file:///home/samluiz/projects/gyst/androidApp/build.gradle.kts) with [androidApp/src/playRelease/AndroidManifest.xml](file:///home/samluiz/projects/gyst/androidApp/src/playRelease/AndroidManifest.xml) that automatically strips `REQUEST_INSTALL_PACKAGES` (required by Google Play policy, since Google Play handles updates directly).
+Gyst has a dedicated **`playRelease`** Android build type in `androidApp/build.gradle.kts` with `androidApp/src/playRelease/AndroidManifest.xml` that automatically strips `REQUEST_INSTALL_PACKAGES` (required by Google Play policy, since Google Play handles updates directly).
 
 - **Local build:**
   ```bash
-  bash ./gradlew :androidApp:bundlePlayRelease -Papp.version=v3.16.0
+  bash ./gradlew :androidApp:bundlePlayRelease -Papp.version=v3.19.0
   ```
   Output: `androidApp/build/outputs/bundle/playRelease/androidApp-playRelease.aab`
 - **CI release:** `ci-cd-release.yml` automatically builds and attaches `gyst-<version>-play.aab` to every GitHub Release alongside the direct-install `gyst-<version>.apk`.
@@ -18,17 +18,37 @@ All graphics follow Google Play dimensions & safe zones:
 - **Feature Graphic (`1024×500` PNG):** `docs/assets/brand/gyst-play-feature-1024x500.png`
 - **Phone Screenshots (`412dp` / `1080px`):** `docs/assets/screenshots/` (or freshly exported from `GystEndToEndVisualAuditTest`)
 
-## 3. Store Listing URLs & Compliance
+## 3. Store Listing URLs & Contact
 - **Website:** `https://gyst.samluiz.com`
-- **Privacy Policy URL (required by Play Console):** `https://gyst.samluiz.com/legal/privacy-policy.html`
+- **Privacy Policy URL (required):** `https://gyst.samluiz.com/legal/privacy-policy.html`
+- **Data Deletion URL (if asked):** `https://gyst.samluiz.com/legal/privacy-policy.html#data-deletion`
 - **Terms of Service:** `https://gyst.samluiz.com/legal/terms-of-service.html`
+- **Support Email:** `samuelluizrl7@gmail.com`
 - **App Category:** Finance
-- **Data Safety Disclosure:**
-  - Data is stored locally on-device in SQLite (`gyst.db`).
-  - Optional Google Drive backup uses the user's own Google account (`drive.appdata` / user-authorized Drive file).
-  - Optional Open Finance (Pluggy) and AI Advisor are BYOK (Bring Your Own Key) — no developer-hosted user financial database.
-  - Optional `BIND_NOTIFICATION_LISTENER_SERVICE` is strictly opt-in and processed 100% on-device.
+- **Ads:** No (`This app does not contain ads`)
+- **In-app purchases:** No (100% free)
 
-## 4. Recommended Play Store Short & Full Description
+## 4. Play Console — Data Safety Form (Gabarito)
+1. **Does your app collect or share any of the required user data types?**
+   - Answer: **Yes** (only if user enables optional Google Drive/Sheets backup, Pluggy Open Finance BYOK, or AI Advisor BYOK).
+   - **Important:** Check **"Data is encrypted in transit" = Yes** (HTTPS/TLS).
+   - **Do you provide a way for users to request that their data is deleted?**
+     - Answer: **Yes** (or explain app does not create developer-hosted accounts; users can delete all local data, disconnect Google, and delete Drive/Sheets backups at any time — link `https://gyst.samluiz.com/legal/privacy-policy.html#data-deletion`).
+2. **Data types (all optional, user-initiated, never shared for ads/marketing):**
+   - **Personal info → Name, Email address:** Collected only if user signs in with Google (for Drive backup / Sheets export). Optional, App functionality only, not shared.
+   - **Financial info → User payment info / Purchase history / Other financial info:** Processed on-device; only transmitted off-device when user explicitly enables Google Drive backup (`appDataFolder`), Google Sheets export, Pluggy Open Finance (BYOK), or AI Advisor (BYOK). Optional, App functionality only, not shared with third parties for ads/analytics.
+   - **Photos and videos → Photos:** Only when user explicitly picks a receipt/statement image for BYOK AI import; temporary cache auto-deleted after completion/24h. Optional, App functionality only.
+
+## 5. Play Console — Financial Features Declaration
+- Select **"My app doesn't provide any financial features"** (or **"Personal financial management / budgeting"** if listed as non-regulated):
+  - Gyst does **not** offer loans, credit, banking, payments, crypto wallets, or regulated investment brokerage.
+  - It is strictly an offline-first personal budgeting and cash-flow planning tool; Open Finance is Bring-Your-Own-Key (BYOK) via Pluggy.
+
+## 6. Play Console — App Access & Sensitive Permissions Notes
+- **App Access:** All core features work without login (`offline-first`). No demo credentials are required to review the app.
+- **`BIND_NOTIFICATION_LISTENER_SERVICE`:** Strictly opt-in and disabled by default (only available in Manual mode). When enabled by the user, it parses transaction alerts from user-selected banking apps locally on-device to suggest expense drafts; OTPs, chats, calls, and media are discarded locally.
+- **Google OAuth Verification (Google Cloud Console):** Before public launch, verify your Google OAuth consent screen for the `drive.appdata` and `spreadsheets` scopes using `https://gyst.samluiz.com/legal/privacy-policy.html` so users do not see an "Unverified app" warning.
+
+## 7. Recommended Play Store Short & Full Description
 - **Short description (EN, ≤80 chars):** `Offline-first personal finance: real cycles, card bills, and 12-month forecast.`
 - **Short description (PT-BR, ≤80 chars):** `Finanças pessoais offline: ciclos reais, faturas e previsão de 12 meses.`

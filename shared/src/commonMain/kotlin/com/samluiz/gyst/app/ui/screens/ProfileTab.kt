@@ -335,6 +335,39 @@ internal fun ProfileTab(
             }
         }
         item {
+            val legalUriHandler = LocalUriHandler.current
+            val legalLang = if (s.languageCode.equals("pt", ignoreCase = true)) "pt" else "en"
+            PanelCard(title = s.v38.legalTitle, icon = Icons.Default.Info) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CompactPrimaryButton(
+                        text = s.v38.privacyPolicy,
+                        compact = true,
+                        subtle = true,
+                        squared = true,
+                        onClick = {
+                            runCatching {
+                                legalUriHandler.openUri("https://gyst.samluiz.com/legal/privacy-policy.html?lang=$legalLang")
+                            }
+                        },
+                    )
+                    CompactPrimaryButton(
+                        text = s.v38.termsOfService,
+                        compact = true,
+                        subtle = true,
+                        squared = true,
+                        onClick = {
+                            runCatching {
+                                legalUriHandler.openUri("https://gyst.samluiz.com/legal/terms-of-service.html?lang=$legalLang")
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        item {
             PanelCard(title = s.appVersion, icon = Icons.Default.Info) {
                 val update = state.appUpdate
                 val updateStatus = appUpdateStatusVisual(update, s)

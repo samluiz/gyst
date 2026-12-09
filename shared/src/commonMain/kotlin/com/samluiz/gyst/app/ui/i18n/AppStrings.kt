@@ -318,6 +318,9 @@ data class UiV38Strings(
     val plannedExpenseCardLabel: String,
     val plannedExpenseNoCard: String,
     val subscriptionBillingAuto: String,
+    val legalTitle: String,
+    val privacyPolicy: String,
+    val termsOfService: String,
 )
 
 @Immutable
@@ -2134,6 +2137,9 @@ private val ptBr =
                 plannedExpenseCardLabel = "Cartão (opcional)",
                 plannedExpenseNoCard = "Conta / Pix",
                 subscriptionBillingAuto = "Automático",
+                legalTitle = "Privacidade e termos",
+                privacyPolicy = "Política de privacidade",
+                termsOfService = "Termos de uso",
             ),
         help =
             ConceptHelpStrings(
@@ -3157,6 +3163,9 @@ private val enUs =
                 plannedExpenseCardLabel = "Credit card (optional)",
                 plannedExpenseNoCard = "Account / Pix",
                 subscriptionBillingAuto = "Automatic",
+                legalTitle = "Privacy & terms",
+                privacyPolicy = "Privacy policy",
+                termsOfService = "Terms of service",
             ),
         mcp = enMcpGuideStrings,
         help =

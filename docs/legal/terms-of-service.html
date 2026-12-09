@@ -3,41 +3,169 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Termos de Serviço - Gyst</title>
+  <meta name="description" content="Termos de Uso do Gyst (v3.19) — aplicativo offline-first de organização financeira pessoal." />
+  <title>Termos de Uso / Terms of Service — Gyst</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 40px auto; max-width: 860px; padding: 0 16px; line-height: 1.6; color: #1a1a1a; }
-    h1, h2 { line-height: 1.3; }
+    :root {
+      --bg: #faf8f4;
+      --surface: #f2efe8;
+      --text: #161614;
+      --muted: #4b4a44;
+      --border: #dcd8ce;
+      --accent: #1d5b42;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111110;
+        --surface: #1a1a18;
+        --text: #f3f1eb;
+        --muted: #b8b5ab;
+        --border: #2c2b27;
+        --accent: #c8a86b;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    .skip-link { position: absolute; left: -9999px; top: 0; background: var(--accent); color: #fff; padding: 8px 14px; }
+    .skip-link:focus { left: 12px; top: 12px; }
+    header { border-bottom: 1px solid var(--border); background: var(--surface); }
+    .header-inner, main, footer { max-width: 860px; margin: 0 auto; padding: 20px; }
+    .header-inner { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .brand { font-weight: 700; letter-spacing: 0.08em; text-decoration: none; color: var(--text); }
+    .lang-switch { display: flex; gap: 8px; }
+    .lang-btn { border: 1px solid var(--border); background: transparent; color: var(--text); padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 0.9rem; font-weight: 600; }
+    .lang-btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #111110; }
+    @media (prefers-color-scheme: light) { .lang-btn[aria-pressed="true"] { color: #ffffff; } }
+    a { color: var(--accent); }
+    a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    h1 { font-size: 1.9rem; line-height: 1.25; margin-top: 8px; }
+    h2 { font-size: 1.25rem; line-height: 1.3; margin-top: 2rem; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+    .meta { color: var(--muted); font-size: 0.95rem; }
+    li + li { margin-top: 0.4rem; }
+    [hidden] { display: none !important; }
+    footer { border-top: 1px solid var(--border); color: var(--muted); font-size: 0.9rem; margin-top: 32px; }
   </style>
 </head>
 <body>
-  <h1>Termos de Serviço - Gyst</h1>
-  <p><strong>Vigência:</strong> 13 de fevereiro de 2026</p>
+  <a class="skip-link" href="#content">Pular para o conteúdo / Skip to content</a>
+  <header>
+    <div class="header-inner">
+      <a class="brand" href="https://gyst.samluiz.com/">GYST</a>
+      <div class="lang-switch" role="group" aria-label="Language selector">
+        <button type="button" class="lang-btn" id="btn-pt" aria-pressed="true">Português (BR)</button>
+        <button type="button" class="lang-btn" id="btn-en" aria-pressed="false">English</button>
+      </div>
+    </div>
+  </header>
 
-  <h2>1. Objeto</h2>
-  <p>O Gyst é um aplicativo de organização financeira pessoal para uso individual.</p>
+  <main id="content">
+    <article id="lang-pt" lang="pt-BR">
+      <h1>Termos de Uso — Gyst</h1>
+      <p class="meta">
+        <strong>Última atualização:</strong> 9 de dezembro de 2026 &nbsp;|&nbsp;
+        <strong>Versão:</strong> 3.19.0<br />
+        <strong>Desenvolvedor:</strong> Samuel Luiz &nbsp;|&nbsp;
+        <strong>Contato:</strong> <a href="mailto:samuelluizrl7@gmail.com">samuelluizrl7@gmail.com</a>
+      </p>
 
-  <h2>2. Uso permitido</h2>
-  <p>Você concorda em usar o app de forma lícita, fornecer informações sob sua responsabilidade e manter a segurança do dispositivo e da conta Google.</p>
+      <h2>1. Objeto</h2>
+      <p>O Gyst é um aplicativo gratuito de organização e planejamento financeiro pessoal (<code>offline-first</code>) para uso individual. Ele não é uma instituição financeira, não intermedia pagamentos, não oferece empréstimos e não presta consultoria regulada.</p>
 
-  <h2>3. Conta Google e sincronização</h2>
-  <p>Login Google é opcional. A sincronização com Google Drive depende das permissões concedidas por você.</p>
+      <h2>2. Uso permitido e responsabilidades</h2>
+      <p>Você concorda em utilizar o aplicativo de forma lícita, manter a segurança do seu dispositivo, revisar os valores importados/calculados e proteger suas credenciais opcionais (conta Google, chaves de API de IA e credenciais Pluggy).</p>
 
-  <h2>4. Limitações</h2>
-  <p>O Gyst é ferramenta de apoio e não substitui consultoria contábil, jurídica ou financeira. O app é fornecido “como está”, sem garantia de disponibilidade contínua.</p>
+      <h2>3. Integrações opcionais de terceiros (BYOK e Google)</h2>
+      <ul>
+        <li><strong>Open Finance (Pluggy):</strong> a conexão bancária depende da conta e das credenciais configuradas por você na Pluggy. Eventuais atrasos, indisponibilidades ou diferenças de fechamento de fatura dependem da instituição bancária e do provedor Open Finance.</li>
+        <li><strong>Google Drive e Google Sheets:</strong> o login Google é opcional e utilizado apenas para backup privado e exportação de planilha mediante sua autorização.</li>
+        <li><strong>Provedores de IA e MCP:</strong> respostas do Consultor de IA e integrações MCP dependem dos modelos/provedores configurados por você e podem conter imprecisões; sempre valide decisões financeiras antes de agir.</li>
+      </ul>
 
-  <h2>5. Dados e backup</h2>
-  <p>Você é responsável por revisar os dados inseridos e manter backups quando necessário.</p>
+      <h2>4. Isenção de consultoria e garantias</h2>
+      <p>O Gyst é uma ferramenta de apoio e <strong>não substitui orientação financeira, contábil, tributária ou jurídica profissional</strong>. O software é fornecido "no estado em que se encontra" (<em>as is</em>), sem garantia de disponibilidade ininterrupta ou adequação a um propósito específico.</p>
 
-  <h2>6. Propriedade intelectual</h2>
-  <p>Código, marcas e conteúdo do projeto permanecem sob seus respectivos direitos e licenças.</p>
+      <h2>5. Propriedade intelectual</h2>
+      <p>O código-fonte, a marca Gyst, o logotipo (Horizon Area G) e demais ativos permanecem sob seus respectivos direitos autorais e licenças do projeto.</p>
 
-  <h2>7. Encerramento de uso</h2>
-  <p>Você pode parar de usar o app a qualquer momento, inclusive removendo dados locais e desinstalando.</p>
+      <h2>6. Encerramento de uso</h2>
+      <p>Você pode deixar de usar o Gyst a qualquer momento, removendo seus dados locais, revogando acessos opcionais (Google/Pluggy) e desinstalando o aplicativo, conforme detalhado na <a href="./privacy-policy.html#exclusao-dados">Política de Privacidade</a>.</p>
 
-  <h2>8. Alterações</h2>
-  <p>Os termos podem ser atualizados. A versão vigente será publicada neste repositório.</p>
+      <h2>7. Alterações e legislação aplicável</h2>
+      <p>Estes termos podem ser atualizados periodicamente. A versão vigente será publicada nesta página. Estes termos são regidos pelas leis da República Federativa do Brasil.</p>
 
-  <h2>9. Contato</h2>
-  <p>Use os canais do projeto (issues/discussões do repositório).</p>
+      <h2>8. Contato</h2>
+      <p>Dúvidas ou suporte: <a href="mailto:samuelluizrl7@gmail.com">samuelluizrl7@gmail.com</a> ou via <a href="https://github.com/samluiz/gyst/issues" target="_blank" rel="noopener">GitHub Issues</a>.</p>
+    </article>
+
+    <article id="lang-en" lang="en" hidden>
+      <h1>Terms of Service — Gyst</h1>
+      <p class="meta">
+        <strong>Last updated:</strong> December 9, 2026 &nbsp;|&nbsp;
+        <strong>Version:</strong> 3.19.0<br />
+        <strong>Developer:</strong> Samuel Luiz &nbsp;|&nbsp;
+        <strong>Contact:</strong> <a href="mailto:samuelluizrl7@gmail.com">samuelluizrl7@gmail.com</a>
+      </p>
+
+      <h2>1. Purpose</h2>
+      <p>Gyst is a free, <code>offline-first</code> personal finance and cash-flow planning application for individual use. Gyst is not a financial institution, does not process payments, does not offer loans or credit, and does not provide regulated financial advice.</p>
+
+      <h2>2. Permitted use &amp; responsibilities</h2>
+      <p>You agree to use the app lawfully, keep your device secure, review imported or calculated figures, and safeguard any optional credentials you configure (Google account, AI API keys, and Pluggy Open Finance keys).</p>
+
+      <h2>3. Optional third-party integrations (BYOK &amp; Google)</h2>
+      <ul>
+        <li><strong>Open Finance (Pluggy):</strong> bank connections rely on credentials you supply directly to Pluggy. Delays, outages, or statement timing differences depend on your bank and Open Finance provider.</li>
+        <li><strong>Google Drive &amp; Google Sheets:</strong> Google sign-in is optional and used solely for private backups and spreadsheet exports authorized by you.</li>
+        <li><strong>AI Providers &amp; MCP:</strong> AI Advisor outputs and MCP tool interactions rely on the models you configure and may be inaccurate; always verify figures before making financial decisions.</li>
+      </ul>
+
+      <h2>4. No financial advice &amp; disclaimer</h2>
+      <p>Gyst is a planning aid and <strong>does not replace professional financial, accounting, tax, or legal advice</strong>. The software is provided "as is", without warranties of uninterrupted availability or fitness for a particular purpose.</p>
+
+      <h2>5. Intellectual property</h2>
+      <p>Source code, the Gyst brand, the Horizon Area G mark, and project assets remain subject to their respective copyrights and repository licenses.</p>
+
+      <h2>6. Termination</h2>
+      <p>You may stop using Gyst at any time by clearing local data, revoking optional integrations (Google/Pluggy), and uninstalling the app, as described in our <a href="./privacy-policy.html#data-deletion">Privacy Policy</a>.</p>
+
+      <h2>7. Changes &amp; governing law</h2>
+      <p>We may update these terms as features evolve; the current version is always published at this URL. These terms are governed by the laws of Brazil.</p>
+
+      <h2>8. Contact</h2>
+      <p>Questions or support: <a href="mailto:samuelluizrl7@gmail.com">samuelluizrl7@gmail.com</a> or via <a href="https://github.com/samluiz/gyst/issues" target="_blank" rel="noopener">GitHub Issues</a>.</p>
+    </article>
+  </main>
+
+  <footer>
+    <p>© 2026 Samuel Luiz — Gyst &nbsp;|&nbsp; <a href="./privacy-policy.html">Política de Privacidade / Privacy Policy</a> &nbsp;|&nbsp; <a href="mailto:samuelluizrl7@gmail.com">samuelluizrl7@gmail.com</a></p>
+  </footer>
+
+  <script>
+    (function () {
+      var pt = document.getElementById("lang-pt");
+      var en = document.getElementById("lang-en");
+      var btnPt = document.getElementById("btn-pt");
+      var btnEn = document.getElementById("btn-en");
+      function setLang(lang) {
+        var isEn = lang === "en";
+        pt.hidden = isEn;
+        en.hidden = !isEn;
+        btnPt.setAttribute("aria-pressed", String(!isEn));
+        btnEn.setAttribute("aria-pressed", String(isEn));
+        document.documentElement.lang = isEn ? "en" : "pt-BR";
+      }
+      btnPt.addEventListener("click", function () { setLang("pt"); });
+      btnEn.addEventListener("click", function () { setLang("en"); });
+      var params = new URLSearchParams(window.location.search);
+      var preferred = params.get("lang") || (navigator.language && navigator.language.toLowerCase().startsWith("pt") ? "pt" : "en");
+      setLang(preferred === "en" ? "en" : "pt");
+    })();
+  </script>
 </body>
 </html>

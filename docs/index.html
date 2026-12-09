@@ -65,8 +65,8 @@
       --bg-elevated: #171715;
       --bg-subtle: #1C1C19;
       --ink: #F2EFE9;
-      --ink-muted: #9E9B92;
-      --ink-soft: #6F6C64;
+      --ink-muted: #AEA99F;
+      --ink-soft: #938F85;
       --brass: #C8A86B;
       --brass-bright: #E5C88B;
       --mint: #5CCB8B;
@@ -104,6 +104,26 @@
     }
 
     a { color: inherit; text-decoration: none; }
+    a:focus-visible, button:focus-visible {
+      outline: 2px solid var(--brass);
+      outline-offset: 2px;
+      border-radius: 6px;
+    }
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      background: var(--brass);
+      color: #111110;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: 6px;
+      z-index: 200;
+    }
+    .skip-link:focus {
+      left: 14px;
+      top: 14px;
+    }
     img { display: block; max-width: 100%; height: auto; }
 
     .container {
@@ -649,6 +669,7 @@
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#top">Skip to content</a>
   <header>
     <div class="container nav">
       <a href="#top" class="brand" aria-label="Gyst home">
@@ -873,10 +894,11 @@
       <div class="footer-links">
         <a href="./legal/privacy-policy.html" data-i18n="foot_privacy">Privacy Policy</a>
         <a href="./legal/terms-of-service.html" data-i18n="foot_terms">Terms of Service</a>
+        <a href="mailto:samuelluizrl7@gmail.com">samuelluizrl7@gmail.com</a>
         <a href="https://github.com/samluiz/gyst/releases" target="_blank" rel="noopener" data-i18n="foot_releases">Releases</a>
         <a href="https://github.com/samluiz/gyst" target="_blank" rel="noopener">GitHub</a>
       </div>
-      <div>© <span id="year"></span> Gyst · gyst.samluiz.com</div>
+      <div>© <span id="year"></span> Samuel Luiz · Gyst · gyst.samluiz.com</div>
     </div>
   </footer>
 
