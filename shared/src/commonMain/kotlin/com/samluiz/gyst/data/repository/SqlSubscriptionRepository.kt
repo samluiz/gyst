@@ -7,6 +7,18 @@ class SqlSubscriptionRepository(private val holder: DatabaseHolder) : Subscripti
     override suspend fun upsert(subscription: Subscription) {
         val endYm = subscription.endYearMonth?.toString()
         val matchKw = subscription.matchKeyword?.trim()?.takeIf(String::isNotBlank)
+        val normalizedCardId =
+            if (subscription.billingMode == SubscriptionBillingMode.CARD) {
+                subscription.creditCardId?.trim()?.takeIf(String::isNotBlank)
+            } else {
+                null
+            }
+        val normalizedMode =
+            if (subscription.billingMode == SubscriptionBillingMode.CARD && normalizedCardId == null) {
+                SubscriptionBillingMode.AUTO
+            } else {
+                subscription.billingMode
+            }
         holder.withDatabase { db ->
             db.financeQueries.upsertSubscription(
                 name = subscription.name,
@@ -17,6 +29,8 @@ class SqlSubscriptionRepository(private val holder: DatabaseHolder) : Subscripti
                 start_year_month = subscription.startYearMonth.toString(),
                 end_year_month = endYm,
                 match_keyword = matchKw,
+                billing_mode = normalizedMode.name,
+                credit_card_id = normalizedCardId,
                 id = subscription.id,
                 id_ = subscription.id,
                 name_ = subscription.name,
@@ -27,6 +41,8 @@ class SqlSubscriptionRepository(private val holder: DatabaseHolder) : Subscripti
                 start_year_month_ = subscription.startYearMonth.toString(),
                 end_year_month_ = endYm,
                 match_keyword_ = matchKw,
+                billing_mode_ = normalizedMode.name,
+                credit_card_id_ = normalizedCardId,
             )
         }
     }
@@ -44,6 +60,8 @@ class SqlSubscriptionRepository(private val holder: DatabaseHolder) : Subscripti
                     startYearMonth = YearMonth.parse(it.start_year_month),
                     endYearMonth = it.end_year_month?.let { raw -> runCatching { YearMonth.parse(raw) }.getOrNull() },
                     matchKeyword = it.match_keyword?.takeIf(String::isNotBlank),
+                    billingMode = SubscriptionBillingMode.fromRaw(it.billing_mode),
+                    creditCardId = it.credit_card_id?.takeIf(String::isNotBlank),
                 )
             }
         }
@@ -61,6 +79,8 @@ class SqlSubscriptionRepository(private val holder: DatabaseHolder) : Subscripti
                     startYearMonth = YearMonth.parse(it.start_year_month),
                     endYearMonth = it.end_year_month?.let { raw -> runCatching { YearMonth.parse(raw) }.getOrNull() },
                     matchKeyword = it.match_keyword?.takeIf(String::isNotBlank),
+                    billingMode = SubscriptionBillingMode.fromRaw(it.billing_mode),
+                    creditCardId = it.credit_card_id?.takeIf(String::isNotBlank),
                 )
             }
         }

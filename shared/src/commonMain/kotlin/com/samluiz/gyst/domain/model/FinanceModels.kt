@@ -104,6 +104,17 @@ data class RecurringExpenseSeries(
     val active: Boolean,
 )
 
+enum class SubscriptionBillingMode {
+    AUTO,
+    ACCOUNT,
+    CARD,
+    ;
+
+    companion object {
+        fun fromRaw(raw: String?): SubscriptionBillingMode = entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: AUTO
+    }
+}
+
 data class Subscription(
     val id: String,
     val name: String,
@@ -114,6 +125,8 @@ data class Subscription(
     val startYearMonth: YearMonth,
     val endYearMonth: YearMonth? = null,
     val matchKeyword: String? = null,
+    val billingMode: SubscriptionBillingMode = SubscriptionBillingMode.AUTO,
+    val creditCardId: String? = null,
 )
 
 data class InstallmentPlan(

@@ -87,8 +87,12 @@ CREATE TABLE subscription (
     start_year_month TEXT NOT NULL,
     end_year_month TEXT,
     match_keyword TEXT,
+    billing_mode TEXT NOT NULL DEFAULT 'AUTO',
+    credit_card_id TEXT,
     CHECK(active IN (0, 1)),
-    FOREIGN KEY (category_id) REFERENCES category(id) ON DELETE RESTRICT
+    CHECK(billing_mode IN ('AUTO', 'ACCOUNT', 'CARD')),
+    FOREIGN KEY (category_id) REFERENCES category(id) ON DELETE RESTRICT,
+    FOREIGN KEY (credit_card_id) REFERENCES credit_card(id) ON DELETE SET NULL
 );
 
 CREATE TABLE installment_plan (
@@ -491,6 +495,10 @@ ON payment_schedule_item(due_date);
 CREATE INDEX IF NOT EXISTS idx_subscription_active
 ON subscription(active, amount_cents);
 
+CREATE INDEX IF NOT EXISTS idx_subscription_credit_card
+ON subscription(credit_card_id)
+WHERE credit_card_id IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS idx_installment_active_end
 ON installment_plan(active, end_year_month);
 
@@ -755,11 +763,13 @@ SET name = ?,
     active = ?,
     start_year_month = ?,
     end_year_month = ?,
-    match_keyword = ?
+    match_keyword = ?,
+    billing_mode = ?,
+    credit_card_id = ?
 WHERE id = ?;
 
-INSERT OR IGNORE INTO subscription(id, name, amount_cents, billing_day, category_id, active, start_year_month, end_year_month, match_keyword)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT OR IGNORE INTO subscription(id, name, amount_cents, billing_day, category_id, active, start_year_month, end_year_month, match_keyword, billing_mode, credit_card_id)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 }
 
 selectSubscriptions:

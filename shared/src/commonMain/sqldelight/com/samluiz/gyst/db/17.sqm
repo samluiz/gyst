@@ -1,0 +1,6 @@
+ALTER TABLE subscription ADD COLUMN billing_mode TEXT NOT NULL DEFAULT 'AUTO';
+ALTER TABLE subscription ADD COLUMN credit_card_id TEXT REFERENCES credit_card(id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_subscription_credit_card
+ON subscription(credit_card_id)
+WHERE credit_card_id IS NOT NULL;

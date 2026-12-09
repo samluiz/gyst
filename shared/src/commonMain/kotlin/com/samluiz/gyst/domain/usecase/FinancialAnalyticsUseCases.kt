@@ -17,6 +17,7 @@ import com.samluiz.gyst.domain.model.SavingsReserve
 import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.Subscription
+import com.samluiz.gyst.domain.model.SubscriptionBillingMode
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.model.normalizeTransactionText
@@ -1136,17 +1137,26 @@ object FinancialAnalytics {
                                 }
                         }
                         ScheduleKind.SUBSCRIPTION -> {
-                            if (explicitCardOnly) return@forEach
                             val sub = activeSubsById[sched.refId] ?: return@forEach
-                            resolveCommitmentCreditCardId(
-                                entityKind = null,
-                                refId = sub.id,
-                                commitmentName = listOfNotNull(sub.name, sub.matchKeyword).joinToString(" "),
-                                amountCents = sched.amountCents,
-                                creditAccounts = creditAccounts,
-                                entityMetadata = entityMetadata,
-                                sortedLookupExpenses = sortedLookupExpenses,
-                            )
+                            when (sub.billingMode) {
+                                SubscriptionBillingMode.ACCOUNT -> null
+                                SubscriptionBillingMode.CARD -> sub.creditCardId?.takeIf(String::isNotBlank)
+                                SubscriptionBillingMode.AUTO -> {
+                                    if (explicitCardOnly) {
+                                        null
+                                    } else {
+                                        resolveCommitmentCreditCardId(
+                                            entityKind = null,
+                                            refId = sub.id,
+                                            commitmentName = listOfNotNull(sub.name, sub.matchKeyword).joinToString(" "),
+                                            amountCents = sched.amountCents,
+                                            creditAccounts = creditAccounts,
+                                            entityMetadata = entityMetadata,
+                                            sortedLookupExpenses = sortedLookupExpenses,
+                                        )
+                                    }
+                                }
+                            }
                         }
                         ScheduleKind.PLANNED -> null
                     } ?: return@forEach

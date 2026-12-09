@@ -75,6 +75,7 @@ import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.MonthlySummary
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.Subscription
+import com.samluiz.gyst.domain.model.SubscriptionBillingMode
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.model.normalizeTransactionText
@@ -110,11 +111,11 @@ internal fun DespesasTab(
     onAddCategory: (String, ((String) -> Unit)?) -> Unit,
     onUpdateCategory: (String, String, ((Boolean) -> Unit)?) -> Unit,
     onDeleteCategory: (String, ((Boolean, Long) -> Unit)?) -> Unit,
-    onAddSubscription: (String, Long, Int, String, YearMonth?, String?) -> Unit,
+    onAddSubscription: (String, Long, Int, String, YearMonth?, String?, SubscriptionBillingMode, String?) -> Unit,
     onAddInstallment: (String, Long, Int, String, String?) -> Unit,
     onUpdateExpense: (String, Long, String, String?, Boolean, LocalDate?, PaymentMethod?, String?) -> Unit,
     onDeleteExpense: (String) -> Unit,
-    onUpdateSubscription: (String, String, Long, Int, String, YearMonth?, String?) -> Unit,
+    onUpdateSubscription: (String, String, Long, Int, String, YearMonth?, String?, SubscriptionBillingMode, String?) -> Unit,
     onDeleteSubscription: (String) -> Unit,
     onUpdateInstallment: (String, String, Long, Int, String, String?) -> Unit,
     onDeleteInstallment: (String) -> Unit,
@@ -495,6 +496,7 @@ internal fun DespesasTab(
                         visibleSubscriptions = visibleSubscriptions,
                         categoryById = categoryById,
                         categoryIndexById = categoryIndexById,
+                        cardById = cardById,
                         visibleCount = subscriptionsVisibleCount,
                         onLoadMore = { subscriptionsVisibleCount += 30 },
                         listState = subscriptionsListState,
@@ -1270,6 +1272,7 @@ private fun SubscriptionsSectionList(
     visibleSubscriptions: List<Subscription>,
     categoryById: Map<String, Category>,
     categoryIndexById: Map<String, Int>,
+    cardById: Map<String, CreditCard>,
     visibleCount: Int,
     onLoadMore: () -> Unit,
     listState: LazyListState,
@@ -1289,6 +1292,13 @@ private fun SubscriptionsSectionList(
                 val catName = categoryById[item.categoryId]?.name ?: s.category
                 val catIndex = categoryIndexById[item.categoryId] ?: 0
                 val dotColor = palette.chartSeries[catIndex % palette.chartSeries.size]
+                val billingSourceSuffix =
+                    when (item.billingMode) {
+                        SubscriptionBillingMode.AUTO -> ""
+                        SubscriptionBillingMode.ACCOUNT -> " • ${s.v38.plannedExpenseNoCard}"
+                        SubscriptionBillingMode.CARD ->
+                            item.creditCardId?.let { cardById[it]?.name }?.let { " • $it" }.orEmpty()
+                    }
                 val endSuffix =
                     item.endYearMonth?.let { endYm ->
                         " • ${s.v32.subscriptionEndsLabel.replace("{month}", formatYearMonthHuman(endYm, s.languageCode))}"
@@ -1300,7 +1310,7 @@ private fun SubscriptionsSectionList(
                         .orEmpty()
                 EditorialLedgerRow(
                     title = item.name,
-                    subtitle = "$catName • ${s.ledger.billingDay} ${item.billingDay}$endSuffix$keywordSuffix",
+                    subtitle = "$catName • ${s.ledger.billingDay} ${item.billingDay}$billingSourceSuffix$endSuffix$keywordSuffix",
                     amountText = formatBrl(item.amountCents),
                     amountColor = MaterialTheme.colorScheme.onSurface,
                     dotColor = dotColor,

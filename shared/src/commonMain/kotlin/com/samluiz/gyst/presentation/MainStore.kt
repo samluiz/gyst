@@ -1560,6 +1560,8 @@ class MainStore(
         categoryId: String,
         endYearMonth: YearMonth? = null,
         matchKeyword: String? = null,
+        billingMode: SubscriptionBillingMode = SubscriptionBillingMode.AUTO,
+        creditCardId: String? = null,
     ) {
         scope.launchSafely {
             expenseActions.addSubscription(
@@ -1571,6 +1573,8 @@ class MainStore(
                         categoryId = categoryId,
                         endYearMonth = endYearMonth,
                         matchKeyword = matchKeyword,
+                        billingMode = billingMode,
+                        creditCardId = creditCardId,
                     ),
                 requireCategoryId = ::requireCategoryId,
                 requireName = ::requireName,
@@ -1663,6 +1667,8 @@ class MainStore(
         categoryId: String,
         endYearMonth: YearMonth? = null,
         matchKeyword: String? = null,
+        billingMode: SubscriptionBillingMode = SubscriptionBillingMode.AUTO,
+        creditCardId: String? = null,
     ) {
         scope.launchSafely {
             expenseActions.updateSubscription(
@@ -1673,6 +1679,8 @@ class MainStore(
                 categoryId = categoryId,
                 endYearMonth = endYearMonth,
                 matchKeyword = matchKeyword,
+                billingMode = billingMode,
+                creditCardId = creditCardId,
             )
         }
     }

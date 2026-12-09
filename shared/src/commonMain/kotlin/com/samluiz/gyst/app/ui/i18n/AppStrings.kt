@@ -317,6 +317,7 @@ data class UiV38Strings(
     val cardPartialMustExceedAccounted: String,
     val plannedExpenseCardLabel: String,
     val plannedExpenseNoCard: String,
+    val subscriptionBillingAuto: String,
 )
 
 @Immutable
@@ -2128,6 +2129,7 @@ private val ptBr =
                 cardPartialMustExceedAccounted = "Informe um valor acima do já contabilizado ({amount}).",
                 plannedExpenseCardLabel = "Cartão (opcional)",
                 plannedExpenseNoCard = "Conta / Pix",
+                subscriptionBillingAuto = "Automático",
             ),
         help =
             ConceptHelpStrings(
@@ -3148,6 +3150,7 @@ private val enUs =
                 cardPartialMustExceedAccounted = "Enter an amount above what is already counted ({amount}).",
                 plannedExpenseCardLabel = "Credit card (optional)",
                 plannedExpenseNoCard = "Account / Pix",
+                subscriptionBillingAuto = "Automatic",
             ),
         mcp = enMcpGuideStrings,
         help =

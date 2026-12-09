@@ -84,6 +84,8 @@ internal class StoreExpenseActions(
                 startYearMonth = getState().currentMonth,
                 endYearMonth = draft.endYearMonth,
                 matchKeyword = draft.matchKeyword?.trim()?.takeIf(String::isNotBlank),
+                billingMode = draft.billingMode,
+                creditCardId = draft.creditCardId?.takeIf(String::isNotBlank),
             ),
             monthsAhead = 12,
             scheduleStartYearMonth = getState().currentMonth,
@@ -215,6 +217,8 @@ internal class StoreExpenseActions(
         categoryId: String,
         endYearMonth: YearMonth? = null,
         matchKeyword: String? = null,
+        billingMode: SubscriptionBillingMode = SubscriptionBillingMode.AUTO,
+        creditCardId: String? = null,
     ) {
         requireNonNegative(amountCents)
         requireCategoryId(categoryId)
@@ -239,6 +243,8 @@ internal class StoreExpenseActions(
                 startYearMonth = existing?.startYearMonth ?: currentMonth,
                 endYearMonth = endYearMonth,
                 matchKeyword = preservedMatchKeyword,
+                billingMode = billingMode,
+                creditCardId = creditCardId?.takeIf(String::isNotBlank),
             ),
             monthsAhead = 12,
             scheduleStartYearMonth = currentMonth,

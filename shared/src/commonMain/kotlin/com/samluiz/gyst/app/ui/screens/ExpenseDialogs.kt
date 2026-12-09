@@ -24,6 +24,7 @@ import com.samluiz.gyst.domain.model.CreditCard
 import com.samluiz.gyst.domain.model.IncomeKind
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.RecurrenceType
+import com.samluiz.gyst.domain.model.SubscriptionBillingMode
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.usecase.monthBounds
@@ -88,10 +89,10 @@ internal fun ExpenseDialogs(
     onAddCategory: (String, ((String) -> Unit)?) -> Unit,
     onUpdateCategory: (String, String, ((Boolean) -> Unit)?) -> Unit,
     onDeleteCategory: (String, ((Boolean, Long) -> Unit)?) -> Unit,
-    onAddSubscription: (String, Long, Int, String, YearMonth?, String?) -> Unit,
+    onAddSubscription: (String, Long, Int, String, YearMonth?, String?, SubscriptionBillingMode, String?) -> Unit,
     onAddInstallment: (String, Long, Int, String, String?) -> Unit,
     onUpdateExpense: (String, Long, String, String?, Boolean, LocalDate?, PaymentMethod?, String?) -> Unit,
-    onUpdateSubscription: (String, String, Long, Int, String, YearMonth?, String?) -> Unit,
+    onUpdateSubscription: (String, String, Long, Int, String, YearMonth?, String?, SubscriptionBillingMode, String?) -> Unit,
     onUpdateInstallment: (String, String, Long, Int, String, String?) -> Unit,
 ) {
     if (dialogs.showAddExpenseDialog) {
@@ -203,12 +204,14 @@ internal fun ExpenseDialogs(
             initialCategoryId = null,
             initialEndYearMonth = null,
             initialMatchKeyword = null,
+            initialBillingMode = SubscriptionBillingMode.AUTO,
+            initialCreditCardId = null,
             onDismiss = { dialogs.showAddSubscriptionDialog = false },
             onAddCategory = onAddCategory,
             onUpdateCategory = onUpdateCategory,
             onDeleteCategory = onDeleteCategory,
-            onSubmit = { name, amountCents, day, categoryId, endMonth, matchKeyword ->
-                onAddSubscription(name, amountCents, day, categoryId, endMonth, matchKeyword)
+            onSubmit = { name, amountCents, day, categoryId, endMonth, matchKeyword, billingMode, creditCardId ->
+                onAddSubscription(name, amountCents, day, categoryId, endMonth, matchKeyword, billingMode, creditCardId)
                 dialogs.showAddSubscriptionDialog = false
             },
         )
@@ -227,12 +230,24 @@ internal fun ExpenseDialogs(
                 initialCategoryId = current.categoryId,
                 initialEndYearMonth = current.endYearMonth,
                 initialMatchKeyword = current.matchKeyword,
+                initialBillingMode = current.billingMode,
+                initialCreditCardId = current.creditCardId,
                 onDismiss = { dialogs.editingSubscriptionId = null },
                 onAddCategory = onAddCategory,
                 onUpdateCategory = onUpdateCategory,
                 onDeleteCategory = onDeleteCategory,
-                onSubmit = { name, amountCents, day, categoryId, endMonth, matchKeyword ->
-                    onUpdateSubscription(subscriptionId, name, amountCents, day, categoryId, endMonth, matchKeyword)
+                onSubmit = { name, amountCents, day, categoryId, endMonth, matchKeyword, billingMode, creditCardId ->
+                    onUpdateSubscription(
+                        subscriptionId,
+                        name,
+                        amountCents,
+                        day,
+                        categoryId,
+                        endMonth,
+                        matchKeyword,
+                        billingMode,
+                        creditCardId,
+                    )
                     dialogs.editingSubscriptionId = null
                 },
             )
@@ -632,11 +647,13 @@ private fun SubscriptionFormDialog(
     initialCategoryId: String?,
     initialEndYearMonth: YearMonth?,
     initialMatchKeyword: String?,
+    initialBillingMode: SubscriptionBillingMode,
+    initialCreditCardId: String?,
     onDismiss: () -> Unit,
     onAddCategory: (String, ((String) -> Unit)?) -> Unit,
     onUpdateCategory: (String, String, ((Boolean) -> Unit)?) -> Unit,
     onDeleteCategory: (String, ((Boolean, Long) -> Unit)?) -> Unit,
-    onSubmit: (String, Long, Int, String, YearMonth?, String?) -> Unit,
+    onSubmit: (String, Long, Int, String, YearMonth?, String?, SubscriptionBillingMode, String?) -> Unit,
 ) {
     var description by remember(initialName) { mutableStateOf(initialName) }
     var amountCentsDigits by remember(initialAmountCents) { mutableStateOf(initialAmountCents) }
@@ -644,7 +661,11 @@ private fun SubscriptionFormDialog(
     var selectedCategoryId by remember(initialCategoryId) { mutableStateOf(initialCategoryId) }
     var endMonthText by remember(initialEndYearMonth) { mutableStateOf(initialEndYearMonth?.toString().orEmpty()) }
     var matchKeyword by remember(initialMatchKeyword) { mutableStateOf(initialMatchKeyword.orEmpty()) }
+    var selectedBillingMode by remember(initialBillingMode) { mutableStateOf(initialBillingMode) }
+    var selectedCreditCardId by remember(initialCreditCardId) { mutableStateOf(initialCreditCardId) }
     var attemptedSave by remember { mutableStateOf(false) }
+
+    val activeCreditCards = remember(state.creditCards) { state.creditCards.filter { it.active } }
 
     val selectedCategory = state.categories.firstOrNull { it.id == selectedCategoryId }
     val amountCents = amountCentsDigits.toLongOrNull() ?: 0L
@@ -707,6 +728,50 @@ private fun SubscriptionFormDialog(
             onDeleteCategory = onDeleteCategory,
             isError = attemptedSave && categoryInvalid,
         )
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = s.v38.plannedExpenseCardLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                CompactPrimaryButton(
+                    text = s.v38.subscriptionBillingAuto,
+                    compact = true,
+                    subtle = selectedBillingMode != SubscriptionBillingMode.AUTO,
+                    squared = true,
+                    onClick = {
+                        selectedBillingMode = SubscriptionBillingMode.AUTO
+                        selectedCreditCardId = null
+                    },
+                )
+                CompactPrimaryButton(
+                    text = s.v38.plannedExpenseNoCard,
+                    compact = true,
+                    subtle = selectedBillingMode != SubscriptionBillingMode.ACCOUNT,
+                    squared = true,
+                    onClick = {
+                        selectedBillingMode = SubscriptionBillingMode.ACCOUNT
+                        selectedCreditCardId = null
+                    },
+                )
+                activeCreditCards.forEach { card ->
+                    CompactPrimaryButton(
+                        text = card.name,
+                        compact = true,
+                        subtle = !(selectedBillingMode == SubscriptionBillingMode.CARD && selectedCreditCardId == card.id),
+                        squared = true,
+                        onClick = {
+                            selectedBillingMode = SubscriptionBillingMode.CARD
+                            selectedCreditCardId = card.id
+                        },
+                    )
+                }
+            }
+        }
         CompactPrimaryButton(
             submitLabel,
             enabled = canSave,
@@ -724,6 +789,8 @@ private fun SubscriptionFormDialog(
                     category.id,
                     parsedEndMonth,
                     matchKeyword.trim().takeIf(String::isNotBlank),
+                    selectedBillingMode,
+                    selectedCreditCardId.takeIf { selectedBillingMode == SubscriptionBillingMode.CARD },
                 )
             },
         )
