@@ -100,10 +100,12 @@ CREATE TABLE installment_plan (
     start_year_month TEXT NOT NULL,
     end_year_month TEXT NOT NULL,
     category_id TEXT NOT NULL,
+    credit_card_id TEXT,
     active INTEGER NOT NULL,
     CHECK(active IN (0, 1)),
     CHECK(end_year_month >= start_year_month),
-    FOREIGN KEY (category_id) REFERENCES category(id) ON DELETE RESTRICT
+    FOREIGN KEY (category_id) REFERENCES category(id) ON DELETE RESTRICT,
+    FOREIGN KEY (credit_card_id) REFERENCES credit_card(id) ON DELETE SET NULL
 );
 
 CREATE TABLE planned_expense (
@@ -120,6 +122,10 @@ CREATE TABLE planned_expense (
     FOREIGN KEY (category_id) REFERENCES category(id) ON DELETE RESTRICT,
     FOREIGN KEY (credit_card_id) REFERENCES credit_card(id) ON DELETE SET NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_installment_plan_credit_card
+ON installment_plan(credit_card_id)
+WHERE credit_card_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_planned_expense_credit_card
 ON planned_expense(credit_card_id)
@@ -777,13 +783,14 @@ SET name = ?,
     start_year_month = ?,
     end_year_month = ?,
     category_id = ?,
+    credit_card_id = ?,
     active = ?
 WHERE id = ?;
 
 INSERT OR IGNORE INTO installment_plan(
-    id, name, total_installments, total_amount_cents, monthly_amount_cents, start_year_month, end_year_month, category_id, active
+    id, name, total_installments, total_amount_cents, monthly_amount_cents, start_year_month, end_year_month, category_id, credit_card_id, active
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 }
 
 selectInstallmentPlans:

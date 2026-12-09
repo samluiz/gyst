@@ -1583,6 +1583,7 @@ class MainStore(
         amountCents: Long,
         totalInstallments: Int,
         categoryId: String,
+        creditCardId: String? = null,
     ) {
         scope.launchSafely {
             expenseActions.addInstallment(
@@ -1592,6 +1593,7 @@ class MainStore(
                         amountCents = amountCents,
                         totalInstallments = totalInstallments,
                         categoryId = categoryId,
+                        creditCardId = creditCardId,
                     ),
                 requireCategoryId = ::requireCategoryId,
                 requireName = ::requireName,
@@ -1687,9 +1689,17 @@ class MainStore(
         amountCents: Long,
         totalInstallments: Int,
         categoryId: String,
+        creditCardId: String? = null,
     ) {
         scope.launchSafely {
-            expenseActions.updateInstallment(installmentId, name, amountCents, totalInstallments, categoryId)
+            expenseActions.updateInstallment(
+                installmentId = installmentId,
+                name = name,
+                amountCents = amountCents,
+                totalInstallments = totalInstallments,
+                categoryId = categoryId,
+                creditCardId = creditCardId,
+            )
         }
     }
 

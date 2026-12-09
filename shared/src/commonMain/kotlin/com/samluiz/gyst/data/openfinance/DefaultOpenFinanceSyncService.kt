@@ -2203,7 +2203,7 @@ class DefaultOpenFinanceSyncService(
                         ScheduleKind.INSTALLMENT -> {
                             val plan = activeInstById[sched.refId] ?: return@forEach
                             val planMeta = allMetaByKey["${OpenFinanceEntityKind.INSTALLMENT.name}:${plan.id}"]
-                            val paid =
+                            val matchedByExpense =
                                 cycleExpenses.any { exp ->
                                     FinancialAnalytics.expenseMatchesInstallment(
                                         expense = exp,
@@ -2213,7 +2213,18 @@ class DefaultOpenFinanceSyncService(
                                         planMeta = planMeta,
                                     )
                                 }
-                            if (paid) {
+                            val closedBillArrivedForCard =
+                                plan.creditCardId?.let { cardId ->
+                                    val linkedAccount = creditAccountByCardId[cardId]
+                                    val matchedBill =
+                                        linkedAccount?.let { acc ->
+                                            billsByAccountId[acc.id].orEmpty()
+                                                .filter { FinancialCycle.cycleMonthForDate(it.dueDate, cycleConfig) == targetCycle }
+                                                .maxByOrNull { it.dueDate }
+                                        }
+                                    matchedBill != null && (matchedBill.totalAmountCents > 0L || matchedBill.isPaid)
+                                } ?: false
+                            if (matchedByExpense || closedBillArrivedForCard) {
                                 runCatching { schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso) }
                                 reconciled++
                             }
@@ -2259,14 +2270,32 @@ class DefaultOpenFinanceSyncService(
                     }
                 }
             } else {
-                dueInCycle
-                    .filter { it.kind == ScheduleKind.PLANNED }
-                    .forEach { sched ->
-                        val planned = activePlannedById[sched.refId] ?: return@forEach
-                        if (planned.isCardBillPartial) {
-                            partialSchedules += sched to planned
+                dueInCycle.forEach { sched ->
+                    when (sched.kind) {
+                        ScheduleKind.PLANNED -> {
+                            val planned = activePlannedById[sched.refId] ?: return@forEach
+                            if (planned.isCardBillPartial) {
+                                partialSchedules += sched to planned
+                            }
                         }
+                        ScheduleKind.INSTALLMENT -> {
+                            val plan = activeInstById[sched.refId] ?: return@forEach
+                            val cardId = plan.creditCardId ?: return@forEach
+                            val linkedAccount = creditAccountByCardId[cardId]
+                            val matchedBill =
+                                linkedAccount?.let { acc ->
+                                    billsByAccountId[acc.id].orEmpty()
+                                        .filter { FinancialCycle.cycleMonthForDate(it.dueDate, cycleConfig) == targetCycle }
+                                        .maxByOrNull { it.dueDate }
+                                }
+                            if (matchedBill != null && (matchedBill.totalAmountCents > 0L || matchedBill.isPaid)) {
+                                runCatching { schedRepo.markStatus(sched.id, ScheduleStatus.PAID, syncedAtIso) }
+                                reconciled++
+                            }
+                        }
+                        else -> Unit
                     }
+                }
             }
 
             // Pass 2: auto-reconcile or shrink provisional open-bill partials once Pluggy closes `/bills`

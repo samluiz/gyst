@@ -843,7 +843,7 @@ object FinancialAnalytics {
         val activeCards = cards.filter { it.active }
         val cardNameCounts = activeCards.groupingBy { normalizeTransactionText(it.name) }.eachCount()
         val projectedByCardId =
-            if (isFutureMonth && selectedMonthSchedules.isNotEmpty()) {
+            if (isOpenOrFutureMonth && selectedMonthSchedules.isNotEmpty()) {
                 computeProjectedCardSchedules(
                     selectedMonthSchedules = selectedMonthSchedules,
                     installments = installments,
@@ -851,6 +851,7 @@ object FinancialAnalytics {
                     creditAccounts = creditAccounts,
                     entityMetadata = entityMetadata,
                     cardLookupExpenses = cardLookupExpenses,
+                    explicitCardOnly = !isFutureMonth,
                 )
             } else {
                 emptyMap()
@@ -916,7 +917,7 @@ object FinancialAnalytics {
 
             val openBillAmount = matchedBill?.totalAmountCents?.takeIf { it > 0L }
             val (projectedCents, projectedCount) =
-                if (isFutureMonth && openBillAmount == null) {
+                if (isOpenOrFutureMonth && openBillAmount == null) {
                     projectedByCardId[card.id] ?: (0L to 0)
                 } else {
                     0L to 0
@@ -1105,6 +1106,7 @@ object FinancialAnalytics {
         creditAccounts: List<OpenFinanceAccount>,
         entityMetadata: Map<String, OpenFinanceEntityMetadata>,
         cardLookupExpenses: List<Expense>,
+        explicitCardOnly: Boolean = false,
     ): Map<String, Pair<Long, Int>> {
         val activeInstallmentsById = installments.filter { it.active }.associateBy { it.id }
         val activeSubsById = subscriptions.filter { it.active }.associateBy { it.id }
@@ -1118,17 +1120,23 @@ object FinancialAnalytics {
                     when (sched.kind) {
                         ScheduleKind.INSTALLMENT -> {
                             val plan = activeInstallmentsById[sched.refId] ?: return@forEach
-                            resolveCommitmentCreditCardId(
-                                entityKind = OpenFinanceEntityKind.INSTALLMENT,
-                                refId = plan.id,
-                                commitmentName = plan.name,
-                                amountCents = sched.amountCents,
-                                creditAccounts = creditAccounts,
-                                entityMetadata = entityMetadata,
-                                sortedLookupExpenses = sortedLookupExpenses,
-                            )
+                            plan.creditCardId?.takeIf(String::isNotBlank)
+                                ?: if (explicitCardOnly) {
+                                    null
+                                } else {
+                                    resolveCommitmentCreditCardId(
+                                        entityKind = OpenFinanceEntityKind.INSTALLMENT,
+                                        refId = plan.id,
+                                        commitmentName = plan.name,
+                                        amountCents = sched.amountCents,
+                                        creditAccounts = creditAccounts,
+                                        entityMetadata = entityMetadata,
+                                        sortedLookupExpenses = sortedLookupExpenses,
+                                    )
+                                }
                         }
                         ScheduleKind.SUBSCRIPTION -> {
+                            if (explicitCardOnly) return@forEach
                             val sub = activeSubsById[sched.refId] ?: return@forEach
                             resolveCommitmentCreditCardId(
                                 entityKind = null,
@@ -1156,22 +1164,27 @@ object FinancialAnalytics {
         entityMetadata: Map<String, OpenFinanceEntityMetadata>,
         cardLookupExpenses: List<Expense>,
     ): Map<String, Long> {
-        if (installments.isEmpty() || creditAccounts.isEmpty()) return emptyMap()
+        if (installments.isEmpty()) return emptyMap()
         val sortedLookupExpenses = cardLookupExpenses.sortedByDescending { it.occurredAt }
         val totals = mutableMapOf<String, Long>()
         installments
             .filter { it.active && it.monthlyAmountCents > 0L && it.endYearMonth >= activeCycleMonth }
             .forEach { plan ->
                 val cardId =
-                    resolveCommitmentCreditCardId(
-                        entityKind = OpenFinanceEntityKind.INSTALLMENT,
-                        refId = plan.id,
-                        commitmentName = plan.name,
-                        amountCents = plan.monthlyAmountCents,
-                        creditAccounts = creditAccounts,
-                        entityMetadata = entityMetadata,
-                        sortedLookupExpenses = sortedLookupExpenses,
-                    ) ?: return@forEach
+                    plan.creditCardId?.takeIf(String::isNotBlank)
+                        ?: if (creditAccounts.isEmpty()) {
+                            null
+                        } else {
+                            resolveCommitmentCreditCardId(
+                                entityKind = OpenFinanceEntityKind.INSTALLMENT,
+                                refId = plan.id,
+                                commitmentName = plan.name,
+                                amountCents = plan.monthlyAmountCents,
+                                creditAccounts = creditAccounts,
+                                entityMetadata = entityMetadata,
+                                sortedLookupExpenses = sortedLookupExpenses,
+                            )
+                        } ?: return@forEach
                 val firstUnpaidMonth = maxOf(plan.startYearMonth, activeCycleMonth)
                 val remainingMonths =
                     (

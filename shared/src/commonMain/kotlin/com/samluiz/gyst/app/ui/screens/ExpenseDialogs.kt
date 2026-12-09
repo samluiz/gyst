@@ -89,10 +89,10 @@ internal fun ExpenseDialogs(
     onUpdateCategory: (String, String, ((Boolean) -> Unit)?) -> Unit,
     onDeleteCategory: (String, ((Boolean, Long) -> Unit)?) -> Unit,
     onAddSubscription: (String, Long, Int, String, YearMonth?, String?) -> Unit,
-    onAddInstallment: (String, Long, Int, String) -> Unit,
+    onAddInstallment: (String, Long, Int, String, String?) -> Unit,
     onUpdateExpense: (String, Long, String, String?, Boolean, LocalDate?, PaymentMethod?, String?) -> Unit,
     onUpdateSubscription: (String, String, Long, Int, String, YearMonth?, String?) -> Unit,
-    onUpdateInstallment: (String, String, Long, Int, String) -> Unit,
+    onUpdateInstallment: (String, String, Long, Int, String, String?) -> Unit,
 ) {
     if (dialogs.showAddExpenseDialog) {
         val defaultDate = remember(state.currentMonth) { defaultDateForMonth(state.currentMonth) }
@@ -248,12 +248,13 @@ internal fun ExpenseDialogs(
             initialTotalAmountCents = "",
             initialTotalInstallments = "12",
             initialCategoryId = null,
+            initialCreditCardId = null,
             onDismiss = { dialogs.showAddInstallmentDialog = false },
             onAddCategory = onAddCategory,
             onUpdateCategory = onUpdateCategory,
             onDeleteCategory = onDeleteCategory,
-            onSubmit = { name, totalAmountCents, totalInstallments, categoryId ->
-                onAddInstallment(name, totalAmountCents, totalInstallments, categoryId)
+            onSubmit = { name, totalAmountCents, totalInstallments, categoryId, creditCardId ->
+                onAddInstallment(name, totalAmountCents, totalInstallments, categoryId, creditCardId)
                 dialogs.showAddInstallmentDialog = false
             },
         )
@@ -270,12 +271,13 @@ internal fun ExpenseDialogs(
                 initialTotalAmountCents = current.totalAmountCents.toString(),
                 initialTotalInstallments = current.totalInstallments.toString(),
                 initialCategoryId = current.categoryId,
+                initialCreditCardId = current.creditCardId,
                 onDismiss = { dialogs.editingInstallmentId = null },
                 onAddCategory = onAddCategory,
                 onUpdateCategory = onUpdateCategory,
                 onDeleteCategory = onDeleteCategory,
-                onSubmit = { name, totalAmountCents, totalInstallments, categoryId ->
-                    onUpdateInstallment(installmentId, name, totalAmountCents, totalInstallments, categoryId)
+                onSubmit = { name, totalAmountCents, totalInstallments, categoryId, creditCardId ->
+                    onUpdateInstallment(installmentId, name, totalAmountCents, totalInstallments, categoryId, creditCardId)
                     dialogs.editingInstallmentId = null
                 },
             )
@@ -737,18 +739,21 @@ private fun InstallmentFormDialog(
     initialTotalAmountCents: String,
     initialTotalInstallments: String,
     initialCategoryId: String?,
+    initialCreditCardId: String?,
     onDismiss: () -> Unit,
     onAddCategory: (String, ((String) -> Unit)?) -> Unit,
     onUpdateCategory: (String, String, ((Boolean) -> Unit)?) -> Unit,
     onDeleteCategory: (String, ((Boolean, Long) -> Unit)?) -> Unit,
-    onSubmit: (String, Long, Int, String) -> Unit,
+    onSubmit: (String, Long, Int, String, String?) -> Unit,
 ) {
     var description by remember(initialName) { mutableStateOf(initialName) }
     var amountCentsDigits by remember(initialTotalAmountCents) { mutableStateOf(initialTotalAmountCents) }
     var total by remember(initialTotalInstallments) { mutableStateOf(initialTotalInstallments) }
     var selectedCategoryId by remember(initialCategoryId) { mutableStateOf(initialCategoryId) }
+    var selectedCreditCardId by remember(initialCreditCardId) { mutableStateOf(initialCreditCardId) }
     var attemptedSave by remember { mutableStateOf(false) }
 
+    val activeCreditCards = remember(state.creditCards) { state.creditCards.filter { it.active } }
     val selectedCategory = state.categories.firstOrNull { it.id == selectedCategoryId }
     val totalAmountCents = amountCentsDigits.toLongOrNull() ?: 0L
     val totalInstallments = total.toIntOrNull() ?: 0
@@ -793,6 +798,36 @@ private fun InstallmentFormDialog(
             onDeleteCategory = onDeleteCategory,
             isError = attemptedSave && categoryInvalid,
         )
+        if (activeCreditCards.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = s.v38.plannedExpenseCardLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CompactPrimaryButton(
+                        text = s.v38.plannedExpenseNoCard,
+                        compact = true,
+                        subtle = selectedCreditCardId != null,
+                        squared = true,
+                        onClick = { selectedCreditCardId = null },
+                    )
+                    activeCreditCards.forEach { card ->
+                        CompactPrimaryButton(
+                            text = card.name,
+                            compact = true,
+                            subtle = card.id != selectedCreditCardId,
+                            squared = true,
+                            onClick = { selectedCreditCardId = card.id },
+                        )
+                    }
+                }
+            }
+        }
         CompactPrimaryButton(
             submitLabel,
             enabled = canSave,
@@ -803,7 +838,13 @@ private fun InstallmentFormDialog(
                 attemptedSave = true
                 if (!canSave) return@CompactPrimaryButton
                 val category = selectedCategory
-                onSubmit(description, totalAmountCents, totalInstallments.coerceIn(1, 360), category.id)
+                onSubmit(
+                    description,
+                    totalAmountCents,
+                    totalInstallments.coerceIn(1, 360),
+                    category.id,
+                    selectedCreditCardId,
+                )
             },
         )
     }

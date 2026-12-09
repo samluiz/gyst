@@ -28,4 +28,5 @@ data class InstallmentDraft(
     val amountCents: Long,
     val totalInstallments: Int,
     val categoryId: String,
+    val creditCardId: String? = null,
 )

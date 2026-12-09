@@ -14,6 +14,7 @@ class SqlInstallmentRepository(private val holder: DatabaseHolder) : Installment
                 start_year_month = plan.startYearMonth.toString(),
                 end_year_month = plan.endYearMonth.toString(),
                 category_id = plan.categoryId,
+                credit_card_id = plan.creditCardId,
                 active = if (plan.active) 1 else 0,
                 id = plan.id,
                 id_ = plan.id,
@@ -24,6 +25,7 @@ class SqlInstallmentRepository(private val holder: DatabaseHolder) : Installment
                 start_year_month_ = plan.startYearMonth.toString(),
                 end_year_month_ = plan.endYearMonth.toString(),
                 category_id_ = plan.categoryId,
+                credit_card_id_ = plan.creditCardId,
                 active_ = if (plan.active) 1 else 0,
             )
         }
@@ -42,6 +44,7 @@ class SqlInstallmentRepository(private val holder: DatabaseHolder) : Installment
                     endYearMonth = YearMonth.parse(it.end_year_month),
                     categoryId = it.category_id,
                     active = it.active == 1L,
+                    creditCardId = it.credit_card_id,
                 )
             }
         }
@@ -59,6 +62,7 @@ class SqlInstallmentRepository(private val holder: DatabaseHolder) : Installment
                     endYearMonth = YearMonth.parse(it.end_year_month),
                     categoryId = it.category_id,
                     active = it.active == 1L,
+                    creditCardId = it.credit_card_id,
                 )
             }
         }

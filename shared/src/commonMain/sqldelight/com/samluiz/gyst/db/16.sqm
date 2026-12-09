@@ -1,0 +1,5 @@
+ALTER TABLE installment_plan ADD COLUMN credit_card_id TEXT REFERENCES credit_card(id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_installment_plan_credit_card
+ON installment_plan(credit_card_id)
+WHERE credit_card_id IS NOT NULL;

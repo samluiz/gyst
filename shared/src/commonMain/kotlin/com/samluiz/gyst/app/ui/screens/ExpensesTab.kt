@@ -111,12 +111,12 @@ internal fun DespesasTab(
     onUpdateCategory: (String, String, ((Boolean) -> Unit)?) -> Unit,
     onDeleteCategory: (String, ((Boolean, Long) -> Unit)?) -> Unit,
     onAddSubscription: (String, Long, Int, String, YearMonth?, String?) -> Unit,
-    onAddInstallment: (String, Long, Int, String) -> Unit,
+    onAddInstallment: (String, Long, Int, String, String?) -> Unit,
     onUpdateExpense: (String, Long, String, String?, Boolean, LocalDate?, PaymentMethod?, String?) -> Unit,
     onDeleteExpense: (String) -> Unit,
     onUpdateSubscription: (String, String, Long, Int, String, YearMonth?, String?) -> Unit,
     onDeleteSubscription: (String) -> Unit,
-    onUpdateInstallment: (String, String, Long, Int, String) -> Unit,
+    onUpdateInstallment: (String, String, Long, Int, String, String?) -> Unit,
     onDeleteInstallment: (String) -> Unit,
     onDuplicateExpense: (String) -> Unit,
     onDuplicateSubscription: (String) -> Unit,
@@ -372,16 +372,25 @@ internal fun DespesasTab(
         ) { page ->
             when (sections[page]) {
                 ExpensesSection.DESPESAS -> {
-                    val duePlannedSchedules =
-                        remember(state.selectedMonthSchedules) {
-                            state.selectedMonthSchedules.filter {
-                                it.kind == com.samluiz.gyst.domain.model.ScheduleKind.PLANNED &&
-                                    it.status == com.samluiz.gyst.domain.model.ScheduleStatus.DUE
-                            }
-                        }
                     val plannedById =
                         remember(state.plannedExpenses) {
                             state.plannedExpenses.associateBy { it.id }
+                        }
+                    val installmentsById =
+                        remember(state.installments) {
+                            state.installments.filter { it.active }.associateBy { it.id }
+                        }
+                    val duePlannedSchedules =
+                        remember(state.selectedMonthSchedules, installmentsById) {
+                            state.selectedMonthSchedules.filter { sched ->
+                                if (sched.status != com.samluiz.gyst.domain.model.ScheduleStatus.DUE) return@filter false
+                                when (sched.kind) {
+                                    com.samluiz.gyst.domain.model.ScheduleKind.PLANNED -> true
+                                    com.samluiz.gyst.domain.model.ScheduleKind.INSTALLMENT ->
+                                        !installmentsById[sched.refId]?.creditCardId.isNullOrBlank()
+                                    else -> false
+                                }
+                            }
                         }
                     Column(
                         modifier = Modifier.fillMaxSize(),
@@ -390,8 +399,10 @@ internal fun DespesasTab(
                         if (duePlannedSchedules.isNotEmpty()) {
                             PlannedExpensesDueCard(
                                 s = s,
+                                currentMonth = state.currentMonth,
                                 dueSchedules = duePlannedSchedules,
                                 plannedById = plannedById,
+                                installmentsById = installmentsById,
                                 categoryById = categoryById,
                                 cardById = cardById,
                                 onMarkPaid = onMarkSchedulePaid,
@@ -500,6 +511,7 @@ internal fun DespesasTab(
                         currentMonth = state.currentMonth,
                         categoryById = categoryById,
                         categoryIndexById = categoryIndexById,
+                        cardById = cardById,
                         metadataFor = { id -> state.metadataFor(OpenFinanceEntityKind.INSTALLMENT, id) },
                         visibleCount = installmentsVisibleCount,
                         onLoadMore = { installmentsVisibleCount += 30 },
@@ -1341,6 +1353,7 @@ private fun InstallmentsSectionList(
     currentMonth: YearMonth,
     categoryById: Map<String, Category>,
     categoryIndexById: Map<String, Int>,
+    cardById: Map<String, CreditCard> = emptyMap(),
     metadataFor: (String) -> OpenFinanceEntityMetadata?,
     visibleCount: Int,
     onLoadMore: () -> Unit,
@@ -1370,7 +1383,10 @@ private fun InstallmentsSectionList(
                 val range =
                     "${formatYearMonthHuman(item.startYearMonth, s.languageCode)} → " +
                         formatYearMonthHuman(item.endYearMonth, s.languageCode)
-                val bankSuffix = meta?.institutionName?.takeIf(String::isNotBlank)?.let { " • $it" }.orEmpty()
+                val cardLabel =
+                    item.creditCardId?.let { cardById[it]?.name }?.takeIf(String::isNotBlank)
+                        ?: meta?.institutionName?.takeIf(String::isNotBlank)
+                val bankSuffix = cardLabel?.let { " • $it" }.orEmpty()
                 val catIndex = categoryIndexById[item.categoryId] ?: 0
                 val dotColor = palette.chartSeries[catIndex % palette.chartSeries.size]
 
@@ -1859,8 +1875,10 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.EmptyListPlaceholder(
 @Composable
 private fun PlannedExpensesDueCard(
     s: AppStrings,
+    currentMonth: YearMonth,
     dueSchedules: List<com.samluiz.gyst.domain.model.PaymentScheduleItem>,
     plannedById: Map<String, com.samluiz.gyst.domain.model.PlannedExpense>,
+    installmentsById: Map<String, InstallmentPlan> = emptyMap(),
     categoryById: Map<String, Category>,
     cardById: Map<String, CreditCard> = emptyMap(),
     onMarkPaid: (String) -> Unit,
@@ -1876,10 +1894,29 @@ private fun PlannedExpensesDueCard(
         helpContentDescription = s.help.howItWorksA11y,
     ) {
         dueSchedules.forEachIndexed { idx, sched ->
-            val planned = plannedById[sched.refId]
-            val title = planned?.name ?: s.v38.plannedExpensesTitle
+            val isInstallment = sched.kind == com.samluiz.gyst.domain.model.ScheduleKind.INSTALLMENT
+            val planned = if (!isInstallment) plannedById[sched.refId] else null
+            val installment = if (isInstallment) installmentsById[sched.refId] else null
+            val title =
+                when {
+                    installment != null -> {
+                        val totalMonths =
+                            (
+                                (installment.endYearMonth.year - installment.startYearMonth.year) * 12 +
+                                    (installment.endYearMonth.month - installment.startYearMonth.month) + 1
+                            ).coerceAtLeast(1)
+                        val elapsed =
+                            (
+                                (currentMonth.year - installment.startYearMonth.year) * 12 +
+                                    (currentMonth.month - installment.startYearMonth.month) + 1
+                            ).coerceIn(1, totalMonths)
+                        "${installment.name} $elapsed/$totalMonths"
+                    }
+                    planned != null -> planned.name
+                    else -> s.v38.plannedExpensesTitle
+                }
             val catName = categoryById[sched.categoryId]?.name
-            val cardName = planned?.creditCardId?.let { cardById[it]?.name }
+            val cardName = (planned?.creditCardId ?: installment?.creditCardId)?.let { cardById[it]?.name }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1921,13 +1958,15 @@ private fun PlannedExpensesDueCard(
                         squared = true,
                         onClick = { onMarkPaid(sched.id) },
                     )
-                    IconCompactButton(
-                        icon = Icons.Default.Delete,
-                        contentDescription = s.delete,
-                        compact = true,
-                        subtle = true,
-                        onClick = { onDelete(sched.refId) },
-                    )
+                    if (!isInstallment) {
+                        IconCompactButton(
+                            icon = Icons.Default.Delete,
+                            contentDescription = s.delete,
+                            compact = true,
+                            subtle = true,
+                            onClick = { onDelete(sched.refId) },
+                        )
+                    }
                 }
             }
             if (idx < dueSchedules.lastIndex) {

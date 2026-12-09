@@ -126,6 +126,7 @@ data class InstallmentPlan(
     val endYearMonth: YearMonth,
     val categoryId: String,
     val active: Boolean,
+    val creditCardId: String? = null,
 )
 
 data class PlannedExpense(

@@ -114,6 +114,7 @@ internal class StoreExpenseActions(
                 endYearMonth = end,
                 categoryId = draft.categoryId,
                 active = true,
+                creditCardId = draft.creditCardId?.takeIf(String::isNotBlank),
             ),
         )
         refresh(false)
@@ -254,6 +255,7 @@ internal class StoreExpenseActions(
         amountCents: Long,
         totalInstallments: Int,
         categoryId: String,
+        creditCardId: String? = null,
     ) {
         requireNonNegative(amountCents)
         requireCategoryId(categoryId)
@@ -276,6 +278,7 @@ internal class StoreExpenseActions(
                 endYearMonth = start.plusMonths(safeInstallments - 1),
                 categoryId = categoryId,
                 active = true,
+                creditCardId = creditCardId?.takeIf(String::isNotBlank),
             ),
         )
         refresh(false)
