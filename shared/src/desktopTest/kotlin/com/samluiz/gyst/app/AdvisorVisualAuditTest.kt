@@ -19,10 +19,12 @@ import com.samluiz.gyst.domain.model.MonthlySummary
 import com.samluiz.gyst.domain.model.ProviderCapabilities
 import com.samluiz.gyst.domain.model.ProviderProfile
 import com.samluiz.gyst.domain.model.YearMonth
+import com.samluiz.gyst.domain.service.AdvisorAttachmentPickResult
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.service.AdvisorMessage
 import com.samluiz.gyst.domain.service.AdvisorRole
 import com.samluiz.gyst.domain.service.AdvisorState
+import com.samluiz.gyst.domain.service.curatedModelsForProvider
 import com.samluiz.gyst.domain.usecase.CategoryDrift
 import com.samluiz.gyst.presentation.MainState
 import org.jetbrains.skia.EncodedImageFormat
@@ -142,6 +144,8 @@ class AdvisorVisualAuditTest {
                 selectedConversationId = "conv-1",
                 providerProfiles = profiles,
                 configuredProfileIds = setOf("gemini-default", "openai-default"),
+                availableModels = curatedModelsForProvider("openrouter"),
+                modelsFromApi = true,
             )
 
         val homeDrift =
@@ -182,15 +186,61 @@ class AdvisorVisualAuditTest {
         renderShot(File(outDir, "advisor_mobile_light.png"), 412, 860, "paper_editorial", emptyChatState, s)
         renderShot(File(outDir, "advisor_desktop_dark.png"), 1280, 800, "obsidian_brass", baseState, s)
         renderShot(File(outDir, "advisor_desktop_light.png"), 1280, 800, "paper_editorial", baseState, s)
+        renderModelSelectorShot(File(outDir, "advisor_model_selector_dark.png"), 440, 520, "obsidian_brass", s)
 
         listOf(
             "advisor_mobile_dark.png",
             "advisor_mobile_light.png",
             "advisor_desktop_dark.png",
             "advisor_desktop_light.png",
+            "advisor_model_selector_dark.png",
         ).forEach { name ->
             val file = File(outDir, name)
             assertTrue(file.exists() && file.length() > 5_000L, "Expected screenshot $name")
+        }
+    }
+
+    private fun renderModelSelectorShot(
+        output: File,
+        widthDp: Int,
+        heightDp: Int,
+        themeMode: String,
+        s: AppStrings,
+    ) {
+        val density = 2f
+        val models = curatedModelsForProvider("openrouter")
+        val scene =
+            ImageComposeScene(
+                width = (widthDp * density).toInt(),
+                height = (heightDp * density).toInt(),
+                density = Density(density),
+            ) {
+                GystTheme(themeMode = themeMode) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background,
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize().padding(18.dp)) {
+                            AdvisorModelSelectorSection(
+                                s = s,
+                                selectedModelId = models.first().id,
+                                models = models,
+                                isLoading = false,
+                                isFromApi = true,
+                                onRefresh = {},
+                                onSelectModel = {},
+                            )
+                        }
+                    }
+                }
+            }
+        try {
+            val image = scene.render(nanoTime = 1_000_000_000L)
+            val bytes = image.encodeToData(EncodedImageFormat.PNG)?.bytes ?: error("PNG encode failed")
+            output.writeBytes(bytes)
+        } finally {
+            scene.close()
         }
     }
 
@@ -231,6 +281,8 @@ class AdvisorVisualAuditTest {
                                 onDisconnect = {},
                                 onSwitchProfile = {},
                                 onApplyAction = {},
+                                canAttachFiles = true,
+                                onPickAttachment = { AdvisorAttachmentPickResult.Cancelled },
                                 autoPromptConfig = false,
                             )
                         }

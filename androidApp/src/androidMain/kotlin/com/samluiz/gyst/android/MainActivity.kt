@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
         }
         koin.getOrNull<AndroidImageSourceService>()?.bind(this)
         koin.getOrNull<AndroidStatementFilePickerService>()?.bind(this)
+        koin.getOrNull<AndroidAdvisorAttachmentPickerService>()?.bind(this)
         automaticDetectionService = koin.getOrNull()
         openFinanceSyncService = koin.getOrNull()
         val mainStore = koin.get<MainStore>()

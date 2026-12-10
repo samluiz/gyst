@@ -23,6 +23,7 @@ import com.samluiz.gyst.db.GystDatabase
 import com.samluiz.gyst.domain.importer.StatementFilePickerService
 import com.samluiz.gyst.domain.openfinance.OpenFinanceActivityNotifier
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
+import com.samluiz.gyst.domain.service.AdvisorAttachmentPickerService
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
 import com.samluiz.gyst.domain.service.AppUpdateService
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
@@ -56,6 +57,8 @@ fun androidPlatformModule(context: Context): org.koin.core.module.Module {
         single<ImageSourceService> { get<AndroidImageSourceService>() }
         single { AndroidStatementFilePickerService(context.applicationContext) }
         single<StatementFilePickerService> { get<AndroidStatementFilePickerService>() }
+        single { AndroidAdvisorAttachmentPickerService(context.applicationContext) }
+        single<AdvisorAttachmentPickerService> { get<AndroidAdvisorAttachmentPickerService>() }
         single<LedgerExportService> { AndroidLedgerExportService(context.applicationContext) }
         single { AndroidDetectionPermissionGateway(context.applicationContext) }
         single<DetectionPermissionController> { get<AndroidDetectionPermissionGateway>() }

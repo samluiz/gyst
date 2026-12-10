@@ -70,6 +70,7 @@ private class RecordingAdvisorService : AdvisorService {
         prompt: String,
         context: AdvisorFinancialContext,
         languageCode: String,
+        attachments: List<com.samluiz.gyst.domain.service.AdvisorAttachment>,
     ) = Unit
 
     override suspend fun ensureOverview(

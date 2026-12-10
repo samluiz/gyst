@@ -23,10 +23,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
@@ -56,8 +60,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.domain.model.ConversationMessageStatus
 import com.samluiz.gyst.domain.service.AdvisorActionProposal
+import com.samluiz.gyst.domain.service.AdvisorAttachment
+import com.samluiz.gyst.domain.service.AdvisorAttachmentKind
 import com.samluiz.gyst.domain.service.AdvisorFailure
 import com.samluiz.gyst.domain.service.AdvisorFailureCode
+import com.samluiz.gyst.domain.service.AdvisorModelOption
+import com.samluiz.gyst.domain.service.AdvisorModelTierFilter
 import com.samluiz.gyst.domain.service.AdvisorState
 import com.samluiz.gyst.presentation.MainState
 
@@ -431,6 +439,10 @@ internal fun AdvisorEditorialComposer(
     isConfigured: Boolean,
     isLoading: Boolean,
     isOverviewLoading: Boolean,
+    pendingAttachments: List<AdvisorAttachment> = emptyList(),
+    canAttachFiles: Boolean = false,
+    onPickAttachment: () -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
     onAsk: () -> Unit,
     onCancelResponse: () -> Unit,
     onShowConfig: () -> Unit,
@@ -443,110 +455,190 @@ internal fun AdvisorEditorialComposer(
             focused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
             else -> palette.hairline
         }
-    val canSend = isConfigured && !isLoading && !isOverviewLoading && prompt.isNotBlank()
+    val canSend = isConfigured && !isLoading && !isOverviewLoading && (prompt.isNotBlank() || pendingAttachments.isNotEmpty())
 
-    Row(
+    Column(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .clip(shape)
                 .background(MaterialTheme.colorScheme.surface)
                 .border(1.dp, borderColor, shape)
-                .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.Bottom,
+                .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .heightIn(min = 34.dp, max = 120.dp)
-                    .padding(vertical = 6.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            if (prompt.isEmpty()) {
-                Text(
-                    text = if (isConfigured) s.advisorAsk else s.advisorAskDisabledPlaceholder,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        if (pendingAttachments.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            ) {
+                pendingAttachments.forEach { attachment ->
+                    val chipShape = RoundedCornerShape(8.dp)
+                    val icon =
+                        if (attachment.kind == AdvisorAttachmentKind.IMAGE) {
+                            Icons.Default.Image
+                        } else {
+                            Icons.Default.Description
+                        }
+                    Row(
+                        modifier =
+                            Modifier
+                                .clip(chipShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f), chipShape)
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = attachment.fileName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = s.close,
+                            modifier =
+                                Modifier
+                                    .size(14.dp)
+                                    .clickable { onRemoveAttachment(attachment.id) },
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
-            BasicTextField(
-                value = prompt,
-                onValueChange = onPromptChange,
-                enabled = isConfigured && !isLoading && !isOverviewLoading,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                maxLines = 5,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { focused = it.isFocused }
-                        .onPreviewKeyEvent { event ->
-                            if (
-                                event.type == KeyEventType.KeyDown &&
-                                (event.key == Key.Enter || event.key == Key.NumPadEnter) &&
-                                !event.isShiftPressed
-                            ) {
-                                if (canSend) onAsk()
-                                true
-                            } else {
-                                false
-                            }
-                        },
-            )
         }
 
-        val actionBg =
-            when {
-                !isConfigured -> MaterialTheme.colorScheme.primary
-                isLoading -> MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
-                canSend -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.surfaceVariant
-            }
-        val actionTint =
-            when {
-                !isConfigured -> MaterialTheme.colorScheme.onPrimary
-                isLoading -> MaterialTheme.colorScheme.error
-                canSend -> MaterialTheme.colorScheme.onPrimary
-                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-            }
-        val actionIcon =
-            when {
-                !isConfigured -> Icons.Default.Key
-                isLoading -> Icons.Default.Stop
-                else -> Icons.AutoMirrored.Filled.ArrowForward
-            }
-        val actionDesc =
-            when {
-                !isConfigured -> s.advisorConnectCta
-                isLoading -> s.advisorCancelResponse
-                else -> s.advisorAsk
-            }
-        val actionEnabled = !isConfigured || isLoading || canSend
-        Box(
-            modifier =
-                Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(actionBg)
-                    .clickable(enabled = actionEnabled) {
-                        when {
-                            !isConfigured -> onShowConfig()
-                            isLoading -> onCancelResponse()
-                            canSend -> onAsk()
-                        }
-                    },
-            contentAlignment = Alignment.Center,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.Bottom,
         ) {
-            Icon(
-                imageVector = actionIcon,
-                contentDescription = actionDesc,
-                modifier = Modifier.size(18.dp),
-                tint = actionTint,
-            )
+            if (canAttachFiles) {
+                val attachEnabled = isConfigured && !isLoading && !isOverviewLoading && pendingAttachments.size < 4
+                Box(
+                    modifier =
+                        Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = attachEnabled, onClick = onPickAttachment),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AttachFile,
+                        contentDescription = s.v38.advisorAttachFile,
+                        modifier = Modifier.size(19.dp),
+                        tint =
+                            if (attachEnabled) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            },
+                    )
+                }
+            }
+
+            Box(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 34.dp, max = 120.dp)
+                        .padding(start = if (canAttachFiles) 2.dp else 4.dp, top = 6.dp, bottom = 6.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (prompt.isEmpty()) {
+                    Text(
+                        text = if (isConfigured) s.advisorAsk else s.advisorAskDisabledPlaceholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = prompt,
+                    onValueChange = onPromptChange,
+                    enabled = isConfigured && !isLoading && !isOverviewLoading,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    maxLines = 5,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { focused = it.isFocused }
+                            .onPreviewKeyEvent { event ->
+                                if (
+                                    event.type == KeyEventType.KeyDown &&
+                                    (event.key == Key.Enter || event.key == Key.NumPadEnter) &&
+                                    !event.isShiftPressed
+                                ) {
+                                    if (canSend) onAsk()
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
+                )
+            }
+
+            val actionBg =
+                when {
+                    !isConfigured -> MaterialTheme.colorScheme.primary
+                    isLoading -> MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
+                    canSend -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.surfaceVariant
+                }
+            val actionTint =
+                when {
+                    !isConfigured -> MaterialTheme.colorScheme.onPrimary
+                    isLoading -> MaterialTheme.colorScheme.error
+                    canSend -> MaterialTheme.colorScheme.onPrimary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                }
+            val actionIcon =
+                when {
+                    !isConfigured -> Icons.Default.Key
+                    isLoading -> Icons.Default.Stop
+                    else -> Icons.AutoMirrored.Filled.ArrowForward
+                }
+            val actionDesc =
+                when {
+                    !isConfigured -> s.advisorConnectCta
+                    isLoading -> s.advisorCancelResponse
+                    else -> s.advisorAsk
+                }
+            val actionEnabled = !isConfigured || isLoading || canSend
+            Box(
+                modifier =
+                    Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(actionBg)
+                        .clickable(enabled = actionEnabled) {
+                            when {
+                                !isConfigured -> onShowConfig()
+                                isLoading -> onCancelResponse()
+                                canSend -> onAsk()
+                            }
+                        },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = actionIcon,
+                    contentDescription = actionDesc,
+                    modifier = Modifier.size(18.dp),
+                    tint = actionTint,
+                )
+            }
         }
     }
 }
@@ -587,6 +679,204 @@ internal fun AdvisorSuggestionChipsRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AdvisorModelSelectorSection(
+    s: AppStrings,
+    selectedModelId: String,
+    models: List<AdvisorModelOption>,
+    isLoading: Boolean,
+    isFromApi: Boolean,
+    onRefresh: () -> Unit,
+    onSelectModel: (AdvisorModelOption) -> Unit,
+) {
+    val palette = LocalGystPalette.current
+    var filter by remember { mutableStateOf(AdvisorModelTierFilter.ALL) }
+    var search by remember { mutableStateOf("") }
+    val freeCount = remember(models) { models.count { it.isFree } }
+    val paidCount = remember(models) { models.count { !it.isFree } }
+    val filtered =
+        remember(models, filter, search) {
+            val q = search.trim().lowercase()
+            models.filter { option ->
+                val tierOk =
+                    when (filter) {
+                        AdvisorModelTierFilter.ALL -> true
+                        AdvisorModelTierFilter.FREE -> option.isFree
+                        AdvisorModelTierFilter.PAID -> !option.isFree
+                    }
+                val queryOk =
+                    q.isEmpty() ||
+                        option.id.lowercase().contains(q) ||
+                        option.displayName.lowercase().contains(q)
+                tierOk && queryOk
+            }
+        }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = s.v38.advisorModelsTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (models.isNotEmpty() && !isLoading) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(
+                                    if (isFromApi) {
+                                        palette.positive.copy(alpha = 0.14f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                )
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            text = if (isFromApi) s.v38.advisorModelsFromApi else s.v38.advisorModelsCurated,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isFromApi) palette.positive else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            IconCompactButton(
+                onClick = onRefresh,
+                icon = Icons.Default.Refresh,
+                contentDescription = s.advisorRefreshOverview,
+                compact = true,
+                subtle = true,
+                enabled = !isLoading,
+            )
+        }
+
+        if (isLoading) {
+            AdvisorPulsingIndicator(label = s.v38.advisorModelsLoading)
+        } else if (models.isNotEmpty()) {
+            if (freeCount > 0 && paidCount > 0) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    AppToggleChip(
+                        selected = filter == AdvisorModelTierFilter.ALL,
+                        onClick = { filter = AdvisorModelTierFilter.ALL },
+                        text = "${s.v38.advisorModelsFilterAll} (${models.size})",
+                    )
+                    AppToggleChip(
+                        selected = filter == AdvisorModelTierFilter.FREE,
+                        onClick = { filter = AdvisorModelTierFilter.FREE },
+                        text = "${s.v38.advisorModelsFilterFree} ($freeCount)",
+                    )
+                    AppToggleChip(
+                        selected = filter == AdvisorModelTierFilter.PAID,
+                        onClick = { filter = AdvisorModelTierFilter.PAID },
+                        text = "${s.v38.advisorModelsFilterPaid} ($paidCount)",
+                    )
+                }
+            }
+            if (models.size > 6) {
+                CompactInput(
+                    value = search,
+                    onValueChange = { search = it },
+                    label = s.v38.advisorModelSearchHint,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(1.dp, palette.hairline, RoundedCornerShape(10.dp))
+                        .padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                val visible = filtered.take(12)
+                visible.forEach { option ->
+                    val isSelected = option.id.equals(selectedModelId.trim(), ignoreCase = true)
+                    val rowBg =
+                        if (isSelected) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        } else {
+                            Color.Transparent
+                        }
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(rowBg)
+                                .clickable { onSelectModel(option) }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = option.displayName,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (option.displayName != option.id) {
+                                Text(
+                                    text = option.id,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Box(
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(
+                                        if (option.isFree) {
+                                            palette.positive.copy(alpha = 0.14f)
+                                        } else {
+                                            palette.warning.copy(alpha = 0.14f)
+                                        },
+                                    )
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                        ) {
+                            Text(
+                                text = if (option.isFree) s.v38.advisorModelFreeBadge else s.v38.advisorModelPaidBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = if (option.isFree) palette.positive else palette.warning,
+                            )
+                        }
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
             }
         }
     }

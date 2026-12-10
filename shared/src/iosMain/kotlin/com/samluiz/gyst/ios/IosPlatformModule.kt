@@ -7,6 +7,7 @@ import com.samluiz.gyst.data.repository.SqlDriverFactory
 import com.samluiz.gyst.db.GystDatabase
 import com.samluiz.gyst.domain.importer.StatementFilePickerService
 import com.samluiz.gyst.domain.importer.UnsupportedStatementFilePickerService
+import com.samluiz.gyst.domain.service.AdvisorAttachmentPickerService
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
 import com.samluiz.gyst.domain.service.AppUpdateService
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
@@ -15,6 +16,7 @@ import com.samluiz.gyst.domain.service.ImageSourceService
 import com.samluiz.gyst.domain.service.LedgerExportService
 import com.samluiz.gyst.domain.service.NoOpAppUpdateService
 import com.samluiz.gyst.domain.service.NoOpGoogleAuthSyncService
+import com.samluiz.gyst.domain.service.UnsupportedAdvisorAttachmentPickerService
 import com.samluiz.gyst.domain.service.UnsupportedAutomaticTransactionDetectionService
 import com.samluiz.gyst.domain.service.UnsupportedImageSourceService
 import com.samluiz.gyst.domain.service.UnsupportedLedgerExportService
@@ -45,6 +47,7 @@ fun iosPlatformModule(): Module =
         single<AdvisorSecretStore> { IosAdvisorSecretStore() }
         single<ImageSourceService> { UnsupportedImageSourceService() }
         single<StatementFilePickerService> { UnsupportedStatementFilePickerService() }
+        single<AdvisorAttachmentPickerService> { UnsupportedAdvisorAttachmentPickerService }
         single<LedgerExportService> { UnsupportedLedgerExportService() }
         single<AutomaticTransactionDetectionService> { UnsupportedAutomaticTransactionDetectionService() }
     }

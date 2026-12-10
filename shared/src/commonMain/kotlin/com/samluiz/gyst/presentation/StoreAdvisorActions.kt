@@ -28,15 +28,26 @@ internal class StoreAdvisorActions(
         advisorService.switchProfile(profileId)
     }
 
+    suspend fun fetchAvailableModels(
+        baseUrl: String,
+        apiKey: String?,
+        providerId: String,
+        profileId: String?,
+    ) {
+        advisorService.fetchAvailableModels(baseUrl, apiKey, providerId, profileId)
+    }
+
     suspend fun ask(
         prompt: String,
         languageCode: String,
+        attachments: List<com.samluiz.gyst.domain.service.AdvisorAttachment> = emptyList(),
     ) {
         val state = getState()
         advisorService.ask(
             prompt = prompt,
             context = state.toAdvisorFinancialContext(),
             languageCode = languageCode,
+            attachments = attachments,
         )
     }
 

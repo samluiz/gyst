@@ -103,6 +103,8 @@ fun GystRoot() {
     val navigator: AppNavigator = koinInject()
     val imageImportService: ImageImportService = koinInject()
     val statementImportService: StatementImportService = koinInject()
+    val advisorAttachmentPicker: com.samluiz.gyst.domain.service.AdvisorAttachmentPickerService =
+        org.koin.compose.getKoin().getOrNull() ?: com.samluiz.gyst.domain.service.UnsupportedAdvisorAttachmentPickerService
     val openFinanceSyncService: OpenFinanceSyncService = koinInject()
     val automaticDetectionService: AutomaticTransactionDetectionService = koinInject()
     val state by store.state.collectAsState()
@@ -529,6 +531,12 @@ fun GystRoot() {
                                                         onDisconnectAdvisor = store::disconnectAdvisor,
                                                         onSwitchAdvisorProfile = store::switchAdvisorProfile,
                                                         onApplyAdvisorAction = store::applyAdvisorAction,
+                                                        onFetchAdvisorModels = store::fetchAdvisorModels,
+                                                        onAskAdvisorWithAttachments = { text, lang, files ->
+                                                            store.askAdvisor(text, lang, files)
+                                                        },
+                                                        canAttachAdvisorFiles = advisorAttachmentPicker.isAvailable,
+                                                        onPickAdvisorAttachment = advisorAttachmentPicker::pickAttachment,
                                                         onSaveReserve = store::saveManualReserve,
                                                         onLinkReserveToGoal = store::linkReserveToGoal,
                                                         onDeleteReserve = store::deleteReserve,

@@ -14,11 +14,13 @@ import com.samluiz.gyst.domain.repository.ConversationRepository
 import com.samluiz.gyst.domain.repository.ProviderProfileRepository
 import com.samluiz.gyst.domain.repository.SettingsRepository
 import com.samluiz.gyst.domain.service.AdvisorApiFormat
+import com.samluiz.gyst.domain.service.AdvisorAttachment
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.service.AdvisorFailure
 import com.samluiz.gyst.domain.service.AdvisorFailureCode
 import com.samluiz.gyst.domain.service.AdvisorFinancialContext
 import com.samluiz.gyst.domain.service.AdvisorMessage
+import com.samluiz.gyst.domain.service.AdvisorModelCatalogService
 import com.samluiz.gyst.domain.service.AdvisorProviderPreset
 import com.samluiz.gyst.domain.service.AdvisorRole
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
@@ -61,6 +63,7 @@ class OpenAiCompatibleAdvisorService(
     private val conversationRepository: ConversationRepository? = null,
     private val providerProfileRepository: ProviderProfileRepository? = null,
     private val providerClient: AiProviderClient = OpenAiCompatibleProviderClient(providedClient),
+    private val modelCatalogService: AdvisorModelCatalogService = OpenAiCompatibleModelCatalogClient(providedClient),
 ) : AdvisorService {
     private val mutableState = MutableStateFlow(AdvisorState())
     private val configurationMutex = Mutex()
@@ -186,13 +189,56 @@ class OpenAiCompatibleAdvisorService(
         )
     }
 
+    override suspend fun fetchAvailableModels(
+        baseUrl: String,
+        apiKey: String?,
+        providerId: String,
+        profileId: String?,
+    ) {
+        mutableState.update { it.copy(isLoadingModels = true) }
+        try {
+            val effectiveKey =
+                apiKey?.trim()?.takeIf(String::isNotBlank)
+                    ?: profileId?.let { runCatching { secretStore.readApiKey(it) }.getOrNull() }
+                    ?: runCatching { secretStore.readApiKey(mutableState.value.config.profileId) }.getOrNull()
+            val result = modelCatalogService.fetchModels(baseUrl, effectiveKey, providerId)
+            mutableState.update {
+                it.copy(
+                    availableModels = result.models,
+                    modelsFromApi = result.isLiveFromApi,
+                    isLoadingModels = false,
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            mutableState.update { it.copy(isLoadingModels = false) }
+            throw cancelled
+        } catch (_: Throwable) {
+            mutableState.update { it.copy(isLoadingModels = false) }
+        }
+    }
+
     override suspend fun ask(
         prompt: String,
         context: AdvisorFinancialContext,
         languageCode: String,
+        attachments: List<AdvisorAttachment>,
     ) {
-        val question = prompt.trim()
-        if (question.isBlank()) return
+        val rawQuestion = prompt.trim()
+        if (rawQuestion.isBlank() && attachments.isEmpty()) return
+        val fallbackPrompt =
+            if (languageCode.equals("pt", ignoreCase = true)) {
+                "Analise os arquivos anexados e me diga o que encontrou ou sugira lançamentos."
+            } else {
+                "Analyze the attached files and tell me what you found or suggest entries."
+            }
+        val question = rawQuestion.ifBlank { fallbackPrompt }
+        val persistedUserContent =
+            if (attachments.isEmpty()) {
+                question
+            } else {
+                val names = attachments.joinToString(", ") { it.fileName }
+                "📎 $names\n\n$question"
+            }
         conversationRepository ?: return setDatabaseFailure()
         val orchestrator = conversationOrchestrator ?: return setDatabaseFailure()
         val snapshot = mutableState.value
@@ -244,7 +290,7 @@ class OpenAiCompatibleAdvisorService(
                                     exchangeId = id("advisor-exchange"),
                                     userMessageId = id("advisor-user"),
                                     assistantMessageId = id("advisor-assistant"),
-                                    userContent = question,
+                                    userContent = persistedUserContent,
                                     providerProfileId = config.profileId,
                                     providerId = config.providerId,
                                     modelId = config.model,
@@ -253,6 +299,7 @@ class OpenAiCompatibleAdvisorService(
                             config = config,
                             apiKey = apiKey,
                             instructions = AdvisorPromptBuilder.conversation(context, languageCode),
+                            attachments = attachments,
                         ),
                     onPersistedChange = { refreshPersistedState(preferredConversationId = conversationId) },
                 )

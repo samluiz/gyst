@@ -21,10 +21,18 @@ enum class AiMessageRole {
 data class AiMessage(
     val role: AiMessageRole,
     val content: String,
+    val images: List<AiImageInput> = emptyList(),
+    val files: List<AiFileInput> = emptyList(),
 )
 
 data class AiImageInput(
     val sourceId: String,
+    val mimeType: String,
+    val bytes: ByteArray,
+)
+
+data class AiFileInput(
+    val fileName: String,
     val mimeType: String,
     val bytes: ByteArray,
 )

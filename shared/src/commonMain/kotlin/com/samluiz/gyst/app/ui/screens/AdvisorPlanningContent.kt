@@ -83,16 +83,20 @@ import com.samluiz.gyst.domain.model.ProviderProfile
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.service.AdvisorActionProposal
 import com.samluiz.gyst.domain.service.AdvisorApiFormat
+import com.samluiz.gyst.domain.service.AdvisorAttachment
+import com.samluiz.gyst.domain.service.AdvisorAttachmentPickResult
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.service.AdvisorFailure
 import com.samluiz.gyst.domain.service.AdvisorFailureCode
 import com.samluiz.gyst.domain.service.AdvisorMessage
+import com.samluiz.gyst.domain.service.AdvisorModelOption
 import com.samluiz.gyst.domain.service.AdvisorProviderPreset
 import com.samluiz.gyst.domain.service.AdvisorProviderPresetId
 import com.samluiz.gyst.domain.service.AdvisorRole
 import com.samluiz.gyst.domain.service.AdvisorState
 import com.samluiz.gyst.domain.service.AiCapability
 import com.samluiz.gyst.domain.service.parseAdvisorMessage
+import com.samluiz.gyst.domain.service.selectDefaultNewestFreeModel
 import com.samluiz.gyst.presentation.MainState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -113,14 +117,20 @@ internal fun AdvisorPlanningContent(
     onDisconnect: () -> Unit,
     onSwitchProfile: (String) -> Unit = {},
     onApplyAction: (AdvisorActionProposal) -> Unit = {},
+    onFetchModels: (String, String?, String, String?) -> Unit = { _, _, _, _ -> },
+    onAskWithAttachments: ((String, String, List<AdvisorAttachment>) -> Unit)? = null,
+    canAttachFiles: Boolean = false,
+    onPickAttachment: (suspend () -> AdvisorAttachmentPickResult)? = null,
     autoPromptConfig: Boolean = true,
 ) {
     val advisor = state.advisor
+    val scope = rememberCoroutineScope()
     var showConfig by remember(advisor.isConfigured, autoPromptConfig) {
         mutableStateOf(autoPromptConfig && !advisor.isConfigured)
     }
     var showConversationList by remember { mutableStateOf(false) }
     var prompt by remember { mutableStateOf("") }
+    var pendingAttachments by remember { mutableStateOf<List<AdvisorAttachment>>(emptyList()) }
     var pendingConfig by remember { mutableStateOf<AdvisorConfig?>(null) }
     var pendingOpenId by remember { mutableStateOf<String?>(null) }
     var createBaseline by remember { mutableStateOf<Pair<String?, Int>?>(null) }
@@ -234,8 +244,34 @@ internal fun AdvisorPlanningContent(
                         onShowConfig = { showConfig = true },
                         onSwitchProfile = onSwitchProfile,
                         onAsk = {
-                            onAsk(prompt, s.languageCode)
+                            val files = pendingAttachments
+                            if (onAskWithAttachments != null && files.isNotEmpty()) {
+                                onAskWithAttachments(prompt, s.languageCode, files)
+                            } else {
+                                onAsk(prompt, s.languageCode)
+                            }
                             prompt = ""
+                            pendingAttachments = emptyList()
+                        },
+                        pendingAttachments = pendingAttachments,
+                        canAttachFiles = canAttachFiles && onPickAttachment != null,
+                        onPickAttachment = {
+                            val picker = onPickAttachment ?: return@AdvisorConversationContent
+                            scope.launch {
+                                when (val picked = picker()) {
+                                    is AdvisorAttachmentPickResult.Selected -> {
+                                        if (pendingAttachments.size < 4) {
+                                            pendingAttachments = pendingAttachments + picked.attachment
+                                        }
+                                    }
+                                    AdvisorAttachmentPickResult.Cancelled,
+                                    is AdvisorAttachmentPickResult.Failed,
+                                    -> Unit
+                                }
+                            }
+                        },
+                        onRemoveAttachment = { id ->
+                            pendingAttachments = pendingAttachments.filterNot { it.id == id }
                         },
                         onQuickAsk = { quick ->
                             onAsk(quick, s.languageCode)
@@ -288,8 +324,34 @@ internal fun AdvisorPlanningContent(
                 onShowConfig = { showConfig = true },
                 onSwitchProfile = onSwitchProfile,
                 onAsk = {
-                    onAsk(prompt, s.languageCode)
+                    val files = pendingAttachments
+                    if (onAskWithAttachments != null && files.isNotEmpty()) {
+                        onAskWithAttachments(prompt, s.languageCode, files)
+                    } else {
+                        onAsk(prompt, s.languageCode)
+                    }
                     prompt = ""
+                    pendingAttachments = emptyList()
+                },
+                pendingAttachments = pendingAttachments,
+                canAttachFiles = canAttachFiles && onPickAttachment != null,
+                onPickAttachment = {
+                    val picker = onPickAttachment ?: return@AdvisorConversationContent
+                    scope.launch {
+                        when (val picked = picker()) {
+                            is AdvisorAttachmentPickResult.Selected -> {
+                                if (pendingAttachments.size < 4) {
+                                    pendingAttachments = pendingAttachments + picked.attachment
+                                }
+                            }
+                            AdvisorAttachmentPickResult.Cancelled,
+                            is AdvisorAttachmentPickResult.Failed,
+                            -> Unit
+                        }
+                    }
+                },
+                onRemoveAttachment = { id ->
+                    pendingAttachments = pendingAttachments.filterNot { it.id == id }
                 },
                 onQuickAsk = { quick ->
                     onAsk(quick, s.languageCode)
@@ -334,6 +396,9 @@ internal fun AdvisorPlanningContent(
             currentConfig = advisor.config,
             hasKey = advisor.hasApiKey,
             configuredProfileIds = advisor.configuredProfileIds,
+            availableModels = advisor.availableModels,
+            isLoadingModels = advisor.isLoadingModels,
+            modelsFromApi = advisor.modelsFromApi,
             isSaving = advisor.isConfiguring,
             failure = advisor.lastError,
             onClose = { showConfig = false },
@@ -342,6 +407,7 @@ internal fun AdvisorPlanningContent(
                 showConfig = false
                 onEnsureOverview(true, s.languageCode)
             },
+            onFetchModels = onFetchModels,
             onSave = { config, key ->
                 pendingConfig = config
                 onConfigure(config, key)
@@ -369,6 +435,10 @@ private fun AdvisorConversationContent(
     onCancelResponse: () -> Unit,
     appliedActionKeys: Set<String>,
     onApplyAction: (AdvisorActionProposal) -> Unit,
+    pendingAttachments: List<AdvisorAttachment> = emptyList(),
+    canAttachFiles: Boolean = false,
+    onPickAttachment: () -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val selectedConversation = advisor.conversations.firstOrNull { it.id == advisor.selectedConversationId }
@@ -529,6 +599,10 @@ private fun AdvisorConversationContent(
             isConfigured = advisor.isConfigured,
             isLoading = advisor.isLoading,
             isOverviewLoading = advisor.isOverviewLoading,
+            pendingAttachments = pendingAttachments,
+            canAttachFiles = canAttachFiles,
+            onPickAttachment = onPickAttachment,
+            onRemoveAttachment = onRemoveAttachment,
             onAsk = onAsk,
             onCancelResponse = onCancelResponse,
             onShowConfig = onShowConfig,
@@ -1001,18 +1075,22 @@ private fun AdvisorConfigDialog(
     currentConfig: AdvisorConfig,
     hasKey: Boolean,
     configuredProfileIds: Set<String>,
+    availableModels: List<AdvisorModelOption>,
+    isLoadingModels: Boolean,
+    modelsFromApi: Boolean,
     isSaving: Boolean,
     failure: AdvisorFailure?,
     onClose: () -> Unit,
     onDisconnect: () -> Unit,
     onRefreshOverview: () -> Unit,
+    onFetchModels: (String, String?, String, String?) -> Unit,
     onSave: (AdvisorConfig, String?) -> Unit,
 ) {
     val initialPreset =
         remember(currentConfig) {
             AdvisorProviderPreset.matching(currentConfig)
                 ?: if (currentConfig.model.isBlank()) {
-                    AdvisorProviderPreset.entries.first { it.id == AdvisorProviderPresetId.OPENAI }
+                    AdvisorProviderPreset.entries.first { it.id == AdvisorProviderPresetId.GEMINI }
                 } else {
                     AdvisorProviderPreset.entries.first { it.id == AdvisorProviderPresetId.CUSTOM }
                 }
@@ -1021,6 +1099,7 @@ private fun AdvisorConfigDialog(
     var selectedPresetId by remember { mutableStateOf(initialPreset.id) }
     var baseUrl by remember { mutableStateOf(initialConfig.baseUrl) }
     var model by remember { mutableStateOf(initialConfig.model) }
+    var userEditedModel by remember { mutableStateOf(currentConfig.model.isNotBlank()) }
     var apiFormat by remember { mutableStateOf(initialConfig.apiFormat) }
     var providerId by remember { mutableStateOf(initialConfig.providerId) }
     var profileId by remember { mutableStateOf(initialConfig.profileId) }
@@ -1029,6 +1108,24 @@ private fun AdvisorConfigDialog(
     var apiKey by remember { mutableStateOf("") }
     val selectedPreset = AdvisorProviderPreset.entries.first { it.id == selectedPresetId }
     val uriHandler = LocalUriHandler.current
+
+    LaunchedEffect(selectedPresetId, baseUrl, providerId) {
+        if (baseUrl.startsWith("https://") || baseUrl.startsWith("http://localhost")) {
+            onFetchModels(baseUrl, apiKey.takeIf(String::isNotBlank), providerId, profileId)
+        }
+    }
+
+    LaunchedEffect(availableModels, userEditedModel) {
+        if (!userEditedModel && availableModels.isNotEmpty()) {
+            selectDefaultNewestFreeModel(availableModels)?.let { best ->
+                model = best.id
+                if (best.supportsVision) {
+                    capabilities = capabilities + AiCapability.VISION_INPUT
+                }
+            }
+        }
+    }
+
     val normalizedDraft =
         AdvisorConfig(
             baseUrl = baseUrl.trim().trimEnd('/'),
@@ -1039,7 +1136,7 @@ private fun AdvisorConfigDialog(
             capabilities = capabilities + AiCapability.TEXT_GENERATION,
         )
     val canReuseExistingKey = normalizedDraft.profileId in configuredProfileIds || (hasKey && normalizedDraft == currentConfig)
-    AppDialog(s.advisorSetupTitle, onClose, s.close, onDismissRequest = onClose, maxWidth = 460.dp) {
+    AppDialog(s.advisorSetupTitle, onClose, s.close, onDismissRequest = onClose, maxWidth = 480.dp) {
         Text(s.advisorSetupBody, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(s.advisorProvider, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1048,6 +1145,7 @@ private fun AdvisorConfigDialog(
                     selected = selectedPresetId == preset.id,
                     onClick = {
                         selectedPresetId = preset.id
+                        userEditedModel = false
                         preset.config?.let {
                             baseUrl = it.baseUrl
                             model = it.model
@@ -1072,13 +1170,23 @@ private fun AdvisorConfigDialog(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        selectedPreset.config?.let { presetCfg ->
-            Text(
-                text = s.advisorDefaultModelLabel.replace("{model}", presetCfg.model),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
+        AdvisorModelSelectorSection(
+            s = s,
+            selectedModelId = model,
+            models = availableModels,
+            isLoading = isLoadingModels,
+            isFromApi = modelsFromApi,
+            onRefresh = {
+                onFetchModels(baseUrl, apiKey.takeIf(String::isNotBlank), providerId, profileId)
+            },
+            onSelectModel = { option ->
+                model = option.id
+                userEditedModel = true
+                if (option.supportsVision) {
+                    capabilities = capabilities + AiCapability.VISION_INPUT
+                }
+            },
+        )
         selectedPreset.apiKeyUrl?.let { apiKeyUrl ->
             Row(
                 modifier =

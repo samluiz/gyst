@@ -3,6 +3,7 @@ package com.samluiz.gyst.data.advisor
 import com.samluiz.gyst.domain.service.AdvisorApiFormat
 import com.samluiz.gyst.domain.service.AdvisorMessage
 import com.samluiz.gyst.domain.service.AdvisorRole
+import com.samluiz.gyst.domain.service.AiFileInput
 import com.samluiz.gyst.domain.service.AiImageInput
 import com.samluiz.gyst.domain.service.AiMessage
 import com.samluiz.gyst.domain.service.AiMessageRole
@@ -82,7 +83,13 @@ private object ChatCompletionsProtocol : AdvisorApiProtocol {
                 "messages",
                 buildJsonArray {
                     add(message("system", instructions))
-                    messages.forEach { add(message(it.role.apiRole(), it.content)) }
+                    messages.forEach { aiMsg ->
+                        if (aiMsg.images.isEmpty() && aiMsg.files.isEmpty()) {
+                            add(message(aiMsg.role.apiRole(), aiMsg.content))
+                        } else {
+                            add(chatMultimodalMessage(aiMsg))
+                        }
+                    }
                 },
             )
             if (stream) {
@@ -293,6 +300,23 @@ private fun responseInput(
                                     put("text", JsonPrimitive(aiMessage.content))
                                 },
                             )
+                            aiMessage.images.forEach { image ->
+                                add(
+                                    buildJsonObject {
+                                        put("type", JsonPrimitive("input_image"))
+                                        put("image_url", JsonPrimitive(image.dataUrl()))
+                                    },
+                                )
+                            }
+                            aiMessage.files.forEach { file ->
+                                add(
+                                    buildJsonObject {
+                                        put("type", JsonPrimitive("input_file"))
+                                        put("filename", JsonPrimitive(file.fileName))
+                                        put("file_data", JsonPrimitive(file.dataUrl()))
+                                    },
+                                )
+                            }
                         },
                     )
                 },
@@ -326,4 +350,49 @@ private fun responseInput(
         }
     }
 
+private fun chatMultimodalMessage(aiMessage: AiMessage): JsonObject =
+    buildJsonObject {
+        put("role", JsonPrimitive(aiMessage.role.apiRole()))
+        put(
+            "content",
+            buildJsonArray {
+                add(
+                    buildJsonObject {
+                        put("type", JsonPrimitive("text"))
+                        put("text", JsonPrimitive(aiMessage.content))
+                    },
+                )
+                aiMessage.images.forEach { image ->
+                    add(
+                        buildJsonObject {
+                            put("type", JsonPrimitive("image_url"))
+                            put(
+                                "image_url",
+                                buildJsonObject {
+                                    put("url", JsonPrimitive(image.dataUrl()))
+                                },
+                            )
+                        },
+                    )
+                }
+                aiMessage.files.forEach { file ->
+                    add(
+                        buildJsonObject {
+                            put("type", JsonPrimitive("file"))
+                            put(
+                                "file",
+                                buildJsonObject {
+                                    put("filename", JsonPrimitive(file.fileName))
+                                    put("file_data", JsonPrimitive(file.dataUrl()))
+                                },
+                            )
+                        },
+                    )
+                }
+            },
+        )
+    }
+
 private fun AiImageInput.dataUrl(): String = "data:$mimeType;base64,${Base64.Default.encode(bytes)}"
+
+private fun AiFileInput.dataUrl(): String = "data:$mimeType;base64,${Base64.Default.encode(bytes)}"

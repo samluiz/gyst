@@ -61,6 +61,8 @@ import com.samluiz.gyst.domain.model.GoalCategory
 import com.samluiz.gyst.domain.model.ReserveKind
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.service.AdvisorActionProposal
+import com.samluiz.gyst.domain.service.AdvisorAttachment
+import com.samluiz.gyst.domain.service.AdvisorAttachmentPickResult
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.usecase.DetectedRecurringBill
 import com.samluiz.gyst.domain.usecase.ReplanResult
@@ -90,6 +92,10 @@ internal fun PlanningTab(
     onDisconnectAdvisor: () -> Unit,
     onSwitchAdvisorProfile: (String) -> Unit = {},
     onApplyAdvisorAction: (AdvisorActionProposal) -> Unit = {},
+    onFetchAdvisorModels: (String, String?, String, String?) -> Unit = { _, _, _, _ -> },
+    onAskAdvisorWithAttachments: ((String, String, List<AdvisorAttachment>) -> Unit)? = null,
+    canAttachAdvisorFiles: Boolean = false,
+    onPickAdvisorAttachment: (suspend () -> AdvisorAttachmentPickResult)? = null,
     onSaveReserve: (String?, String, ReserveKind, Long, String?, String?, String?) -> Unit = { _, _, _, _, _, _, _ -> },
     onLinkReserveToGoal: (String, String?) -> Unit = { _, _ -> },
     onDeleteReserve: (String) -> Unit = {},
@@ -162,6 +168,10 @@ internal fun PlanningTab(
                         onDisconnect = onDisconnectAdvisor,
                         onSwitchProfile = onSwitchAdvisorProfile,
                         onApplyAction = onApplyAdvisorAction,
+                        onFetchModels = onFetchAdvisorModels,
+                        onAskWithAttachments = onAskAdvisorWithAttachments,
+                        canAttachFiles = canAttachAdvisorFiles,
+                        onPickAttachment = onPickAdvisorAttachment,
                     )
             }
         }

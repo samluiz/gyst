@@ -993,6 +993,17 @@ class MainStore(
         scope.launchSafely(serialized = false) { advisorActions.switchProfile(profileId) }
     }
 
+    fun fetchAdvisorModels(
+        baseUrl: String,
+        apiKey: String?,
+        providerId: String,
+        profileId: String? = null,
+    ) {
+        scope.launchSafely(serialized = false) {
+            advisorActions.fetchAvailableModels(baseUrl, apiKey, providerId, profileId)
+        }
+    }
+
     fun applyAdvisorAction(proposal: com.samluiz.gyst.domain.service.AdvisorActionProposal) {
         when (proposal) {
             is com.samluiz.gyst.domain.service.AdvisorActionProposal.AddPlannedIncome ->
@@ -1056,8 +1067,9 @@ class MainStore(
     fun askAdvisor(
         prompt: String,
         languageCode: String,
+        attachments: List<com.samluiz.gyst.domain.service.AdvisorAttachment> = emptyList(),
     ) {
-        scope.launchSafely(serialized = false) { advisorActions.ask(prompt, languageCode) }
+        scope.launchSafely(serialized = false) { advisorActions.ask(prompt, languageCode, attachments) }
     }
 
     fun ensureAdvisorOverview(

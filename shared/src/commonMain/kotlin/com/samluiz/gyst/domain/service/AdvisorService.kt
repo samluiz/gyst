@@ -168,6 +168,9 @@ data class AdvisorState(
     val selectedConversationId: String? = null,
     val providerProfiles: List<ProviderProfile> = emptyList(),
     val configuredProfileIds: Set<String> = emptySet(),
+    val availableModels: List<AdvisorModelOption> = emptyList(),
+    val isLoadingModels: Boolean = false,
+    val modelsFromApi: Boolean = false,
     val isConversationListLoading: Boolean = false,
     val lastError: AdvisorFailure? = null,
 ) {
@@ -213,10 +216,18 @@ interface AdvisorService {
 
     suspend fun switchProfile(profileId: String) = Unit
 
+    suspend fun fetchAvailableModels(
+        baseUrl: String,
+        apiKey: String?,
+        providerId: String,
+        profileId: String? = null,
+    ) = Unit
+
     suspend fun ask(
         prompt: String,
         context: AdvisorFinancialContext,
         languageCode: String,
+        attachments: List<AdvisorAttachment> = emptyList(),
     )
 
     suspend fun ensureOverview(

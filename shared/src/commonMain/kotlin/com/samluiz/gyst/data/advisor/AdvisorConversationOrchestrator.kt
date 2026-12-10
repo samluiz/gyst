@@ -6,8 +6,12 @@ import com.samluiz.gyst.domain.model.ConversationMessageStatus
 import com.samluiz.gyst.domain.model.StartConversationExchange
 import com.samluiz.gyst.domain.repository.CompleteConversationMessage
 import com.samluiz.gyst.domain.repository.ConversationRepository
+import com.samluiz.gyst.domain.service.AdvisorAttachment
+import com.samluiz.gyst.domain.service.AdvisorAttachmentKind
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.service.AiCapability
+import com.samluiz.gyst.domain.service.AiFileInput
+import com.samluiz.gyst.domain.service.AiImageInput
 import com.samluiz.gyst.domain.service.AiMessage
 import com.samluiz.gyst.domain.service.AiMessageRole
 import com.samluiz.gyst.domain.service.AiProviderClient
@@ -15,6 +19,7 @@ import com.samluiz.gyst.domain.service.AiProviderException
 import com.samluiz.gyst.domain.service.AiProviderFailureCode
 import com.samluiz.gyst.domain.service.AiStreamEvent
 import com.samluiz.gyst.domain.service.AiTokenUsage
+import com.samluiz.gyst.domain.service.prepareAttachmentTextContext
 import com.samluiz.gyst.domain.service.supports
 import com.samluiz.gyst.logging.AppLogger
 import kotlinx.coroutines.CancellationException
@@ -39,6 +44,7 @@ data class AdvisorGenerationCommand(
     val config: AdvisorConfig,
     val apiKey: String,
     val instructions: String,
+    val attachments: List<AdvisorAttachment> = emptyList(),
 )
 
 sealed interface AdvisorGenerationOutcome {
@@ -102,6 +108,7 @@ class AdvisorConversationOrchestrator(
                 config = command.config,
                 apiKey = command.apiKey,
                 instructions = command.instructions,
+                attachments = command.attachments,
                 onPersistedChange = onPersistedChange,
             )
         }
@@ -237,15 +244,48 @@ class AdvisorConversationOrchestrator(
         config: AdvisorConfig,
         apiKey: String,
         instructions: String,
+        attachments: List<AdvisorAttachment> = emptyList(),
         onPersistedChange: suspend () -> Unit,
     ): AdvisorGenerationOutcome {
         val persistedMessages = persist { conversationRepository.messages(conversationId) }
         val assistantSequence = messageSequence(persistedMessages, active.messageId)
-        val contextMessages =
+        val rawContextMessages =
             persistedMessages
                 .filter { message ->
                     message.sequence < assistantSequence && message.status == ConversationMessageStatus.COMPLETED
                 }.mapNotNull(ConversationMessage::toAiMessage)
+        val contextMessages =
+            if (attachments.isEmpty() || rawContextMessages.isEmpty()) {
+                rawContextMessages
+            } else {
+                val lastUserIdx = rawContextMessages.indexOfLast { it.role == AiMessageRole.USER }
+                if (lastUserIdx < 0) {
+                    rawContextMessages
+                } else {
+                    val images =
+                        attachments
+                            .filter { it.kind == AdvisorAttachmentKind.IMAGE }
+                            .map { AiImageInput(sourceId = it.id, mimeType = it.mimeType, bytes = it.bytes) }
+                    val files =
+                        attachments
+                            .filter { it.kind == AdvisorAttachmentKind.PDF }
+                            .map { AiFileInput(fileName = it.fileName, mimeType = it.mimeType, bytes = it.bytes) }
+                    val textBlocks = attachments.mapNotNull(::prepareAttachmentTextContext)
+                    rawContextMessages.mapIndexed { idx, msg ->
+                        if (idx == lastUserIdx) {
+                            val enrichedContent =
+                                if (textBlocks.isEmpty()) {
+                                    msg.content
+                                } else {
+                                    "${msg.content}\n\n${textBlocks.joinToString("\n\n---\n\n")}"
+                                }
+                            msg.copy(content = enrichedContent, images = images, files = files)
+                        } else {
+                            msg
+                        }
+                    }
+                }
+            }
         if (config.supports(AiCapability.STREAMING)) {
             return generateStreaming(
                 active = active,
