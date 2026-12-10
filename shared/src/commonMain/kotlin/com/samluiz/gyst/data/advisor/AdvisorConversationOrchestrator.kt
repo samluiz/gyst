@@ -358,12 +358,19 @@ class AdvisorConversationOrchestrator(
                     )
                 } catch (fallbackError: AiProviderException) {
                     lastError = fallbackError
-                    if (active.partialLength > 0 || !isFallbackEligible(fallbackError)) {
+                    val isAuthFailure =
+                        fallbackError.code == AiProviderFailureCode.AUTHENTICATION ||
+                            fallbackError.httpStatusCode in setOf(401, 403)
+                    if (active.partialLength > 0 || isAuthFailure) {
                         throw fallbackError
                     }
+                    AppLogger.w(
+                        "AdvisorOrchestrator",
+                        "Fallback model $fallbackModel failed (${fallbackError.httpStatusCode ?: fallbackError.code}); trying next",
+                    )
                 }
             }
-            throw lastError
+            throw primaryError
         }
     }
 

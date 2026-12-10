@@ -101,6 +101,11 @@ class AdvisorConversationOrchestratorTest {
                         isFree = false,
                     ),
                     com.samluiz.gyst.domain.service.AdvisorModelOption(
+                        id = "gemini-3.8-live",
+                        displayName = "Gemini 3.8 Live",
+                        isFree = true,
+                    ),
+                    com.samluiz.gyst.domain.service.AdvisorModelOption(
                         id = "gemini-3.7-flash-preview",
                         displayName = "Gemini 3.7 Flash Preview",
                         isFree = true,
@@ -167,6 +172,11 @@ class AdvisorConversationOrchestratorTest {
                         id = "gemini-3.9-pro-paid",
                         displayName = "Gemini 3.9 Pro (Paid)",
                         isFree = false,
+                    ),
+                    com.samluiz.gyst.domain.service.AdvisorModelOption(
+                        id = "gemini-3.8-live",
+                        displayName = "Gemini 3.8 Live",
+                        isFree = true,
                     ),
                     com.samluiz.gyst.domain.service.AdvisorModelOption(
                         id = "gemini-3.7-flash-preview",
@@ -282,6 +292,11 @@ class AdvisorConversationOrchestratorTest {
                         id = "gemini-3.9-pro-paid",
                         displayName = "Gemini 3.9 Pro (Paid)",
                         isFree = false,
+                    ),
+                    com.samluiz.gyst.domain.service.AdvisorModelOption(
+                        id = "gemini-3.8-live",
+                        displayName = "Gemini 3.8 Live",
+                        isFree = true,
                     ),
                     com.samluiz.gyst.domain.service.AdvisorModelOption(
                         id = "gemini-3.7-flash-preview",
