@@ -57,11 +57,14 @@ internal object AdvisorPromptBuilder {
             if (context.variableBudgetTargetCents != null) "user_variable_cap" else "historical_3m_reference"
         val forecast =
             context.forecast.joinToString("\n") { month ->
+                val alreadyPostedCents =
+                    (month.expectedSpendCents - month.commitmentsCents - month.goalAllocationCents).coerceAtLeast(0L)
                 "    <month date=\"${formatMonth(month.yearMonth, locale)}\" " +
                     "income=\"${formatMoney(month.incomeCents, locale)}\" " +
                     "fixed_and_goals=\"${formatMoney(month.expectedSpendCents, locale)}\" " +
                     "fixed_available=\"${formatMoney(month.expectedFreeBalanceCents, locale)}\" " +
-                    "commitments=\"${formatMoney(month.commitmentsCents, locale)}\" " +
+                    "already_posted_expenses=\"${formatMoney(alreadyPostedCents, locale)}\" " +
+                    "pending_commitments=\"${formatMoney(month.commitmentsCents, locale)}\" " +
                     "goal_allocation=\"${formatMoney(month.goalAllocationCents, locale)}\" " +
                     "projected_with_variable=\"${formatMoney(month.realisticSpendCents, locale)}\" " +
                     "available_with_variable=\"${formatMoney(month.realisticFreeBalanceCents, locale)}\" " +
@@ -164,7 +167,7 @@ internal object AdvisorPromptBuilder {
             }
             append("\" income=\"").append(formatMoney(summary?.totalIncomeCents ?: 0L, locale))
             append("\" recorded_expenses=\"").append(formatMoney(summary?.spentTotalCents ?: 0L, locale))
-            append("\" commitments=\"").append(formatMoney(summary?.commitmentsCents ?: 0L, locale))
+            append("\" pending_commitments=\"").append(formatMoney(summary?.commitmentsCents ?: 0L, locale))
             append("\" goal_allocations=\"").append(formatMoney(context.totalGoalAllocationCents, locale))
             append("\" variable_baseline_3m=\"").append(formatMoney(context.variableSpendBaselineCents, locale))
             context.variableBudgetTargetCents?.let { cap ->
@@ -288,6 +291,7 @@ private enum class AdvisorPromptLocale(
                 - Explique relações materiais: quanto da renda está comprometido, concentração de gastos, mudanças relevantes, folga real, meses de risco e quando compromissos terminam.
                 - Apoie cada conclusão em evidências concretas do contexto. Use categorias, maiores despesas e compromissos pelo nome quando isso tornar a orientação mais útil.
                 - Diferencie gasto já realizado, compromisso futuro, orçamento planejado e projeção. Sempre separe claramente compromissos confirmados (`fixed_and_goals` e `fixed_available`) do histórico variável (`variable_baseline_3m`), que é apenas uma referência do passado e não uma despesa obrigatória futura. Se houver `variable_budget_cap`, respeite-o como teto escolhido pelo usuário. Não trate ausência de orçamento por categoria como excesso de gasto sem explicar a limitação.
+                - Entenda `pending_commitments` ("A vencer") vs. `fixed_and_goals` (saídas contratadas totais): `pending_commitments` contém APENAS compromissos ainda pendentes (`DUE`). Assim que uma parcela ou conta cai na fatura aberta, o Gyst a move de `pending_commitments` para `recorded_expenses` / `already_posted_expenses` para evitar dupla contagem. Por isso, ao comparar o peso contratado de um mês que já tem fatura aberta com meses totalmente futuros, compare SEMPRE `fixed_and_goals` (já faturado + a vencer + metas), nunca `pending_commitments` isolado. Nunca atribua diferenças numéricas a "erros de data", "salto de ciclo" ou "bugs do sistema" sem prova concreta nos números.
                 - Priorize no máximo três pontos de maior impacto e proponha próximos passos proporcionais e executáveis.
                 - Se houver menos de três meses registrados, diga de forma breve que tendências ainda são preliminares.
                 - Não invente renda, transações, causas ou objetivos. Se faltar informação importante, diga o que falta e faça uma pergunta curta quando apropriado.
@@ -321,6 +325,7 @@ private enum class AdvisorPromptLocale(
                 - Explain material relationships: income commitment, spending concentration, meaningful changes, real headroom, risky months, and when commitments end.
                 - Ground every conclusion in the supplied context. Refer to categories, largest expenses, and named commitments when that makes the guidance more useful.
                 - Distinguish recorded spending, future commitments, planned budget, and forecasts. Always separate confirmed commitments (`fixed_and_goals` and `fixed_available`) from historical variable spending (`variable_baseline_3m`), which is a reference from past months rather than a mandatory future expense. When `variable_budget_cap` is set, respect it as the user's chosen cap. Do not call an unbudgeted category overspending without explaining the limitation.
+                - Understand `pending_commitments` ("Upcoming") vs. `fixed_and_goals` (total contracted outflow): `pending_commitments` holds ONLY still-pending (`DUE`) obligations. Once an installment or bill posts to an open card statement, Gyst moves it from `pending_commitments` to `recorded_expenses` / `already_posted_expenses` to avoid double-counting. Therefore, when comparing contracted spending between a month with an already-open bill and fully future months, ALWAYS compare `fixed_and_goals` (already posted + upcoming + goals), never `pending_commitments` alone. Never blame numeric differences on "date bugs", "cycle jumps", or "duplicate billing" without concrete proof in the data.
                 - Prioritize no more than three high-impact points and offer proportionate, actionable next steps.
                 - With fewer than three recorded months, briefly state that trends are preliminary.
                 - Never invent income, transactions, causes, or goals. State what is missing and ask one short question when appropriate.

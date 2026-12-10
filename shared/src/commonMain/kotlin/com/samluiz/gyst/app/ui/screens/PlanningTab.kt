@@ -306,12 +306,13 @@ private fun FuturePlanningTab(
         }
 
     val commitmentStepPoints =
-        remember(effectiveForecast, installmentEndEvents, s.languageCode) {
+        remember(state.forecast, installmentEndEvents, s.languageCode) {
             val freedByMonth = installmentEndEvents.associate { it.month to it.freedCents }
-            effectiveForecast.take(8).map { month ->
+            val futureMonths = if (state.forecast.size > 1) state.forecast.drop(1) else state.forecast
+            futureMonths.take(8).map { month ->
                 CommitmentStepPoint(
                     label = formatYearMonthHuman(month.yearMonth, s.languageCode),
-                    commitmentsCents = month.commitmentsCents,
+                    commitmentsCents = (month.expectedSpendCents - month.goalAllocationCents).coerceAtLeast(0L),
                     freedDeltaCents = freedByMonth[month.yearMonth] ?: 0L,
                 )
             }
@@ -866,7 +867,7 @@ private fun ForecastLine(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "${s.billings}: ${formatBrl(commitmentsCents)}",
+                "${s.v38.forecastOutflowLabel}: ${formatBrl(commitmentsCents)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
