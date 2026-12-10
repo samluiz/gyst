@@ -64,7 +64,7 @@ class ComputeMonthlySummaryUseCase(
                 ?.listActive()
                 .orEmpty()
                 .filter { it.appliesToMonth(yearMonth) }
-                .sumOf { it.amountCents }
+                .sumOf { it.amountForMonth(yearMonth) }
         val plannedIncomeCents =
             if (plannedIncomesForMonth > 0L) {
                 plannedIncomesForMonth
@@ -119,14 +119,9 @@ class ComputeMonthlySummaryUseCase(
             } else {
                 expenseRepository.monthlySpentByCategory(yearMonth)
             }
-        // Each active subscription/installment generates exactly one schedule entry per logical YearMonth.
-        // Querying by calendar monthBounds(yearMonth) guarantees every commitment is counted 1x per cycle
-        // instead of 0x or 2x when payday cycle bounds shift across days 26..30.
-        val (monthStart, monthEnd) = monthBounds(yearMonth)
-        val monthScheduleItems =
-            scheduleRepository
-                .byDateRange(monthStart, monthEnd)
-                .filter { it.status == ScheduleStatus.DUE }
+        // Subscriptions & installments are queried on calendar monthBounds(yearMonth) (1x per cycle),
+        // while concrete PLANNED expenses follow the active cycle bounds (cycleStart..cycleEnd).
+        val monthScheduleItems = scheduleRepository.dueItemsForCycle(yearMonth, cycleConfig)
 
         val plannedTotal = allocations.sumOf { it.plannedCents }
         val spentTotal =
@@ -135,7 +130,7 @@ class ComputeMonthlySummaryUseCase(
             } else {
                 expenseRepository.monthlyTotal(yearMonth)
             }
-        val commitments = scheduleRepository.commitmentsForMonth(yearMonth)
+        val commitments = monthScheduleItems.sumOf { it.amountCents }
         val goalAllocationCents =
             if (yearMonth >= todayCycleMonth && goalAllocationPercentBps > 0 && recurringIncomeBaseCents > 0L) {
                 (recurringIncomeBaseCents * goalAllocationPercentBps.coerceIn(0, 10_000).toLong()) / 10_000L
@@ -244,9 +239,9 @@ class ComputeCashFlowForecastUseCase(
                     budget == null || allocations.isEmpty() -> carryPlanned
                     else -> allocations.sumOf { it.plannedCents }
                 }
-            // Each subscription/installment has 1 schedule entry per logical YearMonth; querying by
-            // commitmentsForMonth(ym) avoids 0x/2x sawtooth jumps on end-of-month payday cycles.
-            val commitments = scheduleRepository.commitmentsForMonth(ym)
+            // Subscriptions & installments are queried on logical monthBounds(ym) (avoiding 0x/2x sawtooth),
+            // while concrete PLANNED expenses follow the active cycle bounds (ymFrom..ymTo).
+            val commitments = scheduleRepository.dueItemsForCycle(ym, cycleConfig).sumOf { it.amountCents }
             val recurring =
                 if (includeRecurringExpenses) {
                     recurringExpenseRepository.activeForMonth(ym).sumOf { it.amountCents }
@@ -261,7 +256,7 @@ class ComputeCashFlowForecastUseCase(
                 }
             val budgetIncome = budget?.totalIncomeCents ?: 0L
             val plannedIncomesTotal =
-                activePlannedIncomes.filter { it.appliesToMonth(ym) }.sumOf { it.amountCents }
+                activePlannedIncomes.filter { it.appliesToMonth(ym) }.sumOf { it.amountForMonth(ym) }
             val plannedFixedIncome =
                 activePlannedIncomes.filter { it.recurringMonthly && it.appliesToMonth(ym) }.sumOf { it.amountCents }
             val recurringIncomeForMonth =

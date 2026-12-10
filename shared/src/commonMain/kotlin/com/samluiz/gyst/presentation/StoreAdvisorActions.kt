@@ -218,11 +218,11 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
     val plannedIncomeContexts =
         plannedIncomes
             .filter { it.appliesToMonth(currentMonth) }
-            .sortedByDescending { it.amountCents }
+            .sortedByDescending { it.amountForMonth(currentMonth) }
             .map { item ->
                 AdvisorPlannedIncomeContext(
                     name = item.name,
-                    amountCents = item.amountCents,
+                    amountCents = item.amountForMonth(currentMonth),
                     recurringMonthly = item.recurringMonthly,
                     expectedDay = item.expectedDay,
                     startYearMonth = item.startYearMonth,

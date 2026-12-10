@@ -1080,7 +1080,29 @@ private class FakeScheduleRepository : ScheduleRepository {
     override suspend fun byDateRange(
         from: LocalDate,
         to: LocalDate,
-    ): List<PaymentScheduleItem> = byId.values.toList()
+    ): List<PaymentScheduleItem> {
+        val realItems = byId.values.filter { it.dueDate >= from && it.dueDate <= to }
+        if (commitments.isEmpty()) return realItems
+        val synthetic =
+            commitments.mapNotNull { (ymStr, cents) ->
+                val ym = runCatching { YearMonth.parse(ymStr) }.getOrNull() ?: return@mapNotNull null
+                val due = LocalDate(ym.year, ym.month, 1)
+                if (due >= from && due <= to) {
+                    PaymentScheduleItem(
+                        id = "stub-$ymStr",
+                        kind = ScheduleKind.SUBSCRIPTION,
+                        refId = "stub-$ymStr",
+                        categoryId = "cat-stub",
+                        dueDate = due,
+                        amountCents = cents,
+                        status = ScheduleStatus.DUE,
+                    )
+                } else {
+                    null
+                }
+            }
+        return realItems + synthetic
+    }
 
     override suspend fun findByRefAndDate(
         refId: String,

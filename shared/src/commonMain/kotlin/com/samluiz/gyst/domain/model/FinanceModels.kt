@@ -164,12 +164,15 @@ data class PlannedIncome(
     val startYearMonth: YearMonth,
     val endYearMonth: YearMonth? = null,
     val receivedYearMonths: Set<YearMonth> = emptySet(),
+    val monthAmountOverrides: Map<YearMonth, Long> = emptyMap(),
     val note: String? = null,
     val active: Boolean = true,
     val createdAt: Instant,
 ) {
+    fun amountForMonth(yearMonth: YearMonth): Long = monthAmountOverrides[yearMonth] ?: amountCents
+
     fun appliesToMonth(yearMonth: YearMonth): Boolean {
-        if (!active || amountCents <= 0L) return false
+        if (!active || amountForMonth(yearMonth) <= 0L) return false
         return if (recurringMonthly) {
             yearMonth >= startYearMonth && (endYearMonth == null || yearMonth <= endYearMonth)
         } else {

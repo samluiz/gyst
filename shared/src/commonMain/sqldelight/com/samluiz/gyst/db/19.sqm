@@ -1,0 +1,1 @@
+ALTER TABLE planned_income ADD COLUMN month_amount_overrides TEXT NOT NULL DEFAULT '';

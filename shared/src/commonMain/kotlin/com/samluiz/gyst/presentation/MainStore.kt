@@ -1565,9 +1565,30 @@ class MainStore(
                     expectedDay = expectedDay.coerceIn(1, 31),
                     startYearMonth = startYearMonth,
                     endYearMonth = safeEnd,
+                    monthAmountOverrides = emptyMap(),
                     note = sanitizeOptionalNote(note),
                 ),
             )
+            refreshInternal()
+        }
+    }
+
+    fun updatePlannedIncomeForCycle(
+        plannedIncomeId: String,
+        yearMonth: YearMonth,
+        amountCents: Long,
+    ) {
+        scope.launchSafely {
+            val repo = plannedIncomeRepository ?: return@launchSafely
+            val current = repo.findById(plannedIncomeId) ?: return@launchSafely
+            require(amountCents > 0L) { "Valor deve ser maior que zero" }
+            val updatedOverrides =
+                if (amountCents == current.amountCents) {
+                    current.monthAmountOverrides - yearMonth
+                } else {
+                    current.monthAmountOverrides + (yearMonth to amountCents)
+                }
+            repo.upsert(current.copy(monthAmountOverrides = updatedOverrides))
             refreshInternal()
         }
     }
@@ -1586,7 +1607,7 @@ class MainStore(
                     IncomeEntry(
                         id = id("inc"),
                         receivedAt = current.expectedDateForMonth(yearMonth),
-                        amountCents = current.amountCents,
+                        amountCents = current.amountForMonth(yearMonth),
                         description = current.name,
                         kind = IncomeKind.INCOME,
                         createdAt = Clock.System.now(),
@@ -1997,7 +2018,6 @@ class MainStore(
             }
         val baselineTrailingBounds = baselineTrailingMonths.map { ym -> FinancialCycle.bounds(ym, cycleConfig) }
         val (activeCycleStart, activeCycleEnd) = FinancialCycle.bounds(activeCycleMonth, cycleConfig)
-        val (selectedMonthStart, selectedMonthEnd) = monthBounds(currentMonth)
         val trailingBaseData =
             coroutineScope {
                 val currentAllDeferred =
@@ -2067,7 +2087,7 @@ class MainStore(
                     }
                 val futureSchedulesDeferred =
                     async {
-                        scheduleRepository.byDateRange(selectedMonthStart, selectedMonthEnd)
+                        scheduleRepository.listForCycle(currentMonth, cycleConfig)
                     }
                 val cardLookupExpensesDeferred =
                     async {

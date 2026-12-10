@@ -18,6 +18,7 @@ import com.samluiz.gyst.data.repository.SqlIncomeRepository
 import com.samluiz.gyst.data.repository.SqlInstallmentRepository
 import com.samluiz.gyst.data.repository.SqlLocalDataMaintenanceRepository
 import com.samluiz.gyst.data.repository.SqlOpenFinanceRepository
+import com.samluiz.gyst.data.repository.SqlPlannedExpenseRepository
 import com.samluiz.gyst.data.repository.SqlPlannedIncomeRepository
 import com.samluiz.gyst.data.repository.SqlProviderProfileRepository
 import com.samluiz.gyst.data.repository.SqlRecurringExpenseRepository
@@ -451,6 +452,92 @@ class FutureIncomeAndSubscriptionReconciliationTest {
             }
         }
 
+    @Test
+    fun plannedExpenseDatedOnNextCycleStartCountsInNextCycleNotCurrentCycle() =
+        runBlocking {
+            val env = createEnvironment(now = Instant.parse("2026-12-10T15:00:00Z"))
+            try {
+                env.store.bootstrapAndAwait()
+                val dec2026 = YearMonth(2026, 12)
+                val jan2027 = YearMonth(2027, 1)
+
+                // Configure penultimate business day cycle: Dec 2026 = 2026-11-27..2026-12-29, Jan 2027 = 2026-12-30..2027-01-27
+                env.store.setFinancialCycle(BudgetCycleMode.PENULTIMATE_BUSINESS_DAY)
+                awaitActionSettled(env.store)
+
+                val catId = env.store.state.value.categories.first().id
+                // Add a planned expense dated 2026-12-30 (inside Jan 2027 cycle, outside Dec 2026 cycle)
+                env.store.addPlannedExpense(
+                    name = "IPVA Antecipado",
+                    amountCents = 150_000L,
+                    dueDate = LocalDate(2026, 12, 30),
+                    categoryId = catId,
+                    creditCardId = null,
+                    note = null,
+                )
+                awaitActionSettled(env.store)
+
+                val decState = env.store.selectMonthAndAwait(dec2026)
+                assertEquals(0L, decState.summary?.commitmentsCents)
+                assertTrue(decState.selectedMonthSchedules.none { it.kind == ScheduleKind.PLANNED })
+
+                val forecastByMonth = decState.forecast.associateBy { it.yearMonth }
+                assertEquals(0L, forecastByMonth[dec2026]?.commitmentsCents)
+                assertEquals(150_000L, forecastByMonth[jan2027]?.commitmentsCents)
+
+                val janState = env.store.selectMonthAndAwait(jan2027)
+                assertEquals(150_000L, janState.summary?.commitmentsCents)
+                assertTrue(janState.selectedMonthSchedules.any { it.kind == ScheduleKind.PLANNED && it.amountCents == 150_000L })
+            } finally {
+                env.close()
+            }
+        }
+
+    @Test
+    fun plannedIncomePerCycleOverrideChangesOnlyTargetCycleInSummaryAndForecast() =
+        runBlocking {
+            val env = createEnvironment(now = Instant.parse("2026-12-10T15:00:00Z"))
+            try {
+                env.store.bootstrapAndAwait()
+                val dec2026 = YearMonth(2026, 12)
+                val jan2027 = YearMonth(2027, 1)
+                val feb2027 = YearMonth(2027, 2)
+                val mar2027 = YearMonth(2027, 3)
+
+                env.store.addPlannedIncome(
+                    name = "Salário",
+                    amountCents = 800_000L,
+                    recurringMonthly = true,
+                    expectedDay = 5,
+                    startYearMonth = dec2026,
+                    endYearMonth = null,
+                    note = null,
+                )
+                awaitActionSettled(env.store)
+
+                val salary = env.store.state.value.plannedIncomes.first()
+                // Override ONLY February 2027 to R$ 6.500,00
+                env.store.updatePlannedIncomeForCycle(salary.id, feb2027, 650_000L)
+                awaitActionSettled(env.store)
+
+                val decState = env.store.selectMonthAndAwait(dec2026)
+                val forecastByMonth = decState.forecast.associateBy { it.yearMonth }
+                assertEquals(800_000L, forecastByMonth[dec2026]?.incomeCents)
+                assertEquals(800_000L, forecastByMonth[jan2027]?.incomeCents)
+                assertEquals(650_000L, forecastByMonth[feb2027]?.incomeCents)
+                assertEquals(800_000L, forecastByMonth[mar2027]?.incomeCents)
+
+                val febState = env.store.selectMonthAndAwait(feb2027)
+                assertEquals(650_000L, febState.summary?.plannedIncomeCents)
+                assertEquals(650_000L, febState.summary?.totalIncomeCents)
+
+                val marState = env.store.selectMonthAndAwait(mar2027)
+                assertEquals(800_000L, marState.summary?.plannedIncomeCents)
+            } finally {
+                env.close()
+            }
+        }
+
     private fun createEnvironment(now: Instant): TestEnv {
         val driver: SqlDriver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         GystDatabase.Schema.create(driver)
@@ -467,6 +554,7 @@ class FutureIncomeAndSubscriptionReconciliationTest {
         val budgetRepo = SqlBudgetRepository(holder)
         val expenseRepo = SqlExpenseRepository(holder)
         val incomeRepo = SqlIncomeRepository(holder)
+        val plannedExpenseRepo = SqlPlannedExpenseRepository(holder)
         val plannedIncomeRepo = SqlPlannedIncomeRepository(holder)
         val cardRepo = SqlCreditCardRepository(holder)
         val recurringRepo = SqlRecurringExpenseRepository(holder)
@@ -586,6 +674,7 @@ class FutureIncomeAndSubscriptionReconciliationTest {
                 handleMonthRolloverUseCase = HandleMonthRolloverUseCase(budgetRepo, expenseRepo, recurringRepo),
                 savingsRepository = savingsRepo,
                 openFinanceRepository = openFinanceRepo,
+                plannedExpenseRepository = plannedExpenseRepo,
                 plannedIncomeRepository = plannedIncomeRepo,
                 nowProvider = nowProvider,
             )

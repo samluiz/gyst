@@ -108,6 +108,7 @@ internal fun DespesasTab(
     onDeleteIncomeEntry: (String) -> Unit,
     onAddPlannedIncome: (String, Long, Boolean, Int, YearMonth, YearMonth?, String?) -> Unit = { _, _, _, _, _, _, _ -> },
     onUpdatePlannedIncome: (String, String, Long, Boolean, Int, YearMonth, YearMonth?, String?) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onUpdatePlannedIncomeForCycle: (String, YearMonth, Long) -> Unit = { _, _, _ -> },
     onMarkPlannedIncomeReceived: (String, YearMonth) -> Unit = { _, _ -> },
     onDeletePlannedIncome: (String) -> Unit = {},
     onAddCreditCard: (String, Int, Int, ((String) -> Unit)?) -> Unit,
@@ -687,13 +688,18 @@ internal fun DespesasTab(
             submitLabel = s.save,
             currentMonth = state.currentMonth,
             initialName = planned.name,
-            initialAmountCents = planned.amountCents.toString(),
+            initialAmountCents = planned.amountForMonth(state.currentMonth).toString(),
             initialRecurringMonthly = planned.recurringMonthly,
             initialExpectedDay = planned.expectedDay.toString(),
             initialStartYearMonth = planned.startYearMonth,
             initialEndYearMonth = planned.endYearMonth,
             initialNote = planned.note.orEmpty(),
+            allowCycleOverride = planned.recurringMonthly,
             onDismiss = { editingPlannedIncome = null },
+            onSaveForCycleOnly = { amountCents ->
+                onUpdatePlannedIncomeForCycle(planned.id, state.currentMonth, amountCents)
+                editingPlannedIncome = null
+            },
             onSave = { name, amountCents, recurringMonthly, expectedDay, startYearMonth, endYearMonth, note ->
                 onUpdatePlannedIncome(
                     planned.id,
@@ -1398,7 +1404,9 @@ private fun IncomesSectionList(
             allDates.forEach { date ->
                 val dayItems = grouped[date].orEmpty()
                 val dayPlanned = groupedPlanned[date].orEmpty()
-                val daySubtotal = dayItems.sumOf { it.amountCents } + dayPlanned.sumOf { it.amountCents }
+                val daySubtotal =
+                    dayItems.sumOf { it.amountCents } +
+                        dayPlanned.sumOf { it.amountForMonth(currentMonth) }
                 item(key = "inc-day-$date") {
                     DateGroupHeaderRow(
                         label = formatDateGroupHeader(date, s.languageCode),
@@ -1408,13 +1416,18 @@ private fun IncomesSectionList(
                 }
                 itemsIndexed(dayPlanned, key = { _, item -> "planned-inc-${item.id}" }) { index, item ->
                     val menuKey = "planned-inc-${item.id}"
+                    val hasCycleOverride = currentMonth in item.monthAmountOverrides
                     val typeLabel =
-                        if (item.recurringMonthly) s.v38.plannedIncomeFixedLabel else s.v38.plannedIncomeOneTimeLabel
+                        when {
+                            hasCycleOverride -> s.v38.plannedIncomeCycleAdjustedTag
+                            item.recurringMonthly -> s.v38.plannedIncomeFixedLabel
+                            else -> s.v38.plannedIncomeOneTimeLabel
+                        }
                     val noteSuffix = item.note?.takeIf(String::isNotBlank)?.let { " • $it" }.orEmpty()
                     EditorialProjectedIncomeRow(
                         title = item.name,
                         subtitle = "$typeLabel$noteSuffix",
-                        amountText = "+ ${formatBrl(item.amountCents)}",
+                        amountText = "+ ${formatBrl(item.amountForMonth(currentMonth))}",
                         badgeLabel = s.v38.plannedTag,
                         secondaryBadgeLabel = if (item.recurringMonthly) s.v38.plannedIncomeFixedTag else null,
                         s = s,

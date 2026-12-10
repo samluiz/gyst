@@ -439,6 +439,7 @@ fun GystRoot() {
                                                         onDeleteIncomeEntry = store::deleteIncomeEntry,
                                                         onAddPlannedIncome = store::addPlannedIncome,
                                                         onUpdatePlannedIncome = store::updatePlannedIncome,
+                                                        onUpdatePlannedIncomeForCycle = store::updatePlannedIncomeForCycle,
                                                         onMarkPlannedIncomeReceived = store::markPlannedIncomeReceived,
                                                         onDeletePlannedIncome = store::deletePlannedIncome,
                                                         onAddCreditCard = store::addCreditCard,

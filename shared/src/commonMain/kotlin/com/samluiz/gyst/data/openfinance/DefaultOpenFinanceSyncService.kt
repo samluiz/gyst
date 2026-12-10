@@ -60,6 +60,7 @@ import com.samluiz.gyst.domain.repository.SavingsRepository
 import com.samluiz.gyst.domain.repository.ScheduleRepository
 import com.samluiz.gyst.domain.repository.SettingsRepository
 import com.samluiz.gyst.domain.repository.SubscriptionRepository
+import com.samluiz.gyst.domain.repository.dueItemsForCycle
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
 import com.samluiz.gyst.domain.usecase.CreateInstallmentPlanUseCase
 import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
@@ -2155,15 +2156,14 @@ class DefaultOpenFinanceSyncService(
                 add(currentCycleMonth.plusMonths(1))
                 activePlannedById.values
                     .filter { it.isCardBillPartial }
-                    .forEach { add(YearMonth.fromDate(it.dueDate)) }
+                    .forEach { add(FinancialCycle.cycleMonthForDate(it.dueDate, cycleConfig)) }
             }
 
         var reconciled = 0
         targetCycles.forEach { targetCycle ->
             val (cycleStart, cycleEnd) = FinancialCycle.bounds(targetCycle, cycleConfig)
             val cycleExpenses = expenseRepository.byDateRange(cycleStart, cycleEnd)
-            val (mStart, mEnd) = monthBounds(targetCycle)
-            val dueInCycle = schedRepo.byDateRange(mStart, mEnd).filter { it.status == ScheduleStatus.DUE }
+            val dueInCycle = schedRepo.dueItemsForCycle(targetCycle, cycleConfig)
             if (dueInCycle.isEmpty()) return@forEach
 
             val partialSchedules =
@@ -2301,7 +2301,7 @@ class DefaultOpenFinanceSyncService(
             // Pass 2: auto-reconcile or shrink provisional open-bill partials once Pluggy closes `/bills`
             // or open-bill card transactions arrive for that card & cycle.
             if (partialSchedules.isNotEmpty()) {
-                val remainingDueInCycle = schedRepo.byDateRange(mStart, mEnd).filter { it.status == ScheduleStatus.DUE }
+                val remainingDueInCycle = schedRepo.dueItemsForCycle(targetCycle, cycleConfig)
                 val cardSummariesById =
                     FinancialAnalytics.computeOpenCardBills(
                         cards = activeCards,

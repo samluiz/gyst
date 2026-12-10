@@ -18,6 +18,7 @@ import com.samluiz.gyst.domain.repository.SavingsRepository
 import com.samluiz.gyst.domain.repository.ScheduleRepository
 import com.samluiz.gyst.domain.repository.SettingsRepository
 import com.samluiz.gyst.domain.repository.SubscriptionRepository
+import com.samluiz.gyst.domain.repository.listForCycle
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
 import com.samluiz.gyst.domain.service.GoogleSheetsErrorCode
 import com.samluiz.gyst.domain.service.GoogleSheetsSyncService
@@ -25,7 +26,6 @@ import com.samluiz.gyst.domain.service.GoogleSheetsSyncState
 import com.samluiz.gyst.domain.usecase.ComputeCashFlowForecastUseCase
 import com.samluiz.gyst.domain.usecase.ComputeMonthlySummaryUseCase
 import com.samluiz.gyst.domain.usecase.FinancialAnalytics
-import com.samluiz.gyst.domain.usecase.monthBounds
 import com.samluiz.gyst.logging.AppLogger
 import com.samluiz.gyst.presentation.StoreOpenFinanceActions
 import com.samluiz.gyst.presentation.StoreSavingsActions
@@ -180,8 +180,7 @@ class DefaultGoogleSheetsSyncService(
                 val (cycleStart, cycleEnd) = FinancialCycle.bounds(currentMonth, cycleConfig)
                 val currentCycleExpenses = expenses.filter { it.occurredAt >= cycleStart && it.occurredAt <= cycleEnd }
                 val openFinanceSnapshot = openFinanceSyncService?.state?.value
-                val (monthStart, monthEnd) = monthBounds(currentMonth)
-                val currentMonthSchedules = scheduleRepository?.byDateRange(monthStart, monthEnd).orEmpty()
+                val currentMonthSchedules = scheduleRepository?.listForCycle(currentMonth, cycleConfig).orEmpty()
                 val plannedExpenses = plannedExpenseRepository?.listActive().orEmpty()
                 val openCardBills =
                     FinancialAnalytics.computeOpenCardBills(

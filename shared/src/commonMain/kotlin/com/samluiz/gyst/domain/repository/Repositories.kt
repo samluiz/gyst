@@ -1,6 +1,7 @@
 package com.samluiz.gyst.domain.repository
 
 import com.samluiz.gyst.domain.model.*
+import com.samluiz.gyst.domain.usecase.monthBounds
 import kotlinx.datetime.LocalDate
 
 interface CategoryRepository {
@@ -202,6 +203,35 @@ interface ScheduleRepository {
         to: LocalDate,
     ): Long = commitmentsForMonth(YearMonth.fromDate(from))
 }
+
+/**
+ * Resolves all schedule items belonging to a financial cycle:
+ * - [ScheduleKind.SUBSCRIPTION] and [ScheduleKind.INSTALLMENT] generate 1 logical entry per
+ *   calendar [YearMonth], so they are queried on [monthBounds] to avoid 0x/2x sawtooth jumps
+ *   when payday cycle boundaries shift across days 26..30.
+ * - [ScheduleKind.PLANNED] items have a concrete user-chosen [PaymentScheduleItem.dueDate] and
+ *   follow the exact [FinancialCycle.bounds] of the cycle (matching effective expenses/incomes).
+ */
+suspend fun ScheduleRepository.listForCycle(
+    yearMonth: YearMonth,
+    cycleConfig: FinancialCycleConfig,
+): List<PaymentScheduleItem> {
+    val (monthStart, monthEnd) = monthBounds(yearMonth)
+    if (!cycleConfig.isCustomCycle) {
+        return byDateRange(monthStart, monthEnd)
+    }
+    val (cycleStart, cycleEnd) = FinancialCycle.bounds(yearMonth, cycleConfig)
+    val recurringItems = byDateRange(monthStart, monthEnd).filter { it.kind != ScheduleKind.PLANNED }
+    val plannedItems = byDateRange(cycleStart, cycleEnd).filter { it.kind == ScheduleKind.PLANNED }
+    return (recurringItems + plannedItems)
+        .distinctBy { it.id }
+        .sortedBy { it.dueDate }
+}
+
+suspend fun ScheduleRepository.dueItemsForCycle(
+    yearMonth: YearMonth,
+    cycleConfig: FinancialCycleConfig,
+): List<PaymentScheduleItem> = listForCycle(yearMonth, cycleConfig).filter { it.status == ScheduleStatus.DUE }
 
 interface SettingsRepository {
     suspend fun getString(key: String): String?
