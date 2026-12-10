@@ -172,6 +172,88 @@ class AdvisorConversationOrchestratorTest {
             assertEquals(1, blockingRepository.startCount)
         }
 
+    @Test
+    fun fallsBackToStableProviderModelWhenPrimaryReturns503Unavailable() =
+        runTest {
+            createConversation()
+            val attemptedModels = mutableListOf<String>()
+            val provider =
+                object : AiProviderClient {
+                    override suspend fun generateText(
+                        config: AdvisorConfig,
+                        apiKey: String,
+                        instructions: String,
+                        messages: List<AiMessage>,
+                    ): AiProviderResponse = error("Streaming expected")
+
+                    override fun streamText(
+                        config: AdvisorConfig,
+                        apiKey: String,
+                        instructions: String,
+                        messages: List<AiMessage>,
+                    ): Flow<AiStreamEvent> =
+                        flow {
+                            attemptedModels += config.model
+                            if (config.model == "gemini-3.8-flash") {
+                                throw AiProviderException(
+                                    code = AiProviderFailureCode.REQUEST_FAILED,
+                                    message = "UNAVAILABLE: high demand",
+                                    httpStatusCode = 503,
+                                )
+                            }
+                            emit(AiStreamEvent.ContentDelta("Resposta estável via fallback."))
+                            emit(AiStreamEvent.Completed())
+                        }
+
+                    override suspend fun generateStructured(
+                        config: AdvisorConfig,
+                        apiKey: String,
+                        instructions: String,
+                        messages: List<AiMessage>,
+                        images: List<AiImageInput>,
+                        schema: AiStructuredOutputSchema,
+                    ): AiProviderResponse = error("Not used")
+                }
+
+            val orchestrator = AdvisorConversationOrchestrator(conversations, provider)
+            val geminiConfig =
+                AdvisorConfig(
+                    baseUrl = "https://generativelanguage.googleapis.com/v1beta",
+                    model = "gemini-3.8-flash",
+                    apiFormat = AdvisorApiFormat.CHAT_COMPLETIONS,
+                    providerId = "gemini",
+                    profileId = "profile-gemini",
+                    capabilities = setOf(AiCapability.TEXT_GENERATION, AiCapability.STREAMING),
+                )
+            val outcome =
+                orchestrator.generate(
+                    AdvisorGenerationCommand(
+                        exchange =
+                            StartConversationExchange(
+                                conversationId = CONVERSATION_ID,
+                                exchangeId = "ex-fallback",
+                                userMessageId = "u-1",
+                                assistantMessageId = "a-1",
+                                userContent = "Analise meu mês",
+                                providerProfileId = "profile-gemini",
+                                providerId = "gemini",
+                                modelId = "gemini-3.8-flash",
+                                createdAt = Instant.parse("2026-07-14T12:01:00Z"),
+                            ),
+                        config = geminiConfig,
+                        apiKey = "key",
+                        instructions = "system",
+                    ),
+                )
+
+            assertEquals(AdvisorGenerationOutcome.Completed("a-1"), outcome)
+            assertEquals(listOf("gemini-3.8-flash", "gemini-2.5-flash"), attemptedModels)
+            val assistant = conversations.messages(CONVERSATION_ID).last()
+            assertEquals(ConversationMessageStatus.COMPLETED, assistant.status)
+            assertEquals("Resposta estável via fallback.", assistant.content)
+            assertEquals("gemini-2.5-flash", assistant.modelId)
+        }
+
     private suspend fun createConversation() {
         val now = Instant.parse("2026-07-14T12:00:00Z")
         conversations.create(

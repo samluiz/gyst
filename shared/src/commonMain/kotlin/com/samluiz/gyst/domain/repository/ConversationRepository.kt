@@ -81,6 +81,12 @@ interface ConversationRepository {
         updatedAt: Instant,
     ): ConversationMessage
 
+    suspend fun updateModel(
+        messageId: String,
+        modelId: String,
+        updatedAt: Instant,
+    ) {}
+
     /**
      * Starts a fresh generation for an existing assistant-only message while retaining its last
      * useful content until the replacement succeeds. This is intentionally separate from retrying

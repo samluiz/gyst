@@ -342,6 +342,20 @@ class SqlConversationRepository(
             requireNotNull(database.financeQueries.selectAdvisorMessageById(messageId).executeAsOneOrNull()).toDomain()
         }
 
+    override suspend fun updateModel(
+        messageId: String,
+        modelId: String,
+        updatedAt: Instant,
+    ) {
+        holder.withDatabase { database ->
+            database.financeQueries.updateAdvisorMessageModel(
+                modelId = modelId,
+                updatedAt = updatedAt.toString(),
+                id = messageId,
+            )
+        }
+    }
+
     override suspend fun beginRegeneration(
         messageId: String,
         providerId: String?,

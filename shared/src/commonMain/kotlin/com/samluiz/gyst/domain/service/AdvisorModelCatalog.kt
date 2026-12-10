@@ -280,6 +280,30 @@ fun curatedModelsForProvider(providerId: String): List<AdvisorModelOption> {
     return classifyAndSortAdvisorModels(raw)
 }
 
+/**
+ * Ordered stable fallback models for the same provider when the primary model fails with a
+ * transient overload (HTTP 503/502/504) or rate limit (HTTP 429) before streaming any content.
+ */
+fun fallbackModelsForProvider(
+    providerId: String,
+    primaryModel: String,
+): List<String> {
+    val chain =
+        when (providerId.lowercase()) {
+            "gemini" -> listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
+            "groq" -> listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant")
+            "openai" -> listOf("gpt-4o-mini")
+            "openrouter" ->
+                listOf(
+                    "google/gemini-2.0-flash-exp:free",
+                    "meta-llama/llama-3.3-70b-instruct:free",
+                )
+            "anthropic" -> listOf("claude-3-5-haiku-latest")
+            else -> emptyList()
+        }
+    return chain.filterNot { it.equals(primaryModel.trim(), ignoreCase = true) }
+}
+
 private fun extractModelVersionScore(modelId: String): Long {
     val matches = versionNumberRegex.findAll(modelId).toList()
     if (matches.isEmpty()) return 0L

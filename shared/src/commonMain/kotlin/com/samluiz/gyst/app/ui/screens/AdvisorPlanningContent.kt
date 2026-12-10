@@ -612,13 +612,16 @@ private fun AdvisorConversationContent(
             }
         }
 
-        advisor.lastError?.let { failure ->
-            Text(
-                advisorErrorText(failure, s),
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-            )
+        val hasInlineFailedTurn = advisor.messages.lastOrNull()?.status == ConversationMessageStatus.FAILED
+        if (!hasInlineFailedTurn) {
+            advisor.lastError?.let { failure ->
+                Text(
+                    advisorErrorText(failure, s),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
         AdvisorEditorialComposer(
             s = s,

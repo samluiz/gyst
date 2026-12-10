@@ -1190,6 +1190,12 @@ SET content = '',
     updated_at = :updatedAt
 WHERE id = :id AND status IN ('FAILED', 'CANCELLED');
 
+updateAdvisorMessageModel:
+UPDATE advisor_message
+SET model_id = :modelId,
+    updated_at = :updatedAt
+WHERE id = :id;
+
 beginAdvisorMessageRegeneration:
 UPDATE advisor_message
 SET status = 'PENDING',

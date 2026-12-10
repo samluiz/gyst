@@ -307,34 +307,70 @@ class AdvisorConversationOrchestrator(
                     }
                 }
             }
-        if (config.supports(AiCapability.STREAMING)) {
-            return generateStreaming(
-                active = active,
-                config = config,
-                apiKey = apiKey,
-                instructions = instructions,
-                messages = contextMessages,
-                onPersistedChange = onPersistedChange,
-            )
+        val candidateModels =
+            buildList {
+                add(config.model)
+                addAll(com.samluiz.gyst.domain.service.fallbackModelsForProvider(config.providerId, config.model))
+            }
+        var lastError: Throwable? = null
+        candidateModels.forEachIndexed { index, candidateModel ->
+            val candidateConfig =
+                if (candidateModel == config.model) config else config.copy(model = candidateModel)
+            val isFallback = index > 0
+            if (isFallback) {
+                persist {
+                    conversationRepository.updateModel(active.messageId, candidateModel, Clock.System.now())
+                }
+                persist { onPersistedChange() }
+            }
+            try {
+                if (candidateConfig.supports(AiCapability.STREAMING)) {
+                    return generateStreaming(
+                        active = active,
+                        config = candidateConfig,
+                        apiKey = apiKey,
+                        instructions = instructions,
+                        messages = contextMessages,
+                        onPersistedChange = onPersistedChange,
+                    )
+                }
+                val response = providerClient.generateText(candidateConfig, apiKey, instructions, contextMessages)
+                active.setPartialContent(response.content)
+                persist {
+                    conversationRepository.complete(
+                        CompleteConversationMessage(
+                            messageId = active.messageId,
+                            content = response.content,
+                            providerMessageId = response.providerMessageId,
+                            inputTokens = response.tokenUsage?.promptTokens,
+                            outputTokens = response.tokenUsage?.completionTokens,
+                            updatedAt = Clock.System.now(),
+                        ),
+                    )
+                }
+                active.terminalPersisted = true
+                persist { onPersistedChange() }
+                return AdvisorGenerationOutcome.Completed(active.messageId)
+            } catch (err: AiProviderException) {
+                lastError = err
+                val hasNext = index < candidateModels.lastIndex
+                if (hasNext && active.partialLength == 0 && isFallbackEligible(err)) {
+                    AppLogger.w(
+                        "AdvisorOrchestrator",
+                        "Model ${candidateConfig.model} unavailable (${err.httpStatusCode ?: err.code}); " +
+                            "falling back to ${candidateModels[index + 1]}",
+                    )
+                } else {
+                    throw err
+                }
+            }
         }
-        val response = providerClient.generateText(config, apiKey, instructions, contextMessages)
-        active.setPartialContent(response.content)
-        persist {
-            conversationRepository.complete(
-                CompleteConversationMessage(
-                    messageId = active.messageId,
-                    content = response.content,
-                    providerMessageId = response.providerMessageId,
-                    inputTokens = response.tokenUsage?.promptTokens,
-                    outputTokens = response.tokenUsage?.completionTokens,
-                    updatedAt = Clock.System.now(),
-                ),
-            )
-        }
-        active.terminalPersisted = true
-        persist { onPersistedChange() }
-        return AdvisorGenerationOutcome.Completed(active.messageId)
+        throw lastError ?: IllegalStateException("Advisor generation failed without an exception")
     }
+
+    private fun isFallbackEligible(error: AiProviderException): Boolean =
+        error.code == AiProviderFailureCode.RATE_LIMITED ||
+            error.httpStatusCode in setOf(429, 502, 503, 504)
 
     private suspend fun generateStreaming(
         active: ActiveGeneration,
