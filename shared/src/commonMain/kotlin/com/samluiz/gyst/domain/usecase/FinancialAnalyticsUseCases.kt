@@ -94,6 +94,7 @@ data class OpenCardBillSummary(
     val dueDate: LocalDate? = null,
     val paidAmountCents: Long = 0L,
     val isPaid: Boolean = false,
+    val isClosed: Boolean = false,
     val projectedScheduleCents: Long = 0L,
     val projectedItemsCount: Int = 0,
     val manualPartialCents: Long = 0L,
@@ -997,15 +998,16 @@ object FinancialAnalytics {
                     windowPayments.any { it.valueType.equals("FULL_PAYMENT", ignoreCase = true) }
 
             val referenceAmount = openBillAmount ?: cycleSpend
+            val isClosed = billClosingDate != null && billClosingDate < today
             val zeroedClosedBill =
                 matchedBill != null &&
                     matchedBill.totalAmountCents == 0L &&
                     (matchedBill.closingDate ?: matchedBill.dueDate) <= today &&
-                    (cycleSpend > 0L || paidInWindowCents > 0L)
+                    (cycleSpend > 0L || paidInWindowCents > 0L || matchedBill.dueDate <= today)
             val isPaid =
                 (referenceAmount > 0L && (hasFullPayment || paidInWindowCents >= (referenceAmount * 95L) / 100L)) ||
                     zeroedClosedBill
-            val canSetPartial = isOpenOrFutureMonth && openBillAmount == null && !isPaid
+            val canSetPartial = isOpenOrFutureMonth && openBillAmount == null && !isPaid && !isClosed
 
             val liveBalance = linkedAccount?.balanceCents?.let(::abs)?.takeIf { it > 0L }
             val isDuplicateName = (cardNameCounts[normalizeTransactionText(card.name)] ?: 0) > 1
@@ -1038,6 +1040,7 @@ object FinancialAnalytics {
                 dueDate = billDueDate,
                 paidAmountCents = paidInWindowCents,
                 isPaid = isPaid,
+                isClosed = isClosed,
                 projectedScheduleCents = projectedCents,
                 projectedItemsCount = projectedCount + plannedCardCount,
                 manualPartialCents = manualPartialCents,

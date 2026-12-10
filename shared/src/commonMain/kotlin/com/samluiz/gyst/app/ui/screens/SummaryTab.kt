@@ -1169,6 +1169,7 @@ private fun OpenCardBillsSection(
                         val statusText =
                             when {
                                 bill.isPaid -> s.v32.billStatusPaid
+                                bill.isClosed -> s.v38.billStatusClosed
                                 bill.hasManualPartial -> s.v38.billStatusPartial
                                 bill.isProjected -> s.v32.billStatusForecast
                                 else -> s.v32.billStatusOpen
@@ -1176,6 +1177,7 @@ private fun OpenCardBillsSection(
                         val statusColor =
                             when {
                                 bill.isPaid -> palette.positive
+                                bill.isClosed -> MaterialTheme.colorScheme.onSurfaceVariant
                                 bill.hasManualPartial -> palette.warning
                                 bill.isProjected -> MaterialTheme.colorScheme.primary
                                 else -> palette.warning

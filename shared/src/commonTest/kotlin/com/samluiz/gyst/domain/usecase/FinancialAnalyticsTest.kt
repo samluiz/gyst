@@ -952,6 +952,104 @@ class FinancialAnalyticsTest {
         assertEquals(192_000L, cxClosed.displayAmountCents)
         assertFalse(cxClosed.hasManualPartial)
         assertFalse(cxClosed.canSetManualPartial)
+        assertTrue(cxClosed.isClosed)
+    }
+
+    @Test
+    fun closedAndEarlyPaidZeroedBillsNeverAppearAsOpenOrUnexplained() {
+        val cycleConfig = FinancialCycleConfig(mode = BudgetCycleMode.PENULTIMATE_BUSINESS_DAY)
+        val today = LocalDate(2026, 12, 10)
+        val dec2026 = YearMonth(2026, 12)
+
+        val cardNu = CreditCard(id = "c-nu", name = "Nubank platinum", closingDay = 1, dueDay = 8, active = true)
+        val cardLuiza = CreditCard(id = "c-luiza", name = "Itaú Luiza", closingDay = 25, dueDay = 5, active = true)
+        val cardMp = CreditCard(id = "c-mp", name = "Mercado Pago", closingDay = 29, dueDay = 4, active = true)
+
+        val accounts =
+            listOf(
+                OpenFinanceAccount(
+                    id = "acc-nu",
+                    itemId = "it-1",
+                    name = "Nubank platinum",
+                    type = OpenFinanceAccountType.CREDIT,
+                    balanceCents = 212_186L,
+                    creditLimitCents = 415_000L,
+                    creditClosingDay = 1,
+                    creditDueDay = 8,
+                    institutionName = "Nubank",
+                    mappedCreditCardId = "c-nu",
+                ),
+                OpenFinanceAccount(
+                    id = "acc-luiza",
+                    itemId = "it-2",
+                    name = "Itaú Luiza",
+                    type = OpenFinanceAccountType.CREDIT,
+                    balanceCents = 389_704L,
+                    creditLimitCents = 800_000L,
+                    creditClosingDay = 25,
+                    creditDueDay = 5,
+                    institutionName = "Itaú",
+                    mappedCreditCardId = "c-luiza",
+                ),
+                OpenFinanceAccount(
+                    id = "acc-mp",
+                    itemId = "it-3",
+                    name = "Mercado Pago",
+                    type = OpenFinanceAccountType.CREDIT,
+                    balanceCents = 113_504L,
+                    creditLimitCents = 290_000L,
+                    creditClosingDay = 29,
+                    creditDueDay = 4,
+                    institutionName = "Mercado Pago",
+                    mappedCreditCardId = "c-mp",
+                ),
+            )
+
+        // Nubank paid early in full -> Pluggy reports total=0 and no payments; MP closed with positive amount & no payments yet
+        val bills =
+            listOf(
+                OpenFinanceCreditBill(
+                    id = "b-nu-dec",
+                    accountId = "acc-nu",
+                    dueDate = LocalDate(2026, 12, 8),
+                    closingDate = LocalDate(2026, 12, 1),
+                    totalAmountCents = 0L,
+                ),
+                OpenFinanceCreditBill(
+                    id = "b-mp-dec",
+                    accountId = "acc-mp",
+                    dueDate = LocalDate(2026, 12, 4),
+                    closingDate = LocalDate(2026, 11, 29),
+                    totalAmountCents = 207_073L,
+                ),
+            )
+
+        val result =
+            FinancialAnalytics.computeOpenCardBills(
+                cards = listOf(cardNu, cardLuiza, cardMp),
+                expenses = emptyList(),
+                openFinanceAccounts = accounts,
+                today = today,
+                creditBills = bills,
+                selectedMonth = dec2026,
+                cycleConfig = cycleConfig,
+            ).associateBy { it.cardId }
+
+        val nu = result.getValue("c-nu")
+        assertTrue(nu.isPaid)
+        assertTrue(nu.isClosed)
+        assertFalse(nu.canSetManualPartial)
+        assertFalse(nu.hasUnexplainedOpenBalance)
+
+        val luiza = result.getValue("c-luiza")
+        assertTrue(luiza.isClosed)
+        assertFalse(luiza.canSetManualPartial)
+        assertFalse(luiza.hasUnexplainedOpenBalance)
+
+        val mp = result.getValue("c-mp")
+        assertFalse(mp.isPaid)
+        assertTrue(mp.isClosed)
+        assertEquals(207_073L, mp.displayAmountCents)
     }
 
     @Test
