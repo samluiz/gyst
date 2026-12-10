@@ -124,8 +124,11 @@ class AdvisorConversationOrchestrator(
         apiKey: String,
         instructions: String,
         onPersistedChange: suspend () -> Unit = {},
-    ): AdvisorGenerationOutcome =
-        runWithGenerationSlot(
+    ): AdvisorGenerationOutcome {
+        // If an earlier backgrounded request left a stale/hung slot for this conversation while the
+        // target message is already FAILED/CANCELLED, cancel the stale slot so explicit retry works.
+        cancel(conversationId)
+        return runWithGenerationSlot(
             conversationId = conversationId,
             proposedMessageId = assistantMessageId,
             onPersistedChange = onPersistedChange,
@@ -144,6 +147,9 @@ class AdvisorConversationOrchestrator(
                 onPersistedChange = onPersistedChange,
             )
         }
+    }
+
+    suspend fun hasActiveGenerations(): Boolean = activeMutex.withLock { activeByConversation.isNotEmpty() }
 
     suspend fun cancel(conversationId: String): Boolean {
         val active = activeMutex.withLock { activeByConversation[conversationId] } ?: return false

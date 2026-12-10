@@ -108,7 +108,9 @@ class OpenAiCompatibleAdvisorService(
                 providerProfileRepository?.upsert(config.toProfile(existing))
             }
             mutableState.update { it.copy(config = config, hasApiKey = hasKey) }
-            conversationRepository?.recoverInterrupted(Clock.System.now())
+            if (conversationOrchestrator?.hasActiveGenerations() != true) {
+                conversationRepository?.recoverInterrupted(Clock.System.now())
+            }
             refreshPersistedState(
                 preferredConversationId = settingsRepository.getString(SELECTED_CONVERSATION_KEY),
                 refreshSecrets = true,

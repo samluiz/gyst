@@ -612,8 +612,12 @@ private fun AdvisorConversationContent(
             }
         }
 
-        val hasInlineFailedTurn = advisor.messages.lastOrNull()?.status == ConversationMessageStatus.FAILED
-        if (!hasInlineFailedTurn) {
+        val lastMessage = advisor.messages.lastOrNull()
+        val hasInlineFailedTurn = lastMessage?.status == ConversationMessageStatus.FAILED
+        val showBottomError =
+            advisor.lastError != null &&
+                (!hasInlineFailedTurn || advisor.lastError.detail != lastMessage?.errorDetail)
+        if (showBottomError) {
             advisor.lastError?.let { failure ->
                 Text(
                     advisorErrorText(failure, s),

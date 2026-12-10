@@ -46,6 +46,7 @@ import kotlinx.serialization.json.longOrNull
 
 private const val DEFAULT_REQUEST_TIMEOUT_MILLIS = 90_000L
 private const val DEFAULT_CONNECT_TIMEOUT_MILLIS = 15_000L
+private const val DEFAULT_SOCKET_TIMEOUT_MILLIS = 30_000L
 
 class OpenAiCompatibleProviderClient(
     providedClient: HttpClient? = null,
@@ -57,7 +58,7 @@ class OpenAiCompatibleProviderClient(
             install(HttpTimeout) {
                 requestTimeoutMillis = DEFAULT_REQUEST_TIMEOUT_MILLIS
                 connectTimeoutMillis = DEFAULT_CONNECT_TIMEOUT_MILLIS
-                socketTimeoutMillis = DEFAULT_REQUEST_TIMEOUT_MILLIS
+                socketTimeoutMillis = DEFAULT_SOCKET_TIMEOUT_MILLIS
             }
         }
 
