@@ -2108,8 +2108,8 @@ private val ptBr =
                 onboardingReadyCycleLabel = "Ciclo financeiro",
                 onboardingReadyModeLabel = "Fonte de dados",
                 onboardingReadyTip =
-                    "Dica: no Resumo, toque no lápis para definir sua receita planejada — " +
-                        "o app diferencia o planejado do que realmente caiu na conta.",
+                    "Dica: no Resumo, toque em \"+ Nova receita\" para cadastrar salários fixos ou receitas pontuais — " +
+                        "o app diferencia o previsto do que realmente caiu na conta.",
                 onboardingCtaConnectPluggy = "Conectar Pluggy agora",
                 onboardingCtaStartApp = "Entrar no Gyst",
                 onboardingReviewFromProfile = "Rever guia de boas-vindas",
@@ -2230,7 +2230,9 @@ private val ptBr =
                 balanceCommitmentsBullet =
                     "Cobranças: contas fixas, parcelas e previstas que ainda vão vencer neste ciclo (não significa atraso).",
                 balanceDailyBullet = "Livre por dia: divide o saldo restante pelos dias que faltam até o próximo ciclo.",
-                balanceTip = "Toque no ícone de lápis para ajustar sua receita planejada caso ela varie no mês.",
+                balanceTip =
+                    "Toque em \"+ Nova receita\" para cadastrar receitas fixas (como salário) ou pontuais (como 13º) " +
+                        "e gerenciar tudo na aba Receitas.",
                 paceTitle = "Ritmo de gastos do mês",
                 paceSummary =
                     "Compara o quanto você já gastou até hoje com a velocidade ideal para o dinheiro durar até o fim do ciclo.",
@@ -3172,7 +3174,7 @@ private val enUs =
                 onboardingReadyCycleLabel = "Financial cycle",
                 onboardingReadyModeLabel = "Data source",
                 onboardingReadyTip =
-                    "Tip: tap the pencil on Summary to set your planned income — " +
+                    "Tip: tap \"+ New income\" on Summary to add fixed salaries or one-time incomes — " +
                         "Gyst clearly separates planned targets from actual deposits.",
                 onboardingCtaConnectPluggy = "Connect Pluggy now",
                 onboardingCtaStartApp = "Enter Gyst",
@@ -3294,7 +3296,9 @@ private val enUs =
                 balanceCommitmentsBullet =
                     "Upcoming bills: recurring bills, installments, and planned expenses still due this cycle (not overdue).",
                 balanceDailyBullet = "Free per day: divides your remaining balance by the days left until the next cycle.",
-                balanceTip = "Tap the pencil icon to adjust planned income whenever a month differs from usual.",
+                balanceTip =
+                    "Tap \"+ New income\" to add fixed monthly incomes (like salary) or one-time ones (like bonuses), " +
+                        "and manage them in the Incomes tab.",
                 paceTitle = "Monthly spending pace",
                 paceSummary =
                     "Compares how much you have spent so far against the steady daily pace needed to last the full cycle.",
