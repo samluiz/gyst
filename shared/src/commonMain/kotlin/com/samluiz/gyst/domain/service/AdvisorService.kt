@@ -53,6 +53,7 @@ data class AdvisorMessage(
     val providerId: String? = null,
     val modelId: String? = null,
     val errorCode: String? = null,
+    val errorDetail: String? = null,
     val retryCount: Long = 0,
 )
 
@@ -130,6 +131,14 @@ data class AdvisorPlannedExpenseContext(
     val cardName: String? = null,
 )
 
+data class AdvisorPendingBillContext(
+    val name: String,
+    val kind: String,
+    val amountCents: Long,
+    val dueDate: String,
+    val cardName: String? = null,
+)
+
 data class AdvisorFinancialContext(
     val month: YearMonth,
     val summary: MonthlySummary?,
@@ -144,6 +153,11 @@ data class AdvisorFinancialContext(
     val previousMonthComparison: MonthComparison?,
     val recordedMonthCount: Int,
     val cycleLabel: String? = null,
+    val todayDate: String? = null,
+    val cycleElapsedDays: Int? = null,
+    val cycleTotalDays: Int? = null,
+    val cycleRemainingDays: Int? = null,
+    val dailyFreeBudgetCents: Long? = null,
     val variableSpendBaselineCents: Long = 0L,
     val variableBudgetTargetCents: Long? = null,
     val totalSavedCents: Long = 0L,
@@ -154,6 +168,7 @@ data class AdvisorFinancialContext(
     val openCardBills: List<AdvisorCardBillContext> = emptyList(),
     val plannedIncomes: List<AdvisorPlannedIncomeContext> = emptyList(),
     val plannedExpenses: List<AdvisorPlannedExpenseContext> = emptyList(),
+    val pendingBills: List<AdvisorPendingBillContext> = emptyList(),
 )
 
 data class AdvisorState(

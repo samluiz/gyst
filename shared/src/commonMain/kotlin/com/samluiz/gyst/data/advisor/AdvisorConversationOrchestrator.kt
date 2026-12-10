@@ -53,6 +53,7 @@ sealed interface AdvisorGenerationOutcome {
     data class Failed(
         val messageId: String,
         val code: AiProviderFailureCode,
+        val detail: String? = null,
     ) : AdvisorGenerationOutcome
 
     data class Cancelled(val messageId: String) : AdvisorGenerationOutcome
@@ -212,6 +213,26 @@ class AdvisorConversationOrchestrator(
             } catch (error: Throwable) {
                 val failure = error as? AiProviderException
                 val code = failure?.code ?: AiProviderFailureCode.REQUEST_FAILED
+                val safeDetail =
+                    if (failure != null) {
+                        buildString {
+                            failure.httpStatusCode?.let { append("HTTP ").append(it) }
+                            failure.providerErrorCode?.takeIf(String::isNotBlank)?.let {
+                                if (isNotEmpty()) append(" • ")
+                                append(it)
+                            }
+                            failure.message?.takeIf(String::isNotBlank)?.let { msg ->
+                                if (isNotEmpty()) append(": ")
+                                append(msg)
+                            }
+                            failure.retryAfterSeconds?.let { secs ->
+                                append(" (${secs}s)")
+                            }
+                        }.takeIf(String::isNotBlank)?.take(220)
+                    } else {
+                        error.message?.takeIf(String::isNotBlank)?.take(180)
+                    }
+                AppLogger.w("AdvisorOrchestrator", "Generation failed ($code): ${safeDetail ?: "-"}")
                 val persistenceFailed =
                     active.messagePersisted &&
                         persistTerminalState {
@@ -219,7 +240,7 @@ class AdvisorConversationOrchestrator(
                                 messageId = active.messageId,
                                 partialContent = active.partialContent(),
                                 errorType = code.name,
-                                safeErrorMessage = code.safeStoredMessage(),
+                                safeErrorMessage = safeDetail ?: code.safeStoredMessage(),
                                 updatedAt = Clock.System.now(),
                             )
                             onPersistedChange()
@@ -227,7 +248,7 @@ class AdvisorConversationOrchestrator(
                 if (persistenceFailed) {
                     AdvisorGenerationOutcome.PersistenceFailed(active.messageId)
                 } else {
-                    AdvisorGenerationOutcome.Failed(active.messageId, code)
+                    AdvisorGenerationOutcome.Failed(active.messageId, code, safeDetail)
                 }
             } finally {
                 withContext(NonCancellable) {

@@ -13,6 +13,7 @@ import com.samluiz.gyst.domain.service.AiStreamEvent
 import com.samluiz.gyst.domain.service.AiStructuredOutputSchema
 import com.samluiz.gyst.domain.service.AiTokenUsage
 import com.samluiz.gyst.domain.service.supports
+import com.samluiz.gyst.logging.AppLogger
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpRequestTimeoutException
@@ -25,7 +26,6 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
-import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
@@ -44,7 +44,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
-private const val DEFAULT_REQUEST_TIMEOUT_MILLIS = 60_000L
+private const val DEFAULT_REQUEST_TIMEOUT_MILLIS = 90_000L
 private const val DEFAULT_CONNECT_TIMEOUT_MILLIS = 15_000L
 
 class OpenAiCompatibleProviderClient(
@@ -83,39 +83,58 @@ class OpenAiCompatibleProviderClient(
             config.requireCapability(AiCapability.TEXT_GENERATION)
             config.requireCapability(AiCapability.STREAMING)
             val protocol = config.apiFormat.protocol()
-            client
-                .preparePost(protocol.endpoint(config.baseUrl)) {
-                    bearerAuth(apiKey)
-                    contentType(ContentType.Application.Json)
-                    setBody(protocol.textRequestBody(config.model, instructions, messages, stream = true).toString())
-                }.execute { response ->
-                    if (!response.status.isSuccess()) throw response.toProviderException()
-                    emit(AiStreamEvent.Started())
-                    val channel = response.bodyAsChannel()
-                    var providerMessageId: String? = null
-                    var usage: AiTokenUsage? = null
-                    while (!channel.isClosedForRead) {
-                        val line = channel.readLine() ?: break
-                        if (!line.startsWith("data:")) continue
-                        val payload = line.removePrefix("data:").trim()
-                        if (payload.isBlank() || payload == "[DONE]") continue
-                        val root =
-                            runCatching { json.parseToJsonElement(payload).jsonObject }
-                                .getOrElse { error ->
-                                    throw AiProviderException(
-                                        code = AiProviderFailureCode.INVALID_RESPONSE,
-                                        message = "Provider returned an invalid stream event.",
-                                        cause = error,
-                                    )
-                                }
-                        providerMessageId = root.providerMessageId() ?: providerMessageId
-                        root.streamDelta(config.apiFormat)?.takeIf(String::isNotEmpty)?.let { delta ->
-                            emit(AiStreamEvent.ContentDelta(delta))
+            val bodyJson = protocol.textRequestBody(config.model, instructions, messages, stream = true).toString()
+            var retryAttempt = 0
+            while (true) {
+                var retryableFailure: AiProviderException? = null
+                client
+                    .preparePost(protocol.endpoint(config.baseUrl)) {
+                        bearerAuth(apiKey)
+                        contentType(ContentType.Application.Json)
+                        setBody(bodyJson)
+                    }.execute { response ->
+                        if (!response.status.isSuccess()) {
+                            val failure = response.toProviderException()
+                            if (failure.isRetryableHttpFailure() && retryAttempt < MAX_HTTP_RETRY_ATTEMPTS) {
+                                retryableFailure = failure
+                                return@execute
+                            }
+                            throw failure
                         }
-                        root.tokenUsage(config.apiFormat)?.let { usage = it }
+                        emit(AiStreamEvent.Started())
+                        val channel = response.bodyAsChannel()
+                        var providerMessageId: String? = null
+                        var usage: AiTokenUsage? = null
+                        while (!channel.isClosedForRead) {
+                            val line = channel.readLine() ?: break
+                            if (!line.startsWith("data:")) continue
+                            val payload = line.removePrefix("data:").trim()
+                            if (payload.isBlank() || payload == "[DONE]") continue
+                            val root =
+                                runCatching { json.parseToJsonElement(payload).jsonObject }
+                                    .getOrElse { error ->
+                                        throw AiProviderException(
+                                            code = AiProviderFailureCode.INVALID_RESPONSE,
+                                            message = "Provider returned an invalid stream event.",
+                                            cause = error,
+                                        )
+                                    }
+                            providerMessageId = root.providerMessageId() ?: providerMessageId
+                            root.streamDelta(config.apiFormat)?.takeIf(String::isNotEmpty)?.let { delta ->
+                                emit(AiStreamEvent.ContentDelta(delta))
+                            }
+                            root.tokenUsage(config.apiFormat)?.let { usage = it }
+                        }
+                        emit(AiStreamEvent.Completed(providerMessageId = providerMessageId, tokenUsage = usage))
                     }
-                    emit(AiStreamEvent.Completed(providerMessageId = providerMessageId, tokenUsage = usage))
-                }
+                val retry = retryableFailure ?: break
+                AppLogger.w(
+                    "AdvisorClient",
+                    "Transient stream error (${retry.httpStatusCode}) on ${config.model}; retrying #${retryAttempt + 1}",
+                )
+                delay(retry.retryDelayMillis(retryAttempt))
+                retryAttempt++
+            }
         }.catch { error -> throw error.asProviderException() }
 
     override suspend fun generateStructured(
@@ -204,11 +223,29 @@ class OpenAiCompatibleProviderClient(
 
     private suspend fun HttpResponse.toProviderException(bodyOverride: String? = null): AiProviderException {
         val responseText = bodyOverride ?: runCatching { body<String>() }.getOrDefault("")
+        val parsed = parseProviderErrorPayload(responseText, status.value, headers["Retry-After"]?.toLongOrNull())
+        AppLogger.w(
+            "AdvisorClient",
+            "Provider error HTTP ${status.value} (${parsed.code}): ${parsed.providerErrorCode ?: "-"} | ${parsed.message}",
+        )
+        return parsed
+    }
+
+    internal fun parseProviderErrorPayload(
+        responseText: String,
+        httpStatusCode: Int,
+        retryAfterSeconds: Long? = null,
+    ): AiProviderException {
         val providerError =
             runCatching {
-                json.parseToJsonElement(responseText)
-                    .jsonObject["error"]
-                    ?.jsonObject
+                val elem = json.parseToJsonElement(responseText)
+                when (elem) {
+                    is JsonObject -> elem["error"]?.jsonObject ?: elem
+                    is kotlinx.serialization.json.JsonArray ->
+                        elem.firstOrNull()?.jsonObject?.get("error")?.jsonObject
+                            ?: elem.firstOrNull()?.jsonObject
+                    else -> null
+                }
             }.getOrNull()
         val providerMessage = providerError?.get("message")?.jsonPrimitive?.contentOrNull?.safeProviderMessage()
         val providerErrorCode =
@@ -216,19 +253,24 @@ class OpenAiCompatibleProviderClient(
                 .mapNotNull { key -> providerError?.get(key)?.jsonPrimitive?.contentOrNull }
                 .mapNotNull(String::safeProviderErrorCode)
                 .firstOrNull()
-        val retryAfter = headers["Retry-After"]?.toLongOrNull()
+        val combinedLower = "${providerErrorCode.orEmpty()} ${providerMessage.orEmpty()}".lowercase()
         val code =
-            when (status) {
-                HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden -> AiProviderFailureCode.AUTHENTICATION
-                HttpStatusCode.TooManyRequests -> AiProviderFailureCode.RATE_LIMITED
+            when {
+                httpStatusCode == 401 || httpStatusCode == 403 -> AiProviderFailureCode.AUTHENTICATION
+                httpStatusCode == 429 ||
+                    combinedLower.contains("resource_exhausted") ||
+                    combinedLower.contains("quota") ||
+                    combinedLower.contains("rate_limit") ||
+                    combinedLower.contains("rate limit") -> AiProviderFailureCode.RATE_LIMITED
+                httpStatusCode == 408 || httpStatusCode == 504 -> AiProviderFailureCode.TIMEOUT
                 else -> AiProviderFailureCode.REQUEST_FAILED
             }
         return AiProviderException(
             code = code,
-            retryAfterSeconds = retryAfter,
-            httpStatusCode = status.value,
+            retryAfterSeconds = retryAfterSeconds,
+            httpStatusCode = httpStatusCode,
             providerErrorCode = providerErrorCode,
-            message = providerMessage?.take(240) ?: "Provider returned HTTP ${status.value}.",
+            message = providerMessage?.take(MAX_SAFE_PROVIDER_MESSAGE_LENGTH) ?: "Provider returned HTTP $httpStatusCode.",
         )
     }
 }

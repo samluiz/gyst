@@ -1,6 +1,8 @@
 package com.samluiz.gyst.presentation
 
 import com.samluiz.gyst.domain.model.FinancialCycle
+import com.samluiz.gyst.domain.model.ScheduleKind
+import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.service.AdvisorCardBillContext
 import com.samluiz.gyst.domain.service.AdvisorCategoryContext
@@ -8,10 +10,14 @@ import com.samluiz.gyst.domain.service.AdvisorCommitmentContext
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.service.AdvisorExpenseContext
 import com.samluiz.gyst.domain.service.AdvisorGoalContext
+import com.samluiz.gyst.domain.service.AdvisorPendingBillContext
 import com.samluiz.gyst.domain.service.AdvisorPlannedExpenseContext
 import com.samluiz.gyst.domain.service.AdvisorPlannedIncomeContext
 import com.samluiz.gyst.domain.service.AdvisorReserveContext
 import com.samluiz.gyst.domain.service.AdvisorService
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
 
 internal class StoreAdvisorActions(
     private val advisorService: AdvisorService,
@@ -238,6 +244,49 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
                     cardName = item.creditCardId?.let { cardsById[it]?.name },
                 )
             }
+    val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+    val (elapsedDays, totalDays) = FinancialCycle.elapsedAndTotalDays(currentMonth, today, cycleConfig)
+    val activeCycleMonth = FinancialCycle.cycleMonthForDate(today, cycleConfig)
+    val remainingDays =
+        if (currentMonth == activeCycleMonth) {
+            (totalDays - elapsedDays + 1).coerceAtLeast(1)
+        } else {
+            null
+        }
+    val dailyFreeBudgetCents =
+        remainingDays?.let { days ->
+            val rem = summary?.remainingTotalCents ?: 0L
+            if (rem > 0L) rem / days else 0L
+        }
+    val subsById = subscriptions.associateBy { it.id }
+    val instById = installments.associateBy { it.id }
+    val plannedExpById = plannedExpenses.associateBy { it.id }
+    val pendingBillContexts =
+        selectedMonthSchedules
+            .filter { it.status == ScheduleStatus.DUE }
+            .sortedBy { it.dueDate }
+            .take(20)
+            .map { item ->
+                val resolvedName =
+                    when (item.kind) {
+                        ScheduleKind.SUBSCRIPTION -> subsById[item.refId]?.name ?: "Assinatura"
+                        ScheduleKind.INSTALLMENT -> instById[item.refId]?.name ?: "Parcela"
+                        ScheduleKind.PLANNED -> plannedExpById[item.refId]?.name ?: "Despesa prevista"
+                    }
+                val resolvedCardId =
+                    when (item.kind) {
+                        ScheduleKind.SUBSCRIPTION -> subsById[item.refId]?.creditCardId
+                        ScheduleKind.INSTALLMENT -> instById[item.refId]?.creditCardId
+                        ScheduleKind.PLANNED -> plannedExpById[item.refId]?.creditCardId
+                    }
+                AdvisorPendingBillContext(
+                    name = resolvedName,
+                    kind = item.kind.name,
+                    amountCents = item.amountCents,
+                    dueDate = item.dueDate.toString(),
+                    cardName = resolvedCardId?.let { cardsById[it]?.name },
+                )
+            }
     return com.samluiz.gyst.domain.service.AdvisorFinancialContext(
         month = currentMonth,
         summary = summary,
@@ -252,6 +301,11 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
         previousMonthComparison = comparison,
         recordedMonthCount = monthHistory.size,
         cycleLabel = cycleLabel,
+        todayDate = today.toString(),
+        cycleElapsedDays = elapsedDays,
+        cycleTotalDays = totalDays,
+        cycleRemainingDays = remainingDays,
+        dailyFreeBudgetCents = dailyFreeBudgetCents,
         variableSpendBaselineCents = variableSpendBaselineCents,
         variableBudgetTargetCents = variableBudgetTargetCents,
         totalSavedCents = totalSavedCents,
@@ -262,5 +316,6 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
         openCardBills = cardBillContexts,
         plannedIncomes = plannedIncomeContexts,
         plannedExpenses = plannedExpenseContexts,
+        pendingBills = pendingBillContexts,
     )
 }

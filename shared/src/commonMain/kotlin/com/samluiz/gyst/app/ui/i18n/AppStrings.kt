@@ -358,6 +358,12 @@ data class UiV38Strings(
     val advisorModelSearchHint: String,
     val advisorModelsLoading: String,
     val advisorAttachFile: String,
+    val advisorErrorRateLimited: String,
+    val advisorErrorAuth: String,
+    val advisorErrorTimeout: String,
+    val advisorErrorNetwork: String,
+    val advisorErrorInvalidResponse: String,
+    val advisorErrorUnsupported: String,
 )
 
 @Immutable
@@ -2214,6 +2220,14 @@ private val ptBr =
                 advisorModelSearchHint = "Filtrar modelos...",
                 advisorModelsLoading = "Buscando modelos da API…",
                 advisorAttachFile = "Anexar imagem, PDF, OFX ou CSV",
+                advisorErrorRateLimited = "Limite de cota ou requisições atingido no provedor. Aguarde alguns segundos ou troque o modelo.",
+                advisorErrorAuth = "Chave de API inválida ou sem acesso a este modelo. Revise nas configurações.",
+                advisorErrorTimeout = "O provedor demorou demais para responder (timeout). Tente novamente ou use um modelo mais rápido.",
+                advisorErrorNetwork = "Sem conexão com o provedor de IA. Verifique sua internet e tente novamente.",
+                advisorErrorInvalidResponse = "Resposta inesperada do provedor para este modelo. Tente outro modelo.",
+                advisorErrorUnsupported =
+                    "Este modelo não suporta o recurso solicitado (ex.: streaming ou visão). " +
+                        "Troque nas configurações.",
             ),
         help =
             ConceptHelpStrings(
@@ -3279,6 +3293,12 @@ private val enUs =
                 advisorModelSearchHint = "Filter models...",
                 advisorModelsLoading = "Fetching models from API…",
                 advisorAttachFile = "Attach image, PDF, OFX or CSV",
+                advisorErrorRateLimited = "Provider quota or rate limit reached. Wait a few seconds or switch models.",
+                advisorErrorAuth = "Invalid API key or no access to this model. Check your settings.",
+                advisorErrorTimeout = "The provider took too long to respond (timeout). Try again or pick a faster model.",
+                advisorErrorNetwork = "Could not reach the AI provider. Check your internet connection and try again.",
+                advisorErrorInvalidResponse = "Unexpected provider response for this model. Try another model.",
+                advisorErrorUnsupported = "This model does not support the requested capability (e.g. streaming or vision).",
             ),
         mcp = enMcpGuideStrings,
         help =

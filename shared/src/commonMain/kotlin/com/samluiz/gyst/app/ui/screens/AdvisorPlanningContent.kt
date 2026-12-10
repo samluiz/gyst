@@ -1332,18 +1332,18 @@ internal fun advisorErrorText(
             AdvisorFailureCode.API_KEY_REQUIRED -> s.advisorKeyRequired
             AdvisorFailureCode.NOT_CONFIGURED -> s.advisorNotConfigured
             AdvisorFailureCode.SECURE_STORAGE -> s.advisorSecureStorageError
-            AdvisorFailureCode.AUTHENTICATION,
-            AdvisorFailureCode.RATE_LIMITED,
-            AdvisorFailureCode.NETWORK,
-            AdvisorFailureCode.TIMEOUT,
-            AdvisorFailureCode.INVALID_RESPONSE,
-            AdvisorFailureCode.UNSUPPORTED_CAPABILITY,
-            AdvisorFailureCode.CANCELLED,
+            AdvisorFailureCode.AUTHENTICATION -> s.v38.advisorErrorAuth
+            AdvisorFailureCode.RATE_LIMITED -> s.v38.advisorErrorRateLimited
+            AdvisorFailureCode.TIMEOUT -> s.v38.advisorErrorTimeout
+            AdvisorFailureCode.NETWORK -> s.v38.advisorErrorNetwork
+            AdvisorFailureCode.INVALID_RESPONSE -> s.v38.advisorErrorInvalidResponse
+            AdvisorFailureCode.UNSUPPORTED_CAPABILITY -> s.v38.advisorErrorUnsupported
+            AdvisorFailureCode.CANCELLED -> s.advisorMessageCancelled
             AdvisorFailureCode.DATABASE,
             AdvisorFailureCode.REQUEST_FAILED,
             -> s.advisorRequestFailed
         }
-    return failure.detail?.takeIf(String::isNotBlank)?.let { "$message $it" } ?: message
+    return failure.detail?.takeIf(String::isNotBlank)?.let { "$message\n$it" } ?: message
 }
 
 @Composable
@@ -1459,6 +1459,20 @@ private fun AdvisorMessageBubble(
                 ConversationMessageStatus.CANCELLED,
                 -> {
                     val failed = message.status == ConversationMessageStatus.FAILED
+                    val resolvedErrorLabel =
+                        if (failed) {
+                            val parsedCode =
+                                message.errorCode?.let { raw ->
+                                    runCatching { AdvisorFailureCode.valueOf(raw) }.getOrNull()
+                                }
+                            if (parsedCode != null) {
+                                advisorErrorText(AdvisorFailure(parsedCode, message.errorDetail), s)
+                            } else {
+                                message.errorDetail?.takeIf(String::isNotBlank) ?: s.advisorMessageFailed
+                            }
+                        } else {
+                            s.advisorMessageCancelled
+                        }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1471,7 +1485,7 @@ private fun AdvisorMessageBubble(
                             tint = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            if (failed) s.advisorMessageFailed else s.advisorMessageCancelled,
+                            resolvedErrorLabel,
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,

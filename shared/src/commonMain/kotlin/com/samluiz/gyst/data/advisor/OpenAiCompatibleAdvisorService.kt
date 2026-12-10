@@ -730,6 +730,7 @@ private fun ConversationMessage.toAdvisorMessage(): AdvisorMessage =
         providerId = providerId,
         modelId = modelId,
         errorCode = errorType,
+        errorDetail = errorMessage,
         retryCount = retryCount,
     )
 
@@ -743,7 +744,7 @@ private fun AdvisorGenerationOutcome?.toAdvisorFailure(): AdvisorFailure? =
         is AdvisorGenerationOutcome.Cancelled,
         is AdvisorGenerationOutcome.AlreadyRunning,
         -> null
-        is AdvisorGenerationOutcome.Failed -> AdvisorFailure(code.toAdvisorFailureCode())
+        is AdvisorGenerationOutcome.Failed -> AdvisorFailure(code.toAdvisorFailureCode(), detail)
         is AdvisorGenerationOutcome.PersistenceFailed -> AdvisorFailure(AdvisorFailureCode.DATABASE)
     }
 

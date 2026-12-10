@@ -1,12 +1,16 @@
 package com.samluiz.gyst.data.advisor
 
+import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.service.AdvisorApiFormat
 import com.samluiz.gyst.domain.service.AdvisorAttachment
 import com.samluiz.gyst.domain.service.AdvisorAttachmentKind
+import com.samluiz.gyst.domain.service.AdvisorFinancialContext
+import com.samluiz.gyst.domain.service.AdvisorPendingBillContext
 import com.samluiz.gyst.domain.service.AiFileInput
 import com.samluiz.gyst.domain.service.AiImageInput
 import com.samluiz.gyst.domain.service.AiMessage
 import com.samluiz.gyst.domain.service.AiMessageRole
+import com.samluiz.gyst.domain.service.AiProviderFailureCode
 import com.samluiz.gyst.domain.service.classifyAdvisorAttachmentKind
 import com.samluiz.gyst.domain.service.classifyAndSortAdvisorModels
 import com.samluiz.gyst.domain.service.prepareAttachmentTextContext
@@ -132,5 +136,66 @@ class AdvisorModelCatalogAndAttachmentTest {
         assertTrue(responsesBody.contains("input_image"))
         assertTrue(responsesBody.contains("input_file"))
         assertTrue(responsesBody.contains("extrato.pdf"))
+    }
+
+    @Test
+    fun parsesGeminiArrayErrorPayloadAsRateLimitedWithDetail() {
+        val geminiArrayError =
+            """
+            [
+              {
+                "error": {
+                  "code": 429,
+                  "message": "You exceeded your current quota, please check your plan.",
+                  "status": "RESOURCE_EXHAUSTED"
+                }
+              }
+            ]
+            """.trimIndent()
+        val client = OpenAiCompatibleProviderClient()
+        val ex = client.parseProviderErrorPayload(geminiArrayError, httpStatusCode = 429, retryAfterSeconds = 15)
+        assertEquals(AiProviderFailureCode.RATE_LIMITED, ex.code)
+        assertEquals(429, ex.httpStatusCode)
+        assertEquals("RESOURCE_EXHAUSTED", ex.providerErrorCode)
+        assertEquals(15L, ex.retryAfterSeconds)
+        assertTrue(ex.message.orEmpty().contains("quota"))
+    }
+
+    @Test
+    fun promptIncludesCurrentDatePendingBillsAndChronologicalGuardrail() {
+        val context =
+            AdvisorFinancialContext(
+                month = YearMonth(2026, 12),
+                summary = null,
+                forecast = emptyList(),
+                activeSubscriptions = 0,
+                activeInstallments = 0,
+                nextFreedCashMonth = null,
+                nextFreedCashCents = 0L,
+                categoryBreakdown = emptyList(),
+                previousMonthComparison = null,
+                recordedMonthCount = 3,
+                todayDate = "2026-12-09",
+                cycleElapsedDays = 13,
+                cycleTotalDays = 33,
+                cycleRemainingDays = 20,
+                dailyFreeBudgetCents = 18_855L,
+                pendingBills =
+                    listOf(
+                        AdvisorPendingBillContext(
+                            name = "Internet Fibra",
+                            kind = "SUBSCRIPTION",
+                            amountCents = 12_990L,
+                            dueDate = "2026-12-20",
+                        ),
+                    ),
+            )
+        val prompt = AdvisorPromptBuilder.conversation(context, "pt")
+        assertTrue(prompt.contains("today=\"2026-12-09\""))
+        assertTrue(prompt.contains("cycle_remaining_days=\"20\""))
+        assertTrue(prompt.contains("daily_free_budget=\"R$ 188,55\""))
+        assertTrue(prompt.contains("<pending_bills>"))
+        assertTrue(prompt.contains("Internet Fibra"))
+        assertTrue(prompt.contains("Rigor cronológico obrigatório"))
     }
 }
