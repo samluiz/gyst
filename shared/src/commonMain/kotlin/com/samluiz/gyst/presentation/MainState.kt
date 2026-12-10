@@ -9,7 +9,10 @@ import com.samluiz.gyst.domain.service.AdvisorState
 import com.samluiz.gyst.domain.service.AppUpdateState
 import com.samluiz.gyst.domain.service.GoogleSheetsSyncState
 import com.samluiz.gyst.domain.service.GoogleSyncState
+import com.samluiz.gyst.domain.service.NotificationPreferences
 import com.samluiz.gyst.domain.usecase.CategoryDrift
+import com.samluiz.gyst.domain.usecase.CategoryInstallmentSplit
+import com.samluiz.gyst.domain.usecase.CycleSpendBreakdown
 import com.samluiz.gyst.domain.usecase.DailyBurnSample
 import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
 import com.samluiz.gyst.domain.usecase.DetectedRecurringBill
@@ -76,6 +79,10 @@ data class MainState(
     val themeMode: String = "obsidian_brass",
     val ledgerMode: LedgerMode = LedgerMode.MANUAL,
     val includeRefundsAsIncome: Boolean = true,
+    val notificationPreferences: NotificationPreferences = NotificationPreferences(),
+    val notificationsSupported: Boolean = false,
+    val cycleSpendBreakdown: CycleSpendBreakdown = CycleSpendBreakdown(0L, 0L),
+    val categoryInstallmentSplits: Map<String, CategoryInstallmentSplit> = emptyMap(),
     val googleSync: GoogleSyncState =
         GoogleSyncState(
             isAvailable = false,

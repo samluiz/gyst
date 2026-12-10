@@ -255,6 +255,7 @@ internal fun ResumoTab(
                             BurnPaceSection(
                                 s = s,
                                 points = burnPoints,
+                                spendBreakdown = state.cycleSpendBreakdown,
                                 onOpenReplan = onOpenReplan,
                                 onHelpClick = {
                                     activeConceptHelp =
@@ -272,6 +273,11 @@ internal fun ResumoTab(
                                     totalLabel = s.expenses,
                                     selectedCategoryId = selectedDonutCategoryId,
                                     onSelectCategory = { selectedDonutCategoryId = it },
+                                )
+                                SelectedCategoryInstallmentSplitLine(
+                                    s = s,
+                                    selectedCategoryId = selectedDonutCategoryId,
+                                    splits = state.categoryInstallmentSplits,
                                 )
                             }
                         }
@@ -428,6 +434,7 @@ internal fun ResumoTab(
                         BurnPaceSection(
                             s = s,
                             points = burnPoints,
+                            spendBreakdown = state.cycleSpendBreakdown,
                             onOpenReplan = onOpenReplan,
                             onAskAdvisor = onAskAdvisor,
                             onHelpClick = {
@@ -468,6 +475,11 @@ internal fun ResumoTab(
                                 totalLabel = s.expenses,
                                 selectedCategoryId = selectedDonutCategoryId,
                                 onSelectCategory = { selectedDonutCategoryId = it },
+                            )
+                            SelectedCategoryInstallmentSplitLine(
+                                s = s,
+                                selectedCategoryId = selectedDonutCategoryId,
+                                splits = state.categoryInstallmentSplits,
                             )
                         }
                     }
@@ -659,9 +671,30 @@ private fun HeroStatItem(
 }
 
 @Composable
+private fun SelectedCategoryInstallmentSplitLine(
+    s: AppStrings,
+    selectedCategoryId: String?,
+    splits: Map<String, com.samluiz.gyst.domain.usecase.CategoryInstallmentSplit>,
+) {
+    val split = selectedCategoryId?.let { splits[it] } ?: return
+    if (split.installmentCents <= 0L) return
+    Text(
+        text =
+            "${s.v38.categorySplitNew}: ${formatBrl(split.newSpendCents)} • " +
+                "${s.v38.categorySplitInstallments}: ${formatBrl(split.installmentCents)}",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
 private fun BurnPaceSection(
     s: AppStrings,
     points: List<DailyBurnPoint>,
+    spendBreakdown: com.samluiz.gyst.domain.usecase.CycleSpendBreakdown =
+        com.samluiz.gyst.domain.usecase.CycleSpendBreakdown(0L, 0L),
     onOpenReplan: () -> Unit,
     onAskAdvisor: ((String) -> Unit)? = null,
     onHelpClick: (() -> Unit)? = null,
@@ -724,6 +757,17 @@ private fun BurnPaceSection(
                 label = pillLabel,
                 accentColor = if (over) palette.negative else palette.positive,
                 showDot = false,
+            )
+        }
+        if (spendBreakdown.contractedCents > 0L && spendBreakdown.discretionaryCents > 0L) {
+            Text(
+                text =
+                    "${s.v38.spendBreakdownContracted}: ${formatBrl(spendBreakdown.contractedCents)} • " +
+                        "${s.v38.spendBreakdownDiscretionary}: ${formatBrl(spendBreakdown.discretionaryCents)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         DailyBurnPaceChart(

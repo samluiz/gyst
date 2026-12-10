@@ -93,6 +93,9 @@ class MainActivity : ComponentActivity() {
                     runCatching { automaticDetectionService?.refresh() }
                 }
         }
+        runCatching {
+            com.samluiz.gyst.android.notifications.FinancialReminderWorker.schedulePeriodicChecks(applicationContext)
+        }
         handleLaunchIntent(intent)
         setContent {
             GystRoot()
@@ -102,6 +105,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        runCatching {
+            com.samluiz.gyst.android.notifications.FinancialReminderWorker.schedulePeriodicChecks(applicationContext)
+        }
         handleLaunchIntent(intent)
     }
 
@@ -139,6 +145,16 @@ class MainActivity : ComponentActivity() {
                 targetId = link.targetId,
                 occurredAt = link.occurredAt,
             )
+        }
+        com.samluiz.gyst.android.notifications.FinancialReminderDeepLink.parseTargetTab(intent)?.let { rawTab ->
+            val tab =
+                when (rawTab.uppercase()) {
+                    "EXPENSES" -> com.samluiz.gyst.presentation.MainTab.EXPENSES
+                    "PLANNING" -> com.samluiz.gyst.presentation.MainTab.PLANNING
+                    "PROFILE" -> com.samluiz.gyst.presentation.MainTab.PROFILE
+                    else -> com.samluiz.gyst.presentation.MainTab.SUMMARY
+                }
+            appNavigator.selectTab(tab)
         }
     }
 }

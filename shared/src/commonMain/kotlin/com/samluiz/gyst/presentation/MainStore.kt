@@ -15,11 +15,15 @@ import com.samluiz.gyst.domain.repository.*
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.service.AdvisorService
 import com.samluiz.gyst.domain.service.AppUpdateService
+import com.samluiz.gyst.domain.service.FinancialReminderDispatcher
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
 import com.samluiz.gyst.domain.service.GoogleSheetsSyncService
 import com.samluiz.gyst.domain.service.GoogleSheetsSyncState
 import com.samluiz.gyst.domain.service.LedgerExportResult
 import com.samluiz.gyst.domain.service.LedgerExportService
+import com.samluiz.gyst.domain.service.NotificationPreferences
+import com.samluiz.gyst.domain.service.NotificationPreferencesStore
+import com.samluiz.gyst.domain.service.UnsupportedFinancialReminderDispatcher
 import com.samluiz.gyst.domain.service.UnsupportedLedgerExportService
 import com.samluiz.gyst.domain.usecase.*
 import com.samluiz.gyst.logging.AppLogger
@@ -95,6 +99,7 @@ class MainStore(
     private val openFinanceRepository: OpenFinanceRepository? = null,
     private val plannedExpenseRepository: PlannedExpenseRepository? = null,
     private val plannedIncomeRepository: PlannedIncomeRepository? = null,
+    private val reminderDispatcher: FinancialReminderDispatcher = UnsupportedFinancialReminderDispatcher(),
     private val nowProvider: () -> Instant = { Clock.System.now() },
 ) {
     private companion object {
@@ -424,6 +429,34 @@ class MainStore(
             )
             _state.update { it.copy(includeRefundsAsIncome = enabled) }
             refreshInternal(showSkeleton = false)
+        }
+    }
+
+    fun updateNotificationPreferences(preferences: NotificationPreferences) {
+        scope.launchSafely {
+            NotificationPreferencesStore.save(settingsRepository, preferences)
+            _state.update { it.copy(notificationPreferences = preferences) }
+            if (preferences.anyReminderEnabled) {
+                reminderDispatcher.scheduleBackgroundChecks()
+            }
+        }
+    }
+
+    fun sendTestNotification(
+        title: String,
+        body: String,
+        successMessage: String,
+        failureMessage: String,
+    ) {
+        scope.launchSafely {
+            val sent = runCatching { reminderDispatcher.sendTestNotification(title, body) }.getOrDefault(false)
+            _state.update {
+                if (sent) {
+                    it.copy(infoMessage = successMessage, errorMessage = null)
+                } else {
+                    it.copy(errorMessage = failureMessage)
+                }
+            }
         }
     }
 
@@ -2437,6 +2470,22 @@ class MainStore(
             AppLogger.w("Perf", "Slow queries ($currentMonth): ${slowQueries.joinToString(" | ")}")
         }
 
+        val notificationPrefs = NotificationPreferencesStore.load(settingsRepository)
+        val cycleSpendBreakdown =
+            FinancialAnalytics.computeCycleSpendBreakdown(
+                expenses = currentMonthAllExpenses,
+                subscriptions = subs,
+                installments = effectiveInstallments,
+                categories = categories,
+                entityMetadata = entityMetadataMap,
+            )
+        val categoryInstallmentSplits =
+            FinancialAnalytics.computeCategoryInstallmentSplit(
+                expenses = currentMonthAllExpenses,
+                installments = effectiveInstallments,
+                entityMetadata = entityMetadataMap,
+            )
+
         _state.update { previous ->
             MainState(
                 currentMonth = currentMonth,
@@ -2480,6 +2529,10 @@ class MainStore(
                 themeMode = themeMode,
                 ledgerMode = persistedLedgerMode,
                 includeRefundsAsIncome = includeRefundsAsIncome,
+                notificationPreferences = notificationPrefs,
+                notificationsSupported = reminderDispatcher.isSupported,
+                cycleSpendBreakdown = cycleSpendBreakdown,
+                categoryInstallmentSplits = categoryInstallmentSplits,
                 googleSync = googleAuthSyncService.state.value,
                 googleSheets = googleSheetsSyncService?.state?.value ?: GoogleSheetsSyncState(),
                 openFinance = openFinanceSnapshot,

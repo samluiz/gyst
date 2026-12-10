@@ -2987,6 +2987,11 @@ class DefaultOpenFinanceSyncService(
 
         if (events.isEmpty()) return
         persistNotifiedEventIds(notifiedIds.takeLast(MAX_NOTIFIED_EVENT_IDS))
+        val openFinanceNotifEnabled =
+            settingsRepository.getString(
+                com.samluiz.gyst.domain.service.NotificationSettingKeys.OPEN_FINANCE_ACTIVITY,
+            ) != "false"
+        if (!openFinanceNotifEnabled) return
         runCatching { activityNotifier.notifyEvents(events) }
             .onFailure { err ->
                 AppLogger.w(TAG, "Open Finance activity notification skipped: ${err.message}")

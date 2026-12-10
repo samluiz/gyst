@@ -612,6 +612,18 @@ fun GystRoot() {
                                                             navigator.navigate(AppDestination.OpenFinance(showGuideInitially = true))
                                                         },
                                                         onReopenOnboarding = store::reopenOnboarding,
+                                                        onUpdateNotificationPreferences = store::updateNotificationPreferences,
+                                                        onSendTestNotification = {
+                                                            store.sendTestNotification(
+                                                                title = s.v38.notificationsTestTitle,
+                                                                body = s.v38.notificationsTestBody,
+                                                                successMessage = s.v38.notificationsTestSent,
+                                                                failureMessage = s.v38.notificationsTestFailed,
+                                                            )
+                                                        },
+                                                        onRequestNotificationPermission = {
+                                                            automaticDetectionService.requestApplicationNotificationPermission()
+                                                        },
                                                     )
                                             }
                                         }

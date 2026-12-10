@@ -152,6 +152,26 @@ private val sharedModule =
             )
         }
         single {
+            com.samluiz.gyst.domain.service.FinancialReminderRunner(
+                settingsRepository = get(),
+                expenseRepository = get(),
+                categoryRepository = get(),
+                creditCardRepository = get(),
+                subscriptionRepository = get(),
+                installmentRepository = get(),
+                scheduleRepository = get(),
+                plannedExpenseRepository = get(),
+                plannedIncomeRepository = get(),
+                savingsRepository = get(),
+                openFinanceRepository = get(),
+                openFinanceSyncService = get(),
+                computeMonthlySummaryUseCase = get(),
+                dispatcher =
+                    getOrNull<com.samluiz.gyst.domain.service.FinancialReminderDispatcher>()
+                        ?: com.samluiz.gyst.domain.service.UnsupportedFinancialReminderDispatcher(),
+            )
+        }
+        single {
             MainStore(
                 seedDataInitializer = get(),
                 categoryRepository = get(),
@@ -185,6 +205,9 @@ private val sharedModule =
                 openFinanceRepository = get(),
                 plannedExpenseRepository = get(),
                 plannedIncomeRepository = get(),
+                reminderDispatcher =
+                    getOrNull<com.samluiz.gyst.domain.service.FinancialReminderDispatcher>()
+                        ?: com.samluiz.gyst.domain.service.UnsupportedFinancialReminderDispatcher(),
             )
         }
     }

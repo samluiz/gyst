@@ -235,6 +235,16 @@ data class GoalProgressSummary(
  * pace-adjusted drift & cycle comparisons, open credit card bills, installment & recurring-bill
  * detection, variable spend baselines, and financial goal progress.
  */
+data class CycleSpendBreakdown(
+    val contractedCents: Long,
+    val discretionaryCents: Long,
+)
+
+data class CategoryInstallmentSplit(
+    val newSpendCents: Long,
+    val installmentCents: Long,
+)
+
 object FinancialAnalytics {
     private val INSTALLMENT_REGEX =
         Regex("(?:\\((\\d{1,2})/(\\d{1,2})\\)|(?:parc(?:ela)?\\.?\\s*)?\\b(\\d{1,2})/(\\d{1,2})\\b)", RegexOption.IGNORE_CASE)
@@ -1095,6 +1105,99 @@ object FinancialAnalytics {
 
         return activeSubMatchers.any { matcher ->
             val tol = maxOf(1_000L, (matcher.amountCents * 40L) / 100L)
+            abs(expense.amountCents - matcher.amountCents) <= tol &&
+                matchesCommitmentName(expCanonical, expNorm, matcher)
+        }
+    }
+
+    fun computeCycleSpendBreakdown(
+        expenses: List<Expense>,
+        subscriptions: List<Subscription> = emptyList(),
+        installments: List<InstallmentPlan> = emptyList(),
+        categories: List<Category> = emptyList(),
+        entityMetadata: Map<String, OpenFinanceEntityMetadata> = emptyMap(),
+    ): CycleSpendBreakdown {
+        if (expenses.isEmpty()) return CycleSpendBreakdown(contractedCents = 0L, discretionaryCents = 0L)
+        val fixedCategoryIds =
+            categories
+                .filter { it.type == CategoryType.FIXED }
+                .mapTo(mutableSetOf()) { it.id }
+        val activeSubMatchers =
+            subscriptions
+                .filter { it.active }
+                .flatMap { sub ->
+                    buildList {
+                        add(CommitmentMatcher.from(sub.name, sub.amountCents))
+                        sub.matchKeyword?.takeIf(String::isNotBlank)?.let { kw ->
+                            add(CommitmentMatcher.from(kw, sub.amountCents))
+                        }
+                    }
+                }
+        val installmentMatchers =
+            installments.map { CommitmentMatcher.from(it.name, it.monthlyAmountCents) }
+
+        var contracted = 0L
+        var discretionary = 0L
+        expenses.forEach { exp ->
+            val isContracted =
+                isFixedOrInstallmentExpense(
+                    expense = exp,
+                    fixedCategoryIds = fixedCategoryIds,
+                    activeSubMatchers = activeSubMatchers,
+                    installmentMatchers = installmentMatchers,
+                    metadata = entityMetadata["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"],
+                )
+            if (isContracted) {
+                contracted += exp.amountCents
+            } else {
+                discretionary += exp.amountCents
+            }
+        }
+        return CycleSpendBreakdown(contractedCents = contracted, discretionaryCents = discretionary)
+    }
+
+    fun computeCategoryInstallmentSplit(
+        expenses: List<Expense>,
+        installments: List<InstallmentPlan> = emptyList(),
+        entityMetadata: Map<String, OpenFinanceEntityMetadata> = emptyMap(),
+    ): Map<String, CategoryInstallmentSplit> {
+        if (expenses.isEmpty()) return emptyMap()
+        val installmentMatchers =
+            installments.map { CommitmentMatcher.from(it.name, it.monthlyAmountCents) }
+        val byCategory = mutableMapOf<String, Pair<Long, Long>>()
+        expenses.forEach { exp ->
+            val metadata = entityMetadata["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"]
+            val isInstallment = isInstallmentExpense(exp, installmentMatchers, metadata)
+            val prev = byCategory[exp.categoryId] ?: (0L to 0L)
+            byCategory[exp.categoryId] =
+                if (isInstallment) {
+                    prev.first to (prev.second + exp.amountCents)
+                } else {
+                    (prev.first + exp.amountCents) to prev.second
+                }
+        }
+        return byCategory.mapValues { (_, pair) ->
+            CategoryInstallmentSplit(newSpendCents = pair.first, installmentCents = pair.second)
+        }
+    }
+
+    private fun isInstallmentExpense(
+        expense: Expense,
+        installmentMatchers: List<CommitmentMatcher>,
+        metadata: OpenFinanceEntityMetadata?,
+    ): Boolean {
+        if (metadata?.installmentNumber != null || metadata?.totalInstallments != null) return true
+        val rawDesc = metadata?.descriptionRaw ?: expense.displayDescription().orEmpty()
+        val displayDesc = expense.displayDescription().orEmpty()
+        if (OpenFinanceTransactionMapper.parseInstallmentFraction(rawDesc) != null ||
+            OpenFinanceTransactionMapper.parseInstallmentFraction(displayDesc) != null
+        ) {
+            return true
+        }
+        val expCanonical = MerchantCleaner.canonicalMerchantKey(rawDesc.ifBlank { displayDesc })
+        val expNorm = normalizeTransactionText("$rawDesc $displayDesc")
+        return installmentMatchers.any { matcher ->
+            val tol = maxOf(500L, (matcher.amountCents * 15L) / 100L)
             abs(expense.amountCents - matcher.amountCents) <= tol &&
                 matchesCommitmentName(expCanonical, expNorm, matcher)
         }

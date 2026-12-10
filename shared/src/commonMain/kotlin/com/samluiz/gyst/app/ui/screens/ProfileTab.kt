@@ -86,12 +86,16 @@ internal fun ProfileTab(
     onOpenPendingSuggestions: () -> Unit,
     onOpenPluggyGuide: () -> Unit = {},
     onReopenOnboarding: () -> Unit = {},
+    onUpdateNotificationPreferences: (com.samluiz.gyst.domain.service.NotificationPreferences) -> Unit = {},
+    onSendTestNotification: () -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {},
 ) {
     val google = state.googleSync
     var showRestoreConfirm by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
     var showMcpGuide by remember { mutableStateOf(false) }
+    var showNotificationsDialog by remember { mutableStateOf(false) }
     var showGoogleActions by remember { mutableStateOf(false) }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
@@ -205,6 +209,45 @@ internal fun ProfileTab(
                 onSetAutoImport = onSetOpenFinanceAutoImport,
                 onSetLiveSync = onSetOpenFinanceLiveSync,
             )
+        }
+        if (state.notificationsSupported) {
+            item {
+                val prefs = state.notificationPreferences
+                val enabledCount =
+                    listOf(
+                        prefs.openFinanceActivityEnabled,
+                        prefs.dueRemindersEnabled,
+                        prefs.paceAlertsEnabled,
+                        prefs.weeklyDigestEnabled,
+                        prefs.cycleTurnoverEnabled,
+                        prefs.plannedIncomeRemindersEnabled,
+                    ).count { it }
+                val summaryLabel =
+                    if (enabledCount > 0) {
+                        s.v38.notificationsActiveCount
+                            .replace("{count}", enabledCount.toString())
+                            .replace("{hour}", prefs.preferredHour.toString().padStart(2, '0'))
+                    } else {
+                        s.v38.notificationsAllMuted
+                    }
+                PanelCard(
+                    title = s.v38.notificationsCardTitle,
+                    icon = Icons.Default.Notifications,
+                ) {
+                    Text(
+                        text = summaryLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    CompactPrimaryButton(
+                        text = s.v38.notificationsConfigureAction,
+                        compact = true,
+                        subtle = true,
+                        squared = true,
+                        onClick = { showNotificationsDialog = true },
+                    )
+                }
+            }
         }
         if (automaticDetectionState.isSupported && state.ledgerMode == LedgerMode.MANUAL) {
             item {
@@ -514,6 +557,18 @@ internal fun ProfileTab(
                 },
             )
         }
+    }
+
+    if (showNotificationsDialog) {
+        NotificationsSettingsDialog(
+            s = s,
+            preferences = state.notificationPreferences,
+            hasNotificationPermission = automaticDetectionState.applicationNotificationsEnabled,
+            onRequestPermission = onRequestNotificationPermission,
+            onUpdatePreferences = onUpdateNotificationPreferences,
+            onSendTest = onSendTestNotification,
+            onDismiss = { showNotificationsDialog = false },
+        )
     }
 
     if (showMcpGuide) {

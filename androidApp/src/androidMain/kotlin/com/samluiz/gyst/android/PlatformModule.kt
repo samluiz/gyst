@@ -16,6 +16,7 @@ import com.samluiz.gyst.android.detection.DetectedTransactionNotificationSink
 import com.samluiz.gyst.android.detection.DetectedTransactionNotifier
 import com.samluiz.gyst.android.detection.DetectionPermissionController
 import com.samluiz.gyst.android.detection.InstalledApplicationSource
+import com.samluiz.gyst.android.notifications.AndroidFinancialReminderDispatcher
 import com.samluiz.gyst.android.openfinance.AndroidOpenFinanceActivityNotifier
 import com.samluiz.gyst.data.repository.DatabaseRuntimeController
 import com.samluiz.gyst.data.repository.SqlDriverFactory
@@ -27,6 +28,7 @@ import com.samluiz.gyst.domain.service.AdvisorAttachmentPickerService
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
 import com.samluiz.gyst.domain.service.AppUpdateService
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
+import com.samluiz.gyst.domain.service.FinancialReminderDispatcher
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
 import com.samluiz.gyst.domain.service.ImageSourceService
 import com.samluiz.gyst.domain.service.LedgerExportService
@@ -68,6 +70,8 @@ fun androidPlatformModule(context: Context): org.koin.core.module.Module {
         single<DetectedTransactionNotificationSink> { get<DetectedTransactionNotifier>() }
         single { AndroidOpenFinanceActivityNotifier(context.applicationContext) }
         single<OpenFinanceActivityNotifier> { get<AndroidOpenFinanceActivityNotifier>() }
+        single { AndroidFinancialReminderDispatcher(context.applicationContext) }
+        single<FinancialReminderDispatcher> { get<AndroidFinancialReminderDispatcher>() }
         single {
             AndroidNotificationDetectionCoordinator(
                 settingsRepository = get(),
