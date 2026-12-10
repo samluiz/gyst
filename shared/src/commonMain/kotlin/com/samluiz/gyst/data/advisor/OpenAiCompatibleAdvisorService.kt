@@ -69,7 +69,33 @@ class OpenAiCompatibleAdvisorService(
     private val configurationMutex = Mutex()
     private val overviewMutex = Mutex()
     private val conversationOrchestrator =
-        conversationRepository?.let { repository -> AdvisorConversationOrchestrator(repository, providerClient) }
+        conversationRepository?.let { repository ->
+            AdvisorConversationOrchestrator(
+                conversationRepository = repository,
+                providerClient = providerClient,
+                fallbackModelsResolver = { config, apiKey ->
+                    val current = mutableState.value
+                    if (
+                        current.modelsFromApi &&
+                        current.availableModels.isNotEmpty() &&
+                        current.config.providerId.equals(config.providerId, ignoreCase = true)
+                    ) {
+                        current.availableModels
+                    } else {
+                        val fetched = modelCatalogService.fetchModels(config.baseUrl, apiKey, config.providerId)
+                        if (fetched.models.isNotEmpty()) {
+                            mutableState.update {
+                                it.copy(
+                                    availableModels = fetched.models,
+                                    modelsFromApi = fetched.isLiveFromApi,
+                                )
+                            }
+                        }
+                        fetched.models
+                    }
+                },
+            )
+        }
     override val state: StateFlow<AdvisorState> = mutableState.asStateFlow()
 
     override suspend fun initialize() {

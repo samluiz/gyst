@@ -67,6 +67,9 @@ sealed interface AdvisorGenerationOutcome {
 class AdvisorConversationOrchestrator(
     private val conversationRepository: ConversationRepository,
     private val providerClient: AiProviderClient,
+    private val fallbackModelsResolver: (
+        suspend (AdvisorConfig, String) -> List<com.samluiz.gyst.domain.service.AdvisorModelOption>
+    )? = null,
 ) {
     private val activeMutex = Mutex()
     private val activeByConversation = mutableMapOf<String, ActiveGeneration>()
@@ -307,65 +310,98 @@ class AdvisorConversationOrchestrator(
                     }
                 }
             }
-        val candidateModels =
-            buildList {
-                add(config.model)
-                addAll(com.samluiz.gyst.domain.service.fallbackModelsForProvider(config.providerId, config.model))
+        val requireVision = attachments.any { it.kind == AdvisorAttachmentKind.IMAGE }
+        try {
+            return executeForConfig(
+                active = active,
+                config = config,
+                apiKey = apiKey,
+                instructions = instructions,
+                messages = contextMessages,
+                onPersistedChange = onPersistedChange,
+            )
+        } catch (primaryError: AiProviderException) {
+            if (active.partialLength > 0 || !isFallbackEligible(primaryError)) {
+                throw primaryError
             }
-        var lastError: Throwable? = null
-        candidateModels.forEachIndexed { index, candidateModel ->
-            val candidateConfig =
-                if (candidateModel == config.model) config else config.copy(model = candidateModel)
-            val isFallback = index > 0
-            if (isFallback) {
+            val liveCatalog =
+                runCatching { fallbackModelsResolver?.invoke(config, apiKey).orEmpty() }
+                    .getOrDefault(emptyList())
+            val fallbackModels =
+                com.samluiz.gyst.domain.service.resolveFallbackModels(
+                    availableModels = liveCatalog,
+                    providerId = config.providerId,
+                    primaryModel = config.model,
+                    requireVision = requireVision,
+                )
+            if (fallbackModels.isEmpty()) throw primaryError
+
+            var lastError: AiProviderException = primaryError
+            fallbackModels.forEach { fallbackModel ->
+                AppLogger.w(
+                    "AdvisorOrchestrator",
+                    "Model ${config.model} unavailable (${lastError.httpStatusCode ?: lastError.code}); " +
+                        "falling back to $fallbackModel from live catalog",
+                )
                 persist {
-                    conversationRepository.updateModel(active.messageId, candidateModel, Clock.System.now())
+                    conversationRepository.updateModel(active.messageId, fallbackModel, Clock.System.now())
                 }
                 persist { onPersistedChange() }
-            }
-            try {
-                if (candidateConfig.supports(AiCapability.STREAMING)) {
-                    return generateStreaming(
+                try {
+                    return executeForConfig(
                         active = active,
-                        config = candidateConfig,
+                        config = config.copy(model = fallbackModel),
                         apiKey = apiKey,
                         instructions = instructions,
                         messages = contextMessages,
                         onPersistedChange = onPersistedChange,
                     )
-                }
-                val response = providerClient.generateText(candidateConfig, apiKey, instructions, contextMessages)
-                active.setPartialContent(response.content)
-                persist {
-                    conversationRepository.complete(
-                        CompleteConversationMessage(
-                            messageId = active.messageId,
-                            content = response.content,
-                            providerMessageId = response.providerMessageId,
-                            inputTokens = response.tokenUsage?.promptTokens,
-                            outputTokens = response.tokenUsage?.completionTokens,
-                            updatedAt = Clock.System.now(),
-                        ),
-                    )
-                }
-                active.terminalPersisted = true
-                persist { onPersistedChange() }
-                return AdvisorGenerationOutcome.Completed(active.messageId)
-            } catch (err: AiProviderException) {
-                lastError = err
-                val hasNext = index < candidateModels.lastIndex
-                if (hasNext && active.partialLength == 0 && isFallbackEligible(err)) {
-                    AppLogger.w(
-                        "AdvisorOrchestrator",
-                        "Model ${candidateConfig.model} unavailable (${err.httpStatusCode ?: err.code}); " +
-                            "falling back to ${candidateModels[index + 1]}",
-                    )
-                } else {
-                    throw err
+                } catch (fallbackError: AiProviderException) {
+                    lastError = fallbackError
+                    if (active.partialLength > 0 || !isFallbackEligible(fallbackError)) {
+                        throw fallbackError
+                    }
                 }
             }
+            throw lastError
         }
-        throw lastError ?: IllegalStateException("Advisor generation failed without an exception")
+    }
+
+    private suspend fun executeForConfig(
+        active: ActiveGeneration,
+        config: AdvisorConfig,
+        apiKey: String,
+        instructions: String,
+        messages: List<AiMessage>,
+        onPersistedChange: suspend () -> Unit,
+    ): AdvisorGenerationOutcome {
+        if (config.supports(AiCapability.STREAMING)) {
+            return generateStreaming(
+                active = active,
+                config = config,
+                apiKey = apiKey,
+                instructions = instructions,
+                messages = messages,
+                onPersistedChange = onPersistedChange,
+            )
+        }
+        val response = providerClient.generateText(config, apiKey, instructions, messages)
+        active.setPartialContent(response.content)
+        persist {
+            conversationRepository.complete(
+                CompleteConversationMessage(
+                    messageId = active.messageId,
+                    content = response.content,
+                    providerMessageId = response.providerMessageId,
+                    inputTokens = response.tokenUsage?.promptTokens,
+                    outputTokens = response.tokenUsage?.completionTokens,
+                    updatedAt = Clock.System.now(),
+                ),
+            )
+        }
+        active.terminalPersisted = true
+        persist { onPersistedChange() }
+        return AdvisorGenerationOutcome.Completed(active.messageId)
     }
 
     private fun isFallbackEligible(error: AiProviderException): Boolean =

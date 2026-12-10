@@ -281,27 +281,51 @@ fun curatedModelsForProvider(providerId: String): List<AdvisorModelOption> {
 }
 
 /**
- * Ordered stable fallback models for the same provider when the primary model fails with a
- * transient overload (HTTP 503/502/504) or rate limit (HTTP 429) before streaming any content.
+ * Dynamically selects ordered fallback models from the provider's live catalog when the primary
+ * model fails with a transient overload (HTTP 503/502/504) or rate limit (HTTP 429).
+ *
+ * Never upgrades a free-tier selection to a paid model, respects vision requirements when images
+ * are attached, and prefers stable (non-preview/experimental) models over unstable previews.
  */
-fun fallbackModelsForProvider(
+fun resolveFallbackModels(
+    availableModels: List<AdvisorModelOption>,
     providerId: String,
     primaryModel: String,
+    requireVision: Boolean = false,
+    maxFallbacks: Int = 3,
 ): List<String> {
-    val chain =
-        when (providerId.lowercase()) {
-            "gemini" -> listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
-            "groq" -> listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant")
-            "openai" -> listOf("gpt-4o-mini")
-            "openrouter" ->
-                listOf(
-                    "google/gemini-2.0-flash-exp:free",
-                    "meta-llama/llama-3.3-70b-instruct:free",
-                )
-            "anthropic" -> listOf("claude-3-5-haiku-latest")
-            else -> emptyList()
+    if (availableModels.isEmpty() || maxFallbacks <= 0) return emptyList()
+    val normalizedPrimary = primaryModel.trim()
+    val primaryOption = availableModels.firstOrNull { it.id.equals(normalizedPrimary, ignoreCase = true) }
+    val primaryIsFree = primaryOption?.isFree ?: inferModelIsFree(providerId, normalizedPrimary)
+
+    return availableModels
+        .asSequence()
+        .filter { option ->
+            !option.id.equals(normalizedPrimary, ignoreCase = true) &&
+                isChatCapableModelId(option.id) &&
+                (!requireVision || option.supportsVision) &&
+                (!primaryIsFree || option.isFree)
         }
-    return chain.filterNot { it.equals(primaryModel.trim(), ignoreCase = true) }
+        .sortedWith(
+            compareBy<AdvisorModelOption> { isPreviewOrExperimentalModelId(it.id) }
+                .thenByDescending { extractModelVersionScore(it.id) }
+                .thenByDescending { it.createdEpochSeconds ?: Long.MIN_VALUE }
+                .thenBy { it.id.lowercase() },
+        )
+        .map { it.id }
+        .distinct()
+        .take(maxFallbacks)
+        .toList()
+}
+
+private fun isPreviewOrExperimentalModelId(modelId: String): Boolean {
+    val lower = modelId.lowercase()
+    return lower.contains("preview") ||
+        lower.contains("-exp") ||
+        lower.contains("experimental") ||
+        lower.contains("beta") ||
+        lower.contains("alpha")
 }
 
 private fun extractModelVersionScore(modelId: String): Long {

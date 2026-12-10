@@ -88,7 +88,35 @@ class AdvisorConversationOrchestratorTest {
         runTest {
             createConversation()
             val provider = ScriptedProvider(textFailure = AiProviderException(AiProviderFailureCode.NETWORK))
-            val orchestrator = AdvisorConversationOrchestrator(conversations, provider)
+            val liveCatalog =
+                listOf(
+                    com.samluiz.gyst.domain.service.AdvisorModelOption(
+                        id = "gemini-3.8-flash",
+                        displayName = "Gemini 3.8 Flash",
+                        isFree = true,
+                    ),
+                    com.samluiz.gyst.domain.service.AdvisorModelOption(
+                        id = "gemini-3.9-pro-paid",
+                        displayName = "Gemini 3.9 Pro (Paid)",
+                        isFree = false,
+                    ),
+                    com.samluiz.gyst.domain.service.AdvisorModelOption(
+                        id = "gemini-3.7-flash-preview",
+                        displayName = "Gemini 3.7 Flash Preview",
+                        isFree = true,
+                    ),
+                    com.samluiz.gyst.domain.service.AdvisorModelOption(
+                        id = "gemini-2.5-flash",
+                        displayName = "Gemini 2.5 Flash",
+                        isFree = true,
+                    ),
+                )
+            val orchestrator =
+                AdvisorConversationOrchestrator(
+                    conversationRepository = conversations,
+                    providerClient = provider,
+                    fallbackModelsResolver = { _, _ -> liveCatalog },
+                )
 
             assertIs<AdvisorGenerationOutcome.Failed>(orchestrator.generate(command(streaming = false)))
             val failed = conversations.messages(CONVERSATION_ID).last()
@@ -128,7 +156,35 @@ class AdvisorConversationOrchestratorTest {
                         }
                     },
                 )
-            val orchestrator = AdvisorConversationOrchestrator(conversations, provider)
+            val liveCatalog =
+                listOf(
+                    com.samluiz.gyst.domain.service.AdvisorModelOption(
+                        id = "gemini-3.8-flash",
+                        displayName = "Gemini 3.8 Flash",
+                        isFree = true,
+                    ),
+                    com.samluiz.gyst.domain.service.AdvisorModelOption(
+                        id = "gemini-3.9-pro-paid",
+                        displayName = "Gemini 3.9 Pro (Paid)",
+                        isFree = false,
+                    ),
+                    com.samluiz.gyst.domain.service.AdvisorModelOption(
+                        id = "gemini-3.7-flash-preview",
+                        displayName = "Gemini 3.7 Flash Preview",
+                        isFree = true,
+                    ),
+                    com.samluiz.gyst.domain.service.AdvisorModelOption(
+                        id = "gemini-2.5-flash",
+                        displayName = "Gemini 2.5 Flash",
+                        isFree = true,
+                    ),
+                )
+            val orchestrator =
+                AdvisorConversationOrchestrator(
+                    conversationRepository = conversations,
+                    providerClient = provider,
+                    fallbackModelsResolver = { _, _ -> liveCatalog },
+                )
             val generation = async { orchestrator.generate(command(streaming = true)) }
             emitted.await()
 
@@ -215,7 +271,35 @@ class AdvisorConversationOrchestratorTest {
                     ): AiProviderResponse = error("Not used")
                 }
 
-            val orchestrator = AdvisorConversationOrchestrator(conversations, provider)
+            val liveCatalog =
+                listOf(
+                    com.samluiz.gyst.domain.service.AdvisorModelOption(
+                        id = "gemini-3.8-flash",
+                        displayName = "Gemini 3.8 Flash",
+                        isFree = true,
+                    ),
+                    com.samluiz.gyst.domain.service.AdvisorModelOption(
+                        id = "gemini-3.9-pro-paid",
+                        displayName = "Gemini 3.9 Pro (Paid)",
+                        isFree = false,
+                    ),
+                    com.samluiz.gyst.domain.service.AdvisorModelOption(
+                        id = "gemini-3.7-flash-preview",
+                        displayName = "Gemini 3.7 Flash Preview",
+                        isFree = true,
+                    ),
+                    com.samluiz.gyst.domain.service.AdvisorModelOption(
+                        id = "gemini-2.5-flash",
+                        displayName = "Gemini 2.5 Flash",
+                        isFree = true,
+                    ),
+                )
+            val orchestrator =
+                AdvisorConversationOrchestrator(
+                    conversationRepository = conversations,
+                    providerClient = provider,
+                    fallbackModelsResolver = { _, _ -> liveCatalog },
+                )
             val geminiConfig =
                 AdvisorConfig(
                     baseUrl = "https://generativelanguage.googleapis.com/v1beta",
