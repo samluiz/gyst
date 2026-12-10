@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Check
@@ -659,6 +661,7 @@ internal fun AppDialog(
     onClose: () -> Unit,
     closeLabel: String,
     maxWidth: Dp = 420.dp,
+    scrollable: Boolean = true,
     onDismissRequest: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -676,7 +679,10 @@ internal fun AppDialog(
                 DialogHeaderTitle(title = title, onClose = onClose, closeLabel = closeLabel)
                 HairlineDivider()
                 Column(
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier =
+                        Modifier
+                            .weight(1f, fill = false)
+                            .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     content = content,
                 )

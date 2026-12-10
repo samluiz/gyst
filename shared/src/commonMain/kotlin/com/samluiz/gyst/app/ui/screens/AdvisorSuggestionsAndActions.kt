@@ -18,9 +18,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AttachFile
@@ -802,9 +804,11 @@ internal fun AdvisorModelSelectorSection(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(max = 190.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(MaterialTheme.colorScheme.surface)
                         .border(1.dp, palette.hairline, RoundedCornerShape(10.dp))
+                        .verticalScroll(rememberScrollState())
                         .padding(6.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
