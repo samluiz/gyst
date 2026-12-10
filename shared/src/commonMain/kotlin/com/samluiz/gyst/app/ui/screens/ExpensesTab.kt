@@ -1237,8 +1237,11 @@ private fun ExpensesSectionList(
                                     " • ${s.v32.purchasedOnShort.replace("{date}", formatLocalDateShort(pDate, s.languageCode))}"
                                 }
                                 .orEmpty()
+                        val timeSuffix =
+                            formatTransactionTimeShort(meta?.transactionDateTime)?.let { " • $it" }.orEmpty()
+                        val categoryName = categoryById[item.categoryId]?.name ?: s.category
                         val subtitle =
-                            "${categoryById[item.categoryId]?.name ?: s.category} • $methodLabel$cardSuffix$bankSuffix$purchaseHint"
+                            "$categoryName • $methodLabel$cardSuffix$bankSuffix$purchaseHint$timeSuffix"
                         val catIndex = categoryIndexById[item.categoryId] ?: 0
                         val dotColor = palette.chartSeries[catIndex % palette.chartSeries.size]
 
@@ -1445,7 +1448,9 @@ private fun IncomesSectionList(
                             merchantBusinessName = meta?.merchantBusinessName,
                         ).ifBlank { item.description }
                     val bankSuffix = meta?.institutionName?.takeIf(String::isNotBlank)?.let { " • $it" }.orEmpty()
-                    val subtitle = "${incomeKindLabel(item.kind, s)}$bankSuffix"
+                    val timeSuffix =
+                        formatTransactionTimeShort(meta?.transactionDateTime)?.let { " • $it" }.orEmpty()
+                    val subtitle = "${incomeKindLabel(item.kind, s)}$bankSuffix$timeSuffix"
                     EditorialLedgerRow(
                         title = cleanTitle,
                         subtitle = subtitle,

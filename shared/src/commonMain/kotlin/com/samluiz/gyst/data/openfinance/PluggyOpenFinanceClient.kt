@@ -505,8 +505,13 @@ class PluggyOpenFinanceClient(
                 ?.trim()
                 ?.takeIf { it.length >= 7 }
                 ?.let { raw -> runCatching { YearMonth.parse(raw.substring(0, 7)) }.getOrNull() }
+        val rawDateField = obj["date"]?.asPrimitiveOrNull()?.contentOrNull?.trim()?.takeIf(String::isNotBlank)
+        val rawPurchaseDateTime =
+            creditMeta?.get("purchaseDate")?.asPrimitiveOrNull()?.contentOrNull?.trim()?.takeIf(String::isNotBlank)
         val transactionDateTime =
-            creditMeta?.get("transactionDateTime")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+            creditMeta?.get("transactionDateTime")?.asPrimitiveOrNull()?.contentOrNull?.trim()?.takeIf(String::isNotBlank)
+                ?: rawPurchaseDateTime?.takeIf(::hasMeaningfulTimestamp)
+                ?: rawDateField?.takeIf(::hasMeaningfulTimestamp)
         val paymentType =
             creditMeta?.get("paymentType")?.asPrimitiveOrNull()?.contentOrNull?.trim()?.takeIf(String::isNotBlank)
         val feeType =
@@ -581,6 +586,16 @@ class PluggyOpenFinanceClient(
 
     private fun JsonElement.asPrimitiveOrNull(): JsonPrimitive? =
         (this as? JsonPrimitive)?.takeUnless { it.content == "null" && !it.isString }
+
+    private fun hasMeaningfulTimestamp(raw: String): Boolean {
+        val trimmed = raw.trim()
+        val tIndex = trimmed.indexOf('T')
+        if (tIndex < 0) return false
+        val timePart = trimmed.substring(tIndex + 1).uppercase()
+        if (timePart == "00:00:00Z" || timePart == "00:00:00.000Z" || timePart == "00:00:00+00:00") return false
+        if (timePart == "00:00:00" || timePart == "00:00:00.000") return false
+        return true
+    }
 
     private companion object {
         const val TAG = "PluggyClient"

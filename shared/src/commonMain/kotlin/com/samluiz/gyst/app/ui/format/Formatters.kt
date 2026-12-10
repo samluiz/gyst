@@ -105,6 +105,31 @@ internal fun formatExpenseDateGroupHeader(
     return formatDateGroupHeader(date, languageCode)
 }
 
+internal fun formatTransactionTimeShort(
+    rawIso: String?,
+    timeZone: TimeZone = TimeZone.currentSystemDefault(),
+): String? {
+    val trimmed = rawIso?.trim()?.takeIf(String::isNotBlank) ?: return null
+    val tIndex = trimmed.indexOf('T')
+    if (tIndex < 0) return null
+    val timePart = trimmed.substring(tIndex + 1).uppercase()
+    if (
+        timePart == "00:00:00Z" ||
+        timePart == "00:00:00.000Z" ||
+        timePart == "00:00:00+00:00" ||
+        timePart == "00:00:00" ||
+        timePart == "00:00:00.000"
+    ) {
+        return null
+    }
+    val local =
+        runCatching { Instant.parse(trimmed).toLocalDateTime(timeZone) }.getOrNull()
+            ?: runCatching { kotlinx.datetime.LocalDateTime.parse(trimmed.substringBefore('Z').substringBefore('+')) }.getOrNull()
+            ?: return null
+    if (local.hour == 0 && local.minute == 0 && local.second == 0) return null
+    return "${pad2(local.hour)}:${pad2(local.minute)}"
+}
+
 internal fun formatInstantHuman(
     iso: String,
     languageCode: String,

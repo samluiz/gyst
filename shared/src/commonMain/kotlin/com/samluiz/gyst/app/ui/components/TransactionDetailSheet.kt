@@ -125,7 +125,10 @@ internal fun ExpenseDetailDialog(
                 institutionName = metadata?.institutionName,
                 pills =
                     listOfNotNull(
-                        formatLocalDateShort(expense.occurredAt, s.languageCode, includeYear = true),
+                        buildString {
+                            append(formatLocalDateShort(expense.occurredAt, s.languageCode, includeYear = true))
+                            formatTransactionTimeShort(metadata?.transactionDateTime)?.let { append(" • $it") }
+                        },
                         paymentMethodLabel(expense.paymentMethod, s),
                         card?.takeIf { expense.paymentMethod == PaymentMethod.CREDIT }?.name,
                         category?.name,
@@ -263,7 +266,10 @@ internal fun IncomeDetailDialog(
                 institutionName = metadata?.institutionName,
                 pills =
                     listOf(
-                        formatLocalDateShort(income.receivedAt, s.languageCode, includeYear = true),
+                        buildString {
+                            append(formatLocalDateShort(income.receivedAt, s.languageCode, includeYear = true))
+                            formatTransactionTimeShort(metadata?.transactionDateTime)?.let { append(" • $it") }
+                        },
                         incomeKindLabel(income.kind, s),
                     ),
             )
