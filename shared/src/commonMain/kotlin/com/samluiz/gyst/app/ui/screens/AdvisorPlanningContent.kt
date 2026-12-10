@@ -3,6 +3,7 @@ package com.samluiz.gyst.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -460,15 +461,42 @@ private fun AdvisorConversationContent(
             total == 0 || lastVisible >= total - 2
         }
     }
+    var hasInitialScrolled by remember(advisor.selectedConversationId) { mutableStateOf(false) }
 
+    suspend fun scrollToVeryBottom() {
+        val total = listState.layoutInfo.totalItemsCount
+        val targetIndex = (total - 1).coerceAtLeast(advisor.messages.lastIndex).coerceAtLeast(0)
+        listState.scrollToItem(targetIndex)
+        val info = listState.layoutInfo
+        val lastVisible = info.visibleItemsInfo.lastOrNull()
+        if (lastVisible != null) {
+            val overflow = (lastVisible.offset + lastVisible.size) - info.viewportEndOffset
+            if (overflow > 0) {
+                listState.scrollBy(overflow.toFloat())
+            }
+        }
+    }
+
+    // Always jump to the bottom once when opening/returning to a conversation with messages
+    LaunchedEffect(advisor.selectedConversationId, advisor.messages.isNotEmpty()) {
+        if (!hasInitialScrolled && advisor.messages.isNotEmpty()) {
+            scrollToVeryBottom()
+            hasInitialScrolled = true
+        }
+    }
+
+    // Follow new messages and streaming chunks without yanking the user if they scrolled up to read
     LaunchedEffect(
-        advisor.selectedConversationId,
         advisor.messages.size,
         lastMessage?.content,
         lastMessage?.status,
     ) {
-        if (isNearBottom && listState.layoutInfo.totalItemsCount > 0) {
-            listState.scrollToItem(listState.layoutInfo.totalItemsCount - 1)
+        if (advisor.messages.isEmpty()) return@LaunchedEffect
+        val shouldForce =
+            lastMessage?.role == AdvisorRole.USER ||
+                lastMessage?.status == ConversationMessageStatus.PENDING
+        if (shouldForce || isNearBottom) {
+            scrollToVeryBottom()
         }
     }
 
