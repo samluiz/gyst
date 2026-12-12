@@ -709,7 +709,7 @@ jobs:
     name: Publish to Google Play
     runs-on: ubuntu-latest
     needs: [validate_release_ref, build_release_android]
-    if: ${{ github.event.inputs.publish_play_store == 'true' }}
+    if: ${{ always() && github.event.inputs.publish_play_store == 'true' && needs.validate_release_ref.result == 'success' && needs.build_release_android.result == 'success' }}
     steps:
       - name: Verify Play Store service account secret
         env:
