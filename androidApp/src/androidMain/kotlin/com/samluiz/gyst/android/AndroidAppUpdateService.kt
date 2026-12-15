@@ -27,6 +27,7 @@ import java.security.MessageDigest
 import kotlin.time.Clock
 
 private const val DEFAULT_UPDATE_API_URL = "https://api.github.com/repos/samluiz/gyst/releases/latest"
+private const val PLAY_STORE_PACKAGE = "com.android.vending"
 
 class AndroidAppUpdateService(
     private val context: Context,
@@ -52,7 +53,9 @@ class AndroidAppUpdateService(
                 val releasePageUrl = release.htmlUrl?.takeIf(String::isNotBlank)
                 val publishedAt = release.publishedAt?.takeIf(String::isNotBlank)
                 val notes = release.body?.takeIf(String::isNotBlank)
-                val asset = pickAndroidAsset(release.assets)
+                val installedFromPlayStore = isInstalledFromPlayStore()
+                val asset = if (installedFromPlayStore) null else pickAndroidAsset(release.assets)
+                val playStoreUrl = "https://play.google.com/store/apps/details?id=${context.packageName}"
                 val isUpdateAvailable =
                     latestVersion.isNotBlank() &&
                         compareSemVer(latestVersion, BuildInfo.VERSION_NAME) > 0
@@ -71,9 +74,9 @@ class AndroidAppUpdateService(
                         latestVersion = resolvedLatest,
                         isUpdateAvailable = isUpdateAvailable,
                         isUpdateDownloaded = if (versionChanged) false else it.isUpdateDownloaded,
-                        downloadUrl = asset?.first ?: releasePageUrl,
-                        downloadName = asset?.second,
-                        releasePageUrl = releasePageUrl,
+                        downloadUrl = if (installedFromPlayStore) playStoreUrl else (asset?.first ?: releasePageUrl),
+                        downloadName = if (installedFromPlayStore) null else asset?.second,
+                        releasePageUrl = if (installedFromPlayStore) playStoreUrl else releasePageUrl,
                         releasedAtIso = publishedAt,
                         lastCheckedAtIso = Clock.System.now().toString(),
                         notes = notes,
@@ -94,6 +97,11 @@ class AndroidAppUpdateService(
 
     override suspend fun startUpdate() {
         if (internal.value.isDownloading) return
+
+        if (isInstalledFromPlayStore()) {
+            openPlayStoreListing()
+            return
+        }
 
         downloadedApk?.takeIf(File::isFile)?.let { apk ->
             launchInstaller(apk)
@@ -143,6 +151,41 @@ class AndroidAppUpdateService(
                     downloadProgressPercent = null,
                     isUpdateDownloaded = false,
                     lastError = error.message ?: "Update download failed",
+                )
+            }
+        }
+    }
+
+    private fun isInstalledFromPlayStore(): Boolean =
+        runCatching {
+            val pm = context.packageManager
+            val installer =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    pm.getInstallSourceInfo(context.packageName).installingPackageName
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getInstallerPackageName(context.packageName)
+                }
+            installer == PLAY_STORE_PACKAGE
+        }.getOrDefault(false)
+
+    private suspend fun openPlayStoreListing() {
+        withContext(Dispatchers.Main) {
+            val marketIntent =
+                Intent(Intent.ACTION_VIEW, "market://details?id=${context.packageName}".toUri()).apply {
+                    setPackage(PLAY_STORE_PACKAGE)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            runCatching {
+                context.startActivity(marketIntent)
+            }.onFailure {
+                context.startActivity(
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        "https://play.google.com/store/apps/details?id=${context.packageName}".toUri(),
+                    ).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
                 )
             }
         }
