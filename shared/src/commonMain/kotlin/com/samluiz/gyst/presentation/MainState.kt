@@ -12,12 +12,14 @@ import com.samluiz.gyst.domain.service.GoogleSyncState
 import com.samluiz.gyst.domain.service.NotificationPreferences
 import com.samluiz.gyst.domain.usecase.CategoryDrift
 import com.samluiz.gyst.domain.usecase.CategoryInstallmentSplit
+import com.samluiz.gyst.domain.usecase.CycleCashFlowSnapshot
 import com.samluiz.gyst.domain.usecase.CycleSpendBreakdown
 import com.samluiz.gyst.domain.usecase.DailyBurnSample
 import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
 import com.samluiz.gyst.domain.usecase.DetectedRecurringBill
 import com.samluiz.gyst.domain.usecase.GoalProgressSummary
 import com.samluiz.gyst.domain.usecase.OpenCardBillSummary
+import com.samluiz.gyst.domain.usecase.ReconciledPlannedIncome
 
 data class BulkRecategorizePrompt(
     val merchantDisplay: String,
@@ -83,6 +85,8 @@ data class MainState(
     val notificationsSupported: Boolean = false,
     val cycleSpendBreakdown: CycleSpendBreakdown = CycleSpendBreakdown(0L, 0L),
     val categoryInstallmentSplits: Map<String, CategoryInstallmentSplit> = emptyMap(),
+    val reconciledPlannedIncomes: List<ReconciledPlannedIncome> = emptyList(),
+    val cycleCashFlow: CycleCashFlowSnapshot? = null,
     val googleSync: GoogleSyncState =
         GoogleSyncState(
             isAvailable = false,

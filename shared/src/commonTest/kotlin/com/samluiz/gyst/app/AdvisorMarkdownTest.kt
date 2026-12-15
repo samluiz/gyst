@@ -27,4 +27,27 @@ class AdvisorMarkdownTest {
             prepareAdvisorMarkdown("Valor: R\\$ 10.000. Resposta Rápida."),
         )
     }
+
+    @Test
+    fun stripsLeakedFinancialContextXmlTagsFromModelReply() {
+        val raw =
+            """
+            <current_date today="2026-12-10"
+            cycle_status="active" />
+            Agora você foi direto ao ponto: não falta pagar nada.
+            """.trimIndent()
+        assertEquals(
+            "Agora você foi direto ao ponto: não falta pagar nada.",
+            prepareAdvisorMarkdown(raw),
+        )
+    }
+
+    @Test
+    fun replacesInlineHtmlBreakTagsInsideMarkdownTables() {
+        val raw = "Saída projetada: **R$ 16.424,91**<br>Sobra projetada: **R$ 12.075,09**"
+        assertEquals(
+            "Saída projetada: **R\\$ 16.424,91** · Sobra projetada: **R\\$ 12.075,09**",
+            prepareAdvisorMarkdown(raw),
+        )
+    }
 }

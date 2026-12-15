@@ -55,7 +55,12 @@
     "description": "Offline-first personal finance app with real monthly cycles, 12-month cash flow projection, card limit radar, Open Finance BYOK, and native MCP server.",
     "url": "https://gyst.samluiz.com/",
     "image": "https://gyst.samluiz.com/assets/brand/gyst-og-1200x630.png",
-    "downloadUrl": "https://github.com/samluiz/gyst/releases/latest"
+    "installUrl": "https://play.google.com/store/apps/details?id=com.samluiz.gyst",
+    "downloadUrl": "https://github.com/samluiz/gyst/releases/latest",
+    "sameAs": [
+      "https://play.google.com/store/apps/details?id=com.samluiz.gyst",
+      "https://github.com/samluiz/gyst"
+    ]
   }
   </script>
 
@@ -699,12 +704,18 @@
             A calm, local-first ledger built for real financial cycles — tracking today's spending pace, credit card bills, and your 12-month cash flow horizon without subscriptions or data harvesting.
           </p>
           <div class="hero-cta">
-            <a href="#download" class="btn-primary" data-i18n="hero_download">Download for Android, Linux &amp; Windows</a>
-            <a href="https://github.com/samluiz/gyst" target="_blank" rel="noopener" class="btn-ghost" data-i18n="hero_github">View on GitHub</a>
+            <a href="https://play.google.com/store/apps/details?id=com.samluiz.gyst" target="_blank" rel="noopener" class="btn-primary">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M3.609 1.814L13.792 12 3.61 22.186a1.75 1.75 0 0 1-.61-1.335V3.149c0-.517.224-.998.609-1.335zm11.244 11.247l2.748 2.748-11.09 6.322 8.342-9.07zm3.802-2.167l2.583 1.472c.93.53.93 1.878 0 2.408l-2.583 1.472-2.968-2.968 2.968-2.384zM6.511 1.869l11.09 6.322-2.748 2.748-8.342-9.07z"/>
+              </svg>
+              <span data-i18n="hero_play">Get it on Google Play</span>
+            </a>
+            <a href="#download" class="btn-ghost" data-i18n="hero_download">Linux, Windows &amp; APK</a>
           </div>
           <div class="hero-meta">
-            <span><strong data-i18n="meta_free">Free &amp; private</strong> · SQLite on your device</span>
-            <span data-i18n="meta_play">Google Play release in preparation</span>
+            <span><strong data-i18n="meta_free">Free &amp; private</strong> · <span data-i18n="meta_sqlite">SQLite on your device</span></span>
+            <span data-i18n="meta_platforms">Android, Linux &amp; Windows</span>
+            <a href="https://github.com/samluiz/gyst" target="_blank" rel="noopener" style="color:var(--ink-muted);text-decoration:underline;text-underline-offset:3px;" data-i18n="hero_github">Open source on GitHub</a>
           </div>
         </div>
 
@@ -840,11 +851,12 @@
           <div class="dl-row">
             <div class="dl-platform">
               Android
-              <small>APK · Google Play AAB</small>
+              <small data-i18n="dl_android_sub">Google Play · Direct APK</small>
             </div>
             <div class="dl-desc" data-i18n="dl_android">Full offline experience with Material You themed icon, Open Finance sync, local notification detection, and Google Drive backup.</div>
             <div class="dl-actions">
-              <a id="dlApk" href="https://github.com/samluiz/gyst/releases/latest" class="btn-primary" data-i18n="dl_apk_btn">Download APK</a>
+              <a href="https://play.google.com/store/apps/details?id=com.samluiz.gyst" target="_blank" rel="noopener" class="btn-primary" data-i18n="dl_play_btn">Google Play</a>
+              <a id="dlApk" href="https://github.com/samluiz/gyst/releases/latest" class="btn-ghost" data-i18n="dl_apk_btn">Download APK</a>
             </div>
           </div>
 
@@ -892,13 +904,14 @@
         <span>GYST</span>
       </div>
       <div class="footer-links">
+        <a href="https://play.google.com/store/apps/details?id=com.samluiz.gyst" target="_blank" rel="noopener">Google Play</a>
         <a href="./legal/privacy-policy.html" data-i18n="foot_privacy">Privacy Policy</a>
         <a href="./legal/terms-of-service.html" data-i18n="foot_terms">Terms of Service</a>
         <a href="mailto:saursdev@gmail.com">saursdev@gmail.com</a>
         <a href="https://github.com/samluiz/gyst/releases" target="_blank" rel="noopener" data-i18n="foot_releases">Releases</a>
         <a href="https://github.com/samluiz/gyst" target="_blank" rel="noopener">GitHub</a>
       </div>
-      <div>© <span id="year"></span> Saurs · Gyst · gyst.samluiz.com</div>
+      <div>© <span id="year"></span> <span data-i18n="foot_credit">Independently built by Sam Luiz · Gyst</span></div>
     </div>
   </footer>
 
@@ -912,53 +925,58 @@
         nav_cta: "Get Gyst",
         hero_eyebrow: "Offline-first personal finance",
         hero_title: "Your money,<br /><em>without the noise.</em>",
-        hero_lead: "A calm, local-first ledger built for real financial cycles — tracking today's spending pace, credit card bills, and your 12-month cash flow horizon without subscriptions or data harvesting.",
-        hero_download: "Download for Android, Linux & Windows",
-        hero_github: "View on GitHub",
+        hero_lead: "Built for how paydays and credit cards actually work in real life — matching every bill to the income that pays it, keeping your real cash flow honest, and projecting twelve months ahead right on your device.",
+        hero_play: "Get it on Google Play",
+        hero_download: "Linux, Windows & APK",
+        hero_github: "Open source on GitHub",
         meta_free: "Free & private",
-        meta_play: "Google Play release in preparation",
+        meta_sqlite: "SQLite on your device",
+        meta_platforms: "Now live on Google Play, Linux & Windows",
         spec1_k: "Local SQLite",
-        spec1_v: "Your ledger stays on your device, with optional Google Drive sync between phone and PC.",
+        spec1_v: "Your numbers stay on your device — never sold, never paywalled — with optional Google Drive sync between phone and PC.",
         spec2_k: "Real Financial Cycles",
-        spec2_v: "Payday cycles, closing/due dates, card limit radar, and open-bill partial estimates.",
+        spec2_v: "Payday cycles, closing and due dates, paid vs. open statements, and real remaining cash flow until the next paycheck.",
         spec3_k: "12-Month Horizon",
-        spec3_v: "See subscriptions, installments, and mid-month what-if simulations before you buy.",
+        spec3_v: "See when installments finish, how much cash frees up, and simulate big decisions before committing.",
         spec4_k: "Native MCP Server",
-        spec4_v: "Connect Gemini CLI, Claude Desktop, or Cursor locally via Stdio or Streamable HTTP.",
+        spec4_v: "Plug Gemini CLI, Claude Desktop, or Cursor straight into your local ledger via Stdio or Streamable HTTP.",
         ch1_title: "Know what is truly free to spend today.",
-        ch1_body: "Most apps show your bank balance and hide upcoming bills. Gyst combines real income, credit card bills, fixed commitments, and daily spending pace into one honest number.",
-        ch1_l1_k: "Card Limit Radar & Open-Bill Partials",
-        ch1_l1_v: "Spot unbilled card usage early and keep your monthly projection honest even when banks delay pending transactions.",
-        ch1_l2_k: "BYOK Open Finance & Statement Import",
-        ch1_l2_v: "Connect Pluggy with your own credentials or import CSV/OFX statements completely offline with duplicate protection.",
-        ch1_l3_k: "Contextual \"?\" Explanations",
-        ch1_l3_v: "Tap any metric to see how Gyst calculates it using your live numbers — zero financial jargon.",
-        ch2_title: "Plan twelve months ahead, test decisions before committing.",
-        ch2_body: "Every installment, recurring subscription, and planned expense projects automatically into your 12-month cash flow — paired with a realistic variable-spending cap.",
+        ch1_body: "Checking balances alone lie when a card statement or paycheck is still in transit. Gyst lines up what already arrived, what is still coming in, and what is still unpaid so every number makes immediate sense.",
+        ch1_l1_k: "Card Limit Radar & Statement States",
+        ch1_l1_v: "Track open, closed, paid, and upcoming statements alongside real credit limit usage — even when banks delay pending charges.",
+        ch1_l2_k: "BYOK Open Finance & Offline Statements",
+        ch1_l2_v: "Connect your banks through Pluggy with your own keys, or import CSV/OFX statements completely offline with duplicate protection.",
+        ch1_l3_k: "Honest \"?\" Breakdowns",
+        ch1_l3_v: "Tap any metric to see the exact calculation using your own live numbers — plain language, zero jargon.",
+        ch2_title: "See twelve months ahead — and test ideas safely.",
+        ch2_body: "Every installment, recurring subscription, bonus, and planned bill flows naturally into the cycle that pays for it, paired with an outlier-resistant baseline of your everyday spending.",
         ch2_l1_k: "Mid-Month Replanning Simulator",
-        ch2_l1_v: "Test an unexpected expense in 1x–12x, a monthly spend cut, or extra income without touching your real ledger.",
-        ch2_l2_k: "Fixed vs. Realistic Projection",
-        ch2_l2_v: "Toggle between committed obligations only or include your outlier-resistant 3-month variable baseline.",
-        ch2_l3_k: "One App, Phone & Desktop",
-        ch2_l3_v: "Retractible desktop sidebar and 2-column dashboard on PC; thumb-friendly offline control on Android.",
-        ch3_title: "Let your favorite AI read and plan with Gyst — safely.",
-        ch3_body: "Gyst ships a native Model Context Protocol (MCP) server built on the exact same domain engine as the app. Plug Gemini CLI, Claude Desktop, or Cursor straight into your local database with optional read-only and dry-run safeguards.",
+        ch2_l1_v: "Test an unexpected expense in 1x–12x, a monthly cut, or extra income without touching a single real transaction.",
+        ch2_l2_k: "Fixed vs. Realistic Horizon",
+        ch2_l2_v: "Switch between confirmed commitments only or include your everyday variable spending — automatically ignoring one-off spikes.",
+        ch2_l3_k: "Built for Phone & Desktop",
+        ch2_l3_v: "A crisp two-column cockpit with a collapsible sidebar on Linux and Windows, and fast thumb-friendly control on Android.",
+        ch3_title: "Bring your own AI — without handing over your life.",
+        ch3_body: "Chat with the built-in Advisor using your own API key, or run Gyst's native Model Context Protocol (MCP) server on the exact same domain engine — with read-only and dry-run safeguards.",
         ch3_l1_k: "16 Structured Financial Tools",
-        ch3_l1_v: "Monthly summary, expenses, credit cards, 12M forecast, replan simulator, plus optional guarded writes.",
-        ch3_l2_k: "Stdio Local or Streamable HTTP",
-        ch3_l2_v: "Run locally over stdio or expose over HTTPS with Bearer token authentication via Tailscale, Cloudflare, or Railway.",
-        dl_title: "Built for every screen you use.",
-        dl_android: "Full offline experience with Material You themed icon, Open Finance sync, local notification detection, and Google Drive backup.",
+        ch3_l1_v: "Cycle summaries, expenses, card statements, 12-month forecast, replan simulator, and optional guarded writes.",
+        ch3_l2_k: "Local Stdio or Streamable HTTP",
+        ch3_l2_v: "Run privately over stdio on your machine or over HTTPS with Bearer auth via Tailscale, Cloudflare, or Railway.",
+        dl_title: "Ready wherever you check your money.",
+        dl_android_sub: "Google Play · Direct APK",
+        dl_android: "Offline-first Android app with Material You icon, Open Finance sync, local notification capture, and Google Drive backup.",
+        dl_play_btn: "Google Play",
         dl_apk_btn: "Download APK",
-        dl_linux: "Single portable AppImage compatible with Fedora, Ubuntu, Arch, and openSUSE — Gear Lever & desktop-entry ready.",
+        dl_linux: "Portable universal AppImage tested on Fedora, Ubuntu, Arch, and openSUSE — ready for Gear Lever.",
         dl_linux_btn: "Download AppImage",
-        dl_windows: "Native Windows installer and portable bundle with 2-column dashboard and retractible sidebar.",
+        dl_windows: "Native Windows MSI installer and portable bundle with the full two-column desktop workspace.",
         dl_win_btn: "Download MSI",
-        dl_mcp: "Standalone JVM bundle to connect Gemini CLI, Claude Desktop, Cursor, or remote AI clients to Gyst.",
+        dl_mcp: "Standalone JVM package to connect Gemini CLI, Claude Desktop, Cursor, or remote AI clients to your Gyst database.",
         dl_mcp_btn: "Download MCP ZIP",
         foot_privacy: "Privacy Policy",
         foot_terms: "Terms of Service",
-        foot_releases: "Releases"
+        foot_releases: "Releases",
+        foot_credit: "Independently built by Sam Luiz · Gyst"
       },
       pt: {
         nav_clarity: "Clareza",
@@ -968,53 +986,58 @@
         nav_cta: "Baixar Gyst",
         hero_eyebrow: "Finanças pessoais offline-first",
         hero_title: "Suas finanças,<br /><em>sem ruído.</em>",
-        hero_lead: "Um livro-razão calmo e local para ciclos financeiros reais — acompanhando seu ritmo de gastos, faturas de cartão e fluxo de caixa de 12 meses, sem assinatura e sem vender seus dados.",
-        hero_download: "Baixar para Android, Linux e Windows",
-        hero_github: "Ver no GitHub",
+        hero_lead: "Feito para a forma como salários e cartões funcionam na vida real — ligando cada fatura à receita que realmente a paga, mostrando seu caixa livre sem sustos e projetando os próximos 12 meses direto no seu aparelho.",
+        hero_play: "Baixar na Google Play",
+        hero_download: "Linux, Windows e APK",
+        hero_github: "Código aberto no GitHub",
         meta_free: "Gratuito e privado",
-        meta_play: "Publicação na Google Play em preparação",
+        meta_sqlite: "SQLite local no seu aparelho",
+        meta_platforms: "Disponível na Google Play, Linux e Windows",
         spec1_k: "SQLite Local",
-        spec1_v: "Seus dados ficam no seu aparelho, com sincronização opcional via Google Drive entre celular e PC.",
-        spec2_k: "Ciclos Reais",
-        spec2_v: "Ciclo do pagamento, fechamento/vencimento, radar de limite e parcial de fatura em aberto.",
+        spec1_v: "Seus dados ficam com você — sem assinatura nem rastreamento — com backup opcional via Google Drive entre celular e PC.",
+        spec2_k: "Ciclos da Vida Real",
+        spec2_v: "Ciclo do seu pagamento, fechamento e vencimento dos cartões, faturas pagas vs. abertas e fluxo real até o próximo salário.",
         spec3_k: "Horizonte de 12 Meses",
-        spec3_v: "Visualize assinaturas, parcelas e simulações de replanejamento antes de comprar.",
+        spec3_v: "Veja quando parcelas terminam, quanto de folga será liberado e teste decisões antes de assumir o compromisso.",
         spec4_k: "Servidor MCP Nativo",
-        spec4_v: "Conecte Gemini CLI, Claude Desktop ou Cursor localmente via Stdio ou Streamable HTTP.",
-        ch1_title: "Saiba quanto realmente está livre para gastar hoje.",
-        ch1_body: "A maioria dos apps mostra só o saldo em conta e esconde faturas futuras. O Gyst une receitas reais, cartões, compromissos fixos e ritmo diário em um número honesto.",
-        ch1_l1_k: "Radar de Limite e Parcial de Fatura",
-        ch1_l1_v: "Veja limite comprometido antes do fechamento e mantenha a previsão fiel mesmo quando o banco atrasa lançamentos pendentes.",
+        spec4_v: "Conecte Gemini CLI, Claude Desktop ou Cursor direto ao seu banco local via Stdio ou Streamable HTTP.",
+        ch1_title: "Saiba quanto realmente está livre hoje.",
+        ch1_body: "Olhar só o saldo da conta engana quando ainda falta cair uma receita ou vencer uma fatura. O Gyst separa o que já entrou, o que falta entrar e o que já está pago para que cada número faça sentido na hora.",
+        ch1_l1_k: "Radar de Limite e Status Real das Faturas",
+        ch1_l1_v: "Acompanhe faturas abertas, fechadas, pagas e previstas junto do limite comprometido — mesmo quando o banco atrasa lançamentos.",
         ch1_l2_k: "Open Finance BYOK e Extratos Offline",
-        ch1_l2_v: "Conecte via Pluggy com suas próprias credenciais ou importe extratos CSV/OFX offline com proteção contra duplicatas.",
-        ch1_l3_k: "Explicações Contextuais \"?\"",
-        ch1_l3_v: "Toque em qualquer indicador para ver a conta feita com os seus números reais — sem economês.",
-        ch2_title: "Planeje 12 meses à frente e teste decisões antes de assumir.",
-        ch2_body: "Cada parcela, assinatura e despesa planejada projeta automaticamente no seu fluxo de caixa anual — com teto realista de gastos variáveis.",
+        ch1_l2_v: "Conecte seus bancos via Pluggy com suas próprias credenciais ou importe extratos CSV/OFX offline sem duplicatas.",
+        ch1_l3_k: "Contas Abertas no \"?\"",
+        ch1_l3_v: "Toque em qualquer número para ver a conta feita com os seus dados reais — em português claro, sem economês.",
+        ch2_title: "Enxergue 12 meses à frente e teste antes de decidir.",
+        ch2_body: "Cada parcela, assinatura, 13º, férias ou conta prevista cai no ciclo certo que vai pagá-la — junto de uma média do seu dia a dia que não se distorce com compras pontuais fora da curva.",
         ch2_l1_k: "Simulador de Replanejamento",
-        ch2_l1_v: "Teste um imprevisto em 1x–12x, um corte mensal ou uma renda extra sem alterar seus dados reais.",
+        ch2_l1_v: "Simule um imprevisto em 1x–12x, um corte mensal ou uma renda extra sem encostar nos seus lançamentos reais.",
         ch2_l2_k: "Projeção Fixa vs. Realista",
-        ch2_l2_v: "Alterne entre apenas compromissos fixos ou inclua sua média variável dos últimos 3 meses.",
-        ch2_l3_k: "Um App, Celular e Desktop",
-        ch2_l3_v: "Barra lateral retrátil e dashboard em 2 colunas no PC; controle rápido e offline no Android.",
-        ch3_title: "Deixe sua IA favorita ler e planejar com o Gyst — com segurança.",
-        ch3_body: "O Gyst inclui um servidor MCP (Model Context Protocol) nativo usando exatamente o mesmo motor do app. Conecte Gemini CLI, Claude Desktop ou Cursor ao seu banco local com modo somente leitura e dry-run.",
+        ch2_l2_v: "Alterne entre apenas compromissos confirmados ou inclua seu padrão variável dos últimos meses — já filtrando gastos extraordinários.",
+        ch2_l3_k: "Um Só App, no Celular e no PC",
+        ch2_l3_v: "Dashboard em 2 colunas com barra lateral retrátil no Linux e Windows; controle rápido na palma da mão no Android.",
+        ch3_title: "Use sua IA favorita — sem abrir mão da sua privacidade.",
+        ch3_body: "Converse com o Consultor integrado usando sua própria chave de API ou rode o servidor MCP nativo do Gyst no mesmo motor do app, com modo somente leitura e confirmação antes de qualquer escrita.",
         ch3_l1_k: "16 Ferramentas Financeiras Estruturadas",
-        ch3_l1_v: "Resumo mensal, despesas, cartões, previsão 12M, simulador de replanejamento e escrita protegida opcional.",
+        ch3_l1_v: "Resumo do ciclo, despesas, faturas, projeção 12M, simulador de replanejamento e criação confirmável.",
         ch3_l2_k: "Stdio Local ou Streamable HTTP",
-        ch3_l2_v: "Rode localmente via stdio ou exponha em HTTPS com token Bearer via Tailscale, Cloudflare ou Railway.",
-        dl_title: "Feito para todas as telas que você usa.",
-        dl_android: "Experiência offline completa com ícone temático Material You, Open Finance, detecção local e backup no Google Drive.",
+        ch3_l2_v: "Rode localmente via stdio ou acesse via HTTPS com token Bearer usando Tailscale, Cloudflare ou Railway.",
+        dl_title: "Pronto em todas as telas que você usa.",
+        dl_android_sub: "Google Play · APK direto",
+        dl_android: "App Android offline-first com ícone Material You, sincronização Open Finance, captura local de notificações e backup no Google Drive.",
+        dl_play_btn: "Google Play",
         dl_apk_btn: "Baixar APK",
-        dl_linux: "AppImage portátil compatível com Fedora, Ubuntu, Arch e openSUSE — pronto para Gear Lever.",
+        dl_linux: "AppImage portátil testado no Fedora, Ubuntu, Arch e openSUSE — pronto para instalar com Gear Lever.",
         dl_linux_btn: "Baixar AppImage",
-        dl_windows: "Instalador MSI nativo e versão portátil com dashboard em 2 colunas e sidebar retrátil.",
+        dl_windows: "Instalador MSI nativo e versão portátil com o painel completo em 2 colunas no desktop.",
         dl_win_btn: "Baixar MSI",
-        dl_mcp: "Pacote JVM pronto para conectar Gemini CLI, Claude Desktop, Cursor ou clientes remotos ao Gyst.",
+        dl_mcp: "Pacote JVM pronto para conectar Gemini CLI, Claude Desktop, Cursor ou clientes remotos ao seu Gyst.",
         dl_mcp_btn: "Baixar MCP ZIP",
         foot_privacy: "Política de Privacidade",
         foot_terms: "Termos de Uso",
-        foot_releases: "Versões"
+        foot_releases: "Versões",
+        foot_credit: "Feito de forma independente por Sam Luiz · Gyst"
       }
     };
 

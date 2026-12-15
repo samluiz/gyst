@@ -90,6 +90,7 @@ internal fun ResumoTab(
     val loggedIncome = summary?.loggedIncomeCents ?: 0L
     val actualReceived = loggedIncome
     val plannedIncome = summary?.plannedIncomeCents ?: 0L
+    val pendingIncome = summary?.pendingIncomeCents ?: 0L
     val explicitPlannedIncome = summary?.explicitPlannedIncomeCents
     val todayDate = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date }
     val activeCycleMonth = remember(todayDate, state.cycleConfig) { FinancialCycle.cycleMonthForDate(todayDate, state.cycleConfig) }
@@ -110,7 +111,7 @@ internal fun ResumoTab(
             CycleLifecycle.CLOSED -> v38.incomeActualLabel
             CycleLifecycle.FUTURE -> v38.incomePlannedLabel
             CycleLifecycle.ACTIVE ->
-                if (plannedIncome > 0L && actualReceived < plannedIncome) {
+                if (pendingIncome > 0L) {
                     v38.incomePlannedLabel
                 } else if (actualReceived > 0L) {
                     v38.incomeActualLabel
@@ -123,12 +124,12 @@ internal fun ResumoTab(
         when (lifecycle) {
             CycleLifecycle.ACTIVE ->
                 when {
-                    actualReceived == 0L && plannedIncome > 0L ->
+                    actualReceived == 0L && (plannedIncome > 0L || pendingIncome > 0L) ->
                         v38.incomeActivePendingZero to MaterialTheme.colorScheme.onSurfaceVariant
-                    actualReceived > 0L && plannedIncome > actualReceived ->
+                    actualReceived > 0L && pendingIncome > 0L ->
                         v38.incomeActivePartial
                             .replace("{received}", formatBrl(actualReceived))
-                            .replace("{missing}", formatBrl(plannedIncome - actualReceived)) to
+                            .replace("{missing}", formatBrl(pendingIncome)) to
                             MaterialTheme.colorScheme.primary
                     actualReceived > 0L && plannedIncome > 0L && actualReceived > plannedIncome ->
                         v38.incomeActiveExceeded
@@ -242,11 +243,22 @@ internal fun ResumoTab(
                             remaining = remaining,
                             incomeStatusPill = incomeStatusPill,
                             dailyPaceHint = dailyPaceHint,
+                            cashFlow = if (isActiveCycle) state.cycleCashFlow else null,
                             onAddPlannedIncome = { showAddPlannedIncomeDialog = true },
                             onHelpClick = {
                                 activeConceptHelp =
                                     FinancialConcept.PROJECTED_BALANCE to
-                                    formatProjectedBalanceLiveSummary(s, budget, expenses, billings, goalAllocation, remaining)
+                                    formatProjectedBalanceLiveSummary(
+                                        s = s,
+                                        incomeCents = budget,
+                                        expensesCents = expenses,
+                                        commitmentsCents = billings,
+                                        goalAllocationCents = goalAllocation,
+                                        remainingCents = remaining,
+                                        receivedIncomeCents = actualReceived,
+                                        pendingIncomeCents = pendingIncome,
+                                        cashFlow = if (isActiveCycle) state.cycleCashFlow else null,
+                                    )
                             },
                         )
                     }
@@ -350,34 +362,14 @@ internal fun ResumoTab(
                                 comparison = comparison,
                                 paceDay = if (isActiveCycle) elapsedCycleDays else null,
                                 onHelpClick = {
-                                    val isPt = s.languageCode.equals("pt", ignoreCase = true)
-                                    val live =
-                                        if (isActiveCycle) {
-                                            if (isPt) {
-                                                "Até o dia $elapsedCycleDays do ciclo: despesas ${formatSigned(
-                                                    comparison.spentDeltaCents,
-                                                )} e cobranças ${formatSigned(comparison.commitmentsDeltaCents)} vs. ciclo anterior."
-                                            } else {
-                                                "Through cycle day $elapsedCycleDays: expenses ${formatSigned(
-                                                    comparison.spentDeltaCents,
-                                                )} and bills ${formatSigned(comparison.commitmentsDeltaCents)} vs. previous cycle."
-                                            }
-                                        } else {
-                                            if (isPt) {
-                                                "Ciclo fechado: despesas ${formatSigned(
-                                                    comparison.spentDeltaCents,
-                                                )} e cobranças ${formatSigned(
-                                                    comparison.commitmentsDeltaCents,
-                                                )} vs. ${formatYearMonthHuman(comparison.previousMonth, s.languageCode)}."
-                                            } else {
-                                                "Closed cycle: expenses ${formatSigned(
-                                                    comparison.spentDeltaCents,
-                                                )} and bills ${formatSigned(
-                                                    comparison.commitmentsDeltaCents,
-                                                )} vs. ${formatYearMonthHuman(comparison.previousMonth, s.languageCode)}."
-                                            }
-                                        }
-                                    activeConceptHelp = FinancialConcept.MONTH_COMPARISON to live
+                                    activeConceptHelp =
+                                        FinancialConcept.MONTH_COMPARISON to
+                                        formatMonthComparisonLiveSummary(
+                                            s = s,
+                                            comparison = comparison,
+                                            isActiveCycle = isActiveCycle,
+                                            elapsedCycleDays = elapsedCycleDays,
+                                        )
                                 },
                             )
                         }
@@ -411,11 +403,22 @@ internal fun ResumoTab(
                         remaining = remaining,
                         incomeStatusPill = incomeStatusPill,
                         dailyPaceHint = dailyPaceHint,
+                        cashFlow = if (isActiveCycle) state.cycleCashFlow else null,
                         onAddPlannedIncome = { showAddPlannedIncomeDialog = true },
                         onHelpClick = {
                             activeConceptHelp =
                                 FinancialConcept.PROJECTED_BALANCE to
-                                formatProjectedBalanceLiveSummary(s, budget, expenses, billings, goalAllocation, remaining)
+                                formatProjectedBalanceLiveSummary(
+                                    s = s,
+                                    incomeCents = budget,
+                                    expensesCents = expenses,
+                                    commitmentsCents = billings,
+                                    goalAllocationCents = goalAllocation,
+                                    remainingCents = remaining,
+                                    receivedIncomeCents = actualReceived,
+                                    pendingIncomeCents = pendingIncome,
+                                    cashFlow = if (isActiveCycle) state.cycleCashFlow else null,
+                                )
                         },
                     )
                 }
@@ -505,34 +508,14 @@ internal fun ResumoTab(
                             comparison = comparison,
                             paceDay = if (isActiveCycle) elapsedCycleDays else null,
                             onHelpClick = {
-                                val isPt = s.languageCode.equals("pt", ignoreCase = true)
-                                val live =
-                                    if (isActiveCycle) {
-                                        if (isPt) {
-                                            "Até o dia $elapsedCycleDays do ciclo: despesas ${formatSigned(
-                                                comparison.spentDeltaCents,
-                                            )} e cobranças ${formatSigned(comparison.commitmentsDeltaCents)} vs. ciclo anterior."
-                                        } else {
-                                            "Through cycle day $elapsedCycleDays: expenses ${formatSigned(
-                                                comparison.spentDeltaCents,
-                                            )} and bills ${formatSigned(comparison.commitmentsDeltaCents)} vs. previous cycle."
-                                        }
-                                    } else {
-                                        if (isPt) {
-                                            "Ciclo fechado: despesas ${formatSigned(
-                                                comparison.spentDeltaCents,
-                                            )} e cobranças ${formatSigned(
-                                                comparison.commitmentsDeltaCents,
-                                            )} vs. ${formatYearMonthHuman(comparison.previousMonth, s.languageCode)}."
-                                        } else {
-                                            "Closed cycle: expenses ${formatSigned(
-                                                comparison.spentDeltaCents,
-                                            )} and bills ${formatSigned(
-                                                comparison.commitmentsDeltaCents,
-                                            )} vs. ${formatYearMonthHuman(comparison.previousMonth, s.languageCode)}."
-                                        }
-                                    }
-                                activeConceptHelp = FinancialConcept.MONTH_COMPARISON to live
+                                activeConceptHelp =
+                                    FinancialConcept.MONTH_COMPARISON to
+                                    formatMonthComparisonLiveSummary(
+                                        s = s,
+                                        comparison = comparison,
+                                        isActiveCycle = isActiveCycle,
+                                        elapsedCycleDays = elapsedCycleDays,
+                                    )
                             },
                         )
                     }
@@ -589,6 +572,7 @@ private fun EditorialPulseHero(
     remaining: Long,
     incomeStatusPill: Pair<String, Color>?,
     dailyPaceHint: String?,
+    cashFlow: com.samluiz.gyst.domain.usecase.CycleCashFlowSnapshot? = null,
     onAddPlannedIncome: () -> Unit,
     onHelpClick: (() -> Unit)? = null,
 ) {
@@ -628,7 +612,10 @@ private fun EditorialPulseHero(
                 HeroStatItem(label = s.v31.goalAllocationsLabel, value = formatBrl(goalAllocation))
             }
         }
-        if (incomeStatusPill != null || dailyPaceHint != null) {
+        val showProspectiveCash =
+            cashFlow != null &&
+                (cashFlow.pendingIncomeCents > 0L || cashFlow.remainingCashOutflowsCents > 0L)
+        if (incomeStatusPill != null || dailyPaceHint != null || showProspectiveCash) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -641,7 +628,39 @@ private fun EditorialPulseHero(
                         showDot = false,
                     )
                 }
+                if (showProspectiveCash) {
+                    StatusPill(
+                        label =
+                            s.v38.heroPendingOutflowPill.replace(
+                                "{amount}",
+                                formatBrl(cashFlow.remainingCashOutflowsCents),
+                            ),
+                        accentColor =
+                            if (cashFlow.remainingCashOutflowsCents == 0L) {
+                                palette.positive
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        showDot = false,
+                    )
+                }
             }
+        }
+        val realCash = cashFlow?.projectedRealCashCents
+        val bankBalance = cashFlow?.currentBankBalanceCents
+        if (showProspectiveCash && realCash != null && bankBalance != null) {
+            Text(
+                text =
+                    s.v38.heroRealCashSummary
+                        .replace("{cash}", formatBrl(realCash))
+                        .replace("{bank}", formatBrl(bankBalance))
+                        .replace("{inflow}", formatBrl(cashFlow.pendingIncomeCents))
+                        .replace("{outflow}", formatBrl(cashFlow.remainingCashOutflowsCents)),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -651,6 +670,8 @@ private fun HeroStatItem(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+    subtitle: String? = null,
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
@@ -663,10 +684,19 @@ private fun HeroStatItem(
         Text(
             text = value,
             style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = valueColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -1408,12 +1438,38 @@ private fun MonthComparisonSection(
     paceDay: Int? = null,
     onHelpClick: (() -> Unit)? = null,
 ) {
+    val palette = LocalGystPalette.current
     val subtitle =
         if (paceDay != null) {
             s.v31.paceComparedHint.replace("{day}", paceDay.toString())
         } else {
             "${s.comparedTo} ${formatYearMonthHuman(comparison.previousMonth, s.languageCode)}"
         }
+    val balanceLabel =
+        if (paceDay != null) s.v38.comparisonBalanceAtPaceLabel else s.v38.comparisonBalanceClosedLabel
+    val balanceColor =
+        when {
+            comparison.balanceAtPaceDeltaCents > 0L -> palette.positive
+            comparison.balanceAtPaceDeltaCents < 0L -> palette.negative
+            else -> MaterialTheme.colorScheme.onSurface
+        }
+    val spentColor =
+        when {
+            comparison.spentDeltaCents < 0L -> palette.positive
+            comparison.spentDeltaCents > 0L -> palette.negative
+            else -> MaterialTheme.colorScheme.onSurface
+        }
+    val commitmentsColor =
+        when {
+            comparison.commitmentsDeltaCents < 0L -> palette.positive
+            comparison.commitmentsDeltaCents > 0L -> palette.negative
+            else -> MaterialTheme.colorScheme.onSurface
+        }
+    val balanceSubtitle =
+        s.v38.comparisonValuesHint
+            .replace("{current}", formatBrl(comparison.currentBalanceAtPaceCents))
+            .replace("{previous}", formatBrl(comparison.previousBalanceAtPaceCents))
+
     EditorialSection(
         eyebrow = s.monthComparison,
         subtitle = subtitle,
@@ -1421,9 +1477,158 @@ private fun MonthComparisonSection(
         helpContentDescription = s.help.howItWorksA11y,
         showBottomRule = false,
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            HeroStatItem(label = s.expenses, value = formatSigned(comparison.spentDeltaCents), modifier = Modifier.weight(1f))
-            HeroStatItem(label = s.billings, value = formatSigned(comparison.commitmentsDeltaCents), modifier = Modifier.weight(1f))
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                HeroStatItem(
+                    label = balanceLabel,
+                    value = formatSigned(comparison.balanceAtPaceDeltaCents),
+                    valueColor = balanceColor,
+                    subtitle = balanceSubtitle,
+                    modifier = Modifier.weight(1f),
+                )
+                HeroStatItem(
+                    label = s.expenses,
+                    value = formatSigned(comparison.spentDeltaCents),
+                    valueColor = spentColor,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            val cardBillsDelta = comparison.cardBillsDeltaCents
+            val showSaved = comparison.savedDeltaCents != null || comparison.currentSavedCents > 0L
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (cardBillsDelta != null) {
+                    val billsColor =
+                        when {
+                            cardBillsDelta < 0L -> palette.positive
+                            cardBillsDelta > 0L -> palette.negative
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                    val billsSubtitle =
+                        s.v38.comparisonValuesHint
+                            .replace("{current}", formatBrl(comparison.currentCardBillsCents))
+                            .replace("{previous}", formatBrl(comparison.previousCardBillsCents))
+                    HeroStatItem(
+                        label = s.v38.comparisonCardBillsLabel,
+                        value = formatSigned(cardBillsDelta),
+                        valueColor = billsColor,
+                        subtitle = billsSubtitle,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    HeroStatItem(
+                        label = s.billings,
+                        value = formatSigned(comparison.commitmentsDeltaCents),
+                        valueColor = commitmentsColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (showSaved) {
+                    val savedDelta = comparison.savedDeltaCents
+                    val savedColor =
+                        when {
+                            savedDelta == null -> MaterialTheme.colorScheme.onSurface
+                            savedDelta > 0L -> palette.positive
+                            savedDelta < 0L -> palette.negative
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                    val savedValue =
+                        if (savedDelta != null) {
+                            formatSigned(savedDelta)
+                        } else {
+                            formatBrl(comparison.currentSavedCents)
+                        }
+                    val savedSubtitle =
+                        if (savedDelta != null && comparison.previousSavedCents != null) {
+                            s.v38.comparisonValuesHint
+                                .replace("{current}", formatBrl(comparison.currentSavedCents))
+                                .replace("{previous}", formatBrl(comparison.previousSavedCents))
+                        } else {
+                            s.v38.comparisonSavedBaselineNote
+                        }
+                    HeroStatItem(
+                        label = s.v38.comparisonSavedLabel,
+                        value = savedValue,
+                        valueColor = savedColor,
+                        subtitle = savedSubtitle,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else if (cardBillsDelta != null) {
+                    HeroStatItem(
+                        label = s.billings,
+                        value = formatSigned(comparison.commitmentsDeltaCents),
+                        valueColor = commitmentsColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Box(modifier = Modifier.weight(1f))
+                }
+            }
+            if (cardBillsDelta != null && showSaved) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    HeroStatItem(
+                        label = s.billings,
+                        value = formatSigned(comparison.commitmentsDeltaCents),
+                        valueColor = commitmentsColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(modifier = Modifier.weight(1f))
+                }
+            }
         }
     }
+}
+
+private fun formatMonthComparisonLiveSummary(
+    s: AppStrings,
+    comparison: com.samluiz.gyst.domain.model.MonthComparison,
+    isActiveCycle: Boolean,
+    elapsedCycleDays: Int,
+): String {
+    val isPt = s.languageCode.equals("pt", ignoreCase = true)
+    val prefix =
+        if (isActiveCycle) {
+            if (isPt) "Até o dia $elapsedCycleDays do ciclo" else "Through cycle day $elapsedCycleDays"
+        } else {
+            val prev = formatYearMonthHuman(comparison.previousMonth, s.languageCode)
+            if (isPt) "Ciclo fechado vs. $prev" else "Closed cycle vs. $prev"
+        }
+    val parts =
+        buildList {
+            val balDelta = formatSigned(comparison.balanceAtPaceDeltaCents)
+            val balCurr = formatBrl(comparison.currentBalanceAtPaceCents)
+            val balPrev = formatBrl(comparison.previousBalanceAtPaceCents)
+            add(
+                if (isPt) {
+                    "saldo $balDelta ($balCurr vs. $balPrev)"
+                } else {
+                    "balance $balDelta ($balCurr vs. $balPrev)"
+                },
+            )
+            add(
+                if (isPt) {
+                    "despesas ${formatSigned(comparison.spentDeltaCents)}"
+                } else {
+                    "expenses ${formatSigned(comparison.spentDeltaCents)}"
+                },
+            )
+            comparison.cardBillsDeltaCents?.let { delta ->
+                add(
+                    if (isPt) {
+                        "faturas ${formatSigned(delta)}"
+                    } else {
+                        "card bills ${formatSigned(delta)}"
+                    },
+                )
+            }
+            comparison.savedDeltaCents?.let { delta ->
+                add(
+                    if (isPt) {
+                        "guardado ${formatSigned(delta)}"
+                    } else {
+                        "saved ${formatSigned(delta)}"
+                    },
+                )
+            }
+        }
+    return "$prefix: ${parts.joinToString(" • ")}."
 }

@@ -101,8 +101,14 @@ class AdvisorVisualAuditTest {
             "{\"type\":\"add_planned_income\",\"name\":\"13º Salário\"," +
                 "\"amount\":4000.0,\"recurring_monthly\":false,\"expected_day\":20,\"start_month\":\"2026-12\"}"
         val advisorReply =
-            "Com o **13º salário de R$ 4.000,00** entrando em dezembro, sua folga projetada sobe para " +
-                "**R$ 10.455,88** — sem inflar janeiro, já que é uma receita pontual.\n\n" +
+            "<current_date today=\"2026-12-14\" cycle_status=\"active\" />\n" +
+                "Com o **13º salário de R$ 5.000,00** entrando em 18/12 e **R$ 0,00 a vencer**, " +
+                "seu caixa livre do ciclo fecha em **R$ 4.663,48**:\n\n" +
+                "| Indicador | Situação hoje | Após 13º (18/12) |\n" +
+                "| :--- | :--- | :--- |\n" +
+                "| **Renda do ciclo** | R$ 13.856,32 recebido | **R$ 18.856,32** (+R$ 5.000,00) |\n" +
+                "| **Faturas pagas** | R$ 7.179,52 (4 cartões) | **R$ 0,00 pendente** |\n" +
+                "| **Caixa real projetado** | Em conta + entradas − saídas | **R$ 7.820,48 livres** |\n\n" +
                 "Preparei o lançamento abaixo. Basta confirmar para incluir no seu Saldo Previsto:\n\n" +
                 "```gyst-action\n$actionJson\n```"
         val advisorStateWithChat =

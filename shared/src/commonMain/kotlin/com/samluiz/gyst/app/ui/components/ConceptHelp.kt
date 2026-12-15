@@ -167,17 +167,47 @@ internal fun formatProjectedBalanceLiveSummary(
     commitmentsCents: Long,
     goalAllocationCents: Long,
     remainingCents: Long,
+    receivedIncomeCents: Long = 0L,
+    pendingIncomeCents: Long = 0L,
+    cashFlow: com.samluiz.gyst.domain.usecase.CycleCashFlowSnapshot? = null,
 ): String {
     val isPt = s.languageCode.equals("pt", ignoreCase = true)
     val incomeLabel = if (isPt) "Receita" else "Income"
+    val incomeDetail =
+        if (receivedIncomeCents > 0L && pendingIncomeCents > 0L) {
+            val incStr = formatBrl(incomeCents)
+            val recStr = formatBrl(receivedIncomeCents)
+            val pendStr = formatBrl(pendingIncomeCents)
+            if (isPt) {
+                "$incomeLabel ($incStr = $recStr recebido + $pendStr a entrar)"
+            } else {
+                "$incomeLabel ($incStr = $recStr received + $pendStr expected)"
+            }
+        } else {
+            "$incomeLabel (${formatBrl(incomeCents)})"
+        }
     val goalsPart =
         if (goalAllocationCents > 0L) {
             " − ${s.v31.goalAllocationsLabel} (${formatBrl(goalAllocationCents)})"
         } else {
             ""
         }
-    return "$incomeLabel (${formatBrl(incomeCents)}) − ${s.expenses} (${formatBrl(expensesCents)})" +
-        " − ${s.billings} (${formatBrl(commitmentsCents)})$goalsPart = ${formatBrl(remainingCents)}"
+    val base =
+        "$incomeDetail − ${s.expenses} (${formatBrl(expensesCents)})" +
+            " − ${s.billings} (${formatBrl(commitmentsCents)})$goalsPart = ${formatBrl(remainingCents)}"
+    val realCash = cashFlow?.projectedRealCashCents
+    val bank = cashFlow?.currentBankBalanceCents
+    return if (realCash != null && bank != null) {
+        val realCashLine =
+            s.v38.heroRealCashSummary
+                .replace("{cash}", formatBrl(realCash))
+                .replace("{bank}", formatBrl(bank))
+                .replace("{inflow}", formatBrl(cashFlow.pendingIncomeCents))
+                .replace("{outflow}", formatBrl(cashFlow.remainingCashOutflowsCents))
+        "$base\n$realCashLine"
+    } else {
+        base
+    }
 }
 
 internal fun formatSpendingPaceLiveSummary(

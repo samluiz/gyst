@@ -83,6 +83,7 @@ import com.samluiz.gyst.domain.openfinance.MerchantCleaner
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityMetadata
 import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
+import com.samluiz.gyst.domain.usecase.FinancialAnalytics
 import com.samluiz.gyst.domain.usecase.OpenCardBillSummary
 import com.samluiz.gyst.presentation.BulkRecategorizePrompt
 import com.samluiz.gyst.presentation.MainState
@@ -505,11 +506,14 @@ internal fun DespesasTab(
                     )
                 }
                 ExpensesSection.RECEITAS -> {
-                    val pendingPlannedIncomes =
+                    val reconciledMap =
+                        remember(state.reconciledPlannedIncomes) {
+                            state.reconciledPlannedIncomes.associateBy { it.plannedIncome.id }
+                        }
+                    val matchingPlannedIncomes =
                         remember(state.plannedIncomes, state.currentMonth, normalizedQuery) {
                             state.plannedIncomes.filter { item ->
                                 item.appliesToMonth(state.currentMonth) &&
-                                    !item.isReceivedForMonth(state.currentMonth) &&
                                     (
                                         normalizedQuery.isEmpty() ||
                                             item.name.lowercase().contains(normalizedQuery) ||
@@ -517,11 +521,31 @@ internal fun DespesasTab(
                                     )
                             }
                         }
+                    val pendingPlannedIncomes =
+                        remember(matchingPlannedIncomes, reconciledMap, state.currentMonth) {
+                            matchingPlannedIncomes.filter { item ->
+                                val reconciled = reconciledMap[item.id]
+                                if (reconciled != null) {
+                                    !reconciled.isReceived
+                                } else {
+                                    !item.isReceivedForMonth(state.currentMonth)
+                                }
+                            }
+                        }
+                    val reconciledPlannedIncomes =
+                        remember(matchingPlannedIncomes, reconciledMap, state.currentMonth) {
+                            matchingPlannedIncomes.filter { item ->
+                                val reconciled = reconciledMap[item.id]
+                                reconciled?.isReceived == true || item.isReceivedForMonth(state.currentMonth)
+                            }
+                        }
                     IncomesSectionList(
                         s = s,
                         currentMonth = state.currentMonth,
+                        cycleConfig = state.cycleConfig,
                         incomes = filteredIncomes,
                         plannedIncomes = pendingPlannedIncomes,
+                        reconciledPlannedIncomes = reconciledPlannedIncomes,
                         summary = state.summary,
                         metadataFor = { id -> state.metadataFor(OpenFinanceEntityKind.INCOME, id) },
                         listState = incomesListState,
@@ -1321,8 +1345,10 @@ private fun ExpensesSectionList(
 private fun IncomesSectionList(
     s: AppStrings,
     currentMonth: YearMonth,
+    cycleConfig: com.samluiz.gyst.domain.model.FinancialCycleConfig,
     incomes: List<IncomeEntry>,
     plannedIncomes: List<PlannedIncome>,
+    reconciledPlannedIncomes: List<PlannedIncome> = emptyList(),
     summary: MonthlySummary?,
     metadataFor: (String) -> OpenFinanceEntityMetadata?,
     listState: LazyListState,
@@ -1341,8 +1367,10 @@ private fun IncomesSectionList(
             incomes.groupBy { it.receivedAt }
         }
     val groupedPlanned =
-        remember(plannedIncomes, currentMonth) {
-            plannedIncomes.groupBy { it.expectedDateForMonth(currentMonth) }
+        remember(plannedIncomes, currentMonth, cycleConfig) {
+            plannedIncomes.groupBy {
+                FinancialAnalytics.resolveExpectedDateInCycle(currentMonth, cycleConfig, it.expectedDay)
+            }
         }
     val allDates =
         remember(grouped, groupedPlanned) {
@@ -1357,9 +1385,13 @@ private fun IncomesSectionList(
     val receivedForStrip =
         summary?.loggedIncomeCents
             ?: incomes.filter { it.kind != IncomeKind.REFUND }.sumOf { it.amountCents }
+    val pendingForStrip = summary?.pendingIncomeCents ?: 0L
+    val cycleTotalForStrip = summary?.totalIncomeCents ?: (receivedForStrip + pendingForStrip)
     LazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
-        if (plannedForStrip > 0L) {
+        if (plannedForStrip > 0L || pendingForStrip > 0L) {
             item(key = "inc-planned-strip") {
+                val showReconciledStrip =
+                    summary?.cycleLifecycle == CycleLifecycle.ACTIVE && pendingForStrip > 0L
                 val delta = receivedForStrip - plannedForStrip
                 val deltaColor =
                     when {
@@ -1388,12 +1420,51 @@ private fun IncomesSectionList(
                         color = palette.positive,
                         fontWeight = FontWeight.Medium,
                     )
-                    Text(
-                        text = "${s.v38.incomesStripPlanned}: ${formatBrl(plannedForStrip)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    StatusPill(label = deltaLabel, accentColor = deltaColor, showDot = false)
+                    if (showReconciledStrip) {
+                        Text(
+                            text = "${s.v38.incomesStripPending}: +${formatBrl(pendingForStrip)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        StatusPill(
+                            label = "${s.v38.incomesStripCycleTotal}: ${formatBrl(cycleTotalForStrip)}",
+                            accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            showDot = false,
+                        )
+                    } else {
+                        Text(
+                            text = "${s.v38.incomesStripPlanned}: ${formatBrl(plannedForStrip)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        StatusPill(label = deltaLabel, accentColor = deltaColor, showDot = false)
+                    }
+                }
+                if (reconciledPlannedIncomes.isNotEmpty()) {
+                    FlowRow(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        reconciledPlannedIncomes.forEach { item ->
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { onEditPlannedIncome(item) },
+                            ) {
+                                StatusPill(
+                                    label = "${item.name} • ${s.v38.plannedIncomeReconciledTag}",
+                                    accentColor = palette.positive,
+                                    showDot = false,
+                                )
+                            }
+                        }
+                    }
                 }
                 HorizontalDivider(color = palette.hairline)
             }

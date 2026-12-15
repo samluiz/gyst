@@ -108,7 +108,10 @@ data class AdvisorCardBillContext(
     val closingDate: String?,
     val dueDate: String?,
     val isPaid: Boolean = false,
+    val isClosed: Boolean = false,
     val isPartial: Boolean = false,
+    val isProjected: Boolean = false,
+    val paidAmountCents: Long = 0L,
     val usedLimitCents: Long? = null,
     val creditLimitCents: Long? = null,
 )
@@ -121,6 +124,33 @@ data class AdvisorPlannedIncomeContext(
     val startYearMonth: YearMonth,
     val endYearMonth: YearMonth? = null,
     val receivedThisMonth: Boolean = false,
+    val receiptSource: String = "pending",
+    val expectedDateInCycle: String? = null,
+)
+
+data class AdvisorBankAccountContext(
+    val name: String,
+    val balanceCents: Long,
+    val status: String = "UPDATED",
+)
+
+data class AdvisorReceivedIncomeContext(
+    val description: String,
+    val receivedAt: String,
+    val amountCents: Long,
+    val kind: String,
+)
+
+data class AdvisorCashFlowContext(
+    val realizedCycleNetCents: Long,
+    val pendingIncomeCents: Long,
+    val pendingCommitmentsCents: Long,
+    val unpaidCardBillsCents: Long,
+    val remainingCashOutflowsCents: Long,
+    val currentBankBalanceCents: Long?,
+    val projectedRealCashCents: Long?,
+    val cardBillsTotalCents: Long,
+    val directExpensesCents: Long,
 )
 
 data class AdvisorPlannedExpenseContext(
@@ -169,6 +199,9 @@ data class AdvisorFinancialContext(
     val plannedIncomes: List<AdvisorPlannedIncomeContext> = emptyList(),
     val plannedExpenses: List<AdvisorPlannedExpenseContext> = emptyList(),
     val pendingBills: List<AdvisorPendingBillContext> = emptyList(),
+    val bankAccounts: List<AdvisorBankAccountContext> = emptyList(),
+    val receivedIncomes: List<AdvisorReceivedIncomeContext> = emptyList(),
+    val cycleCashFlow: AdvisorCashFlowContext? = null,
 )
 
 data class AdvisorState(

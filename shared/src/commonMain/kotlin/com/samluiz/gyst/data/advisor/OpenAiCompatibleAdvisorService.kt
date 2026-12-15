@@ -554,7 +554,25 @@ class OpenAiCompatibleAdvisorService(
                 setDatabaseFailure(failure)
                 return
             } ?: return
-        if (message.status !in setOf(ConversationMessageStatus.FAILED, ConversationMessageStatus.CANCELLED)) return
+        if (message.role != ConversationMessageRole.ASSISTANT) return
+        if (
+            message.status !in
+            setOf(
+                ConversationMessageStatus.COMPLETED,
+                ConversationMessageStatus.FAILED,
+                ConversationMessageStatus.CANCELLED,
+            )
+        ) {
+            return
+        }
+        if (message.attachmentMetadata == OPENING_OVERVIEW_METADATA) {
+            ensureOverview(
+                context = context,
+                languageCode = languageCode,
+                force = true,
+            )
+            return
+        }
         val config = mutableState.value.config
         mutableState.update { it.copy(isLoading = true, lastError = null) }
         var operationFailure: AdvisorFailure? = null

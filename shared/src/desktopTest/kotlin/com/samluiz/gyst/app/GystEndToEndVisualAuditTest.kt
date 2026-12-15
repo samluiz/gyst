@@ -71,7 +71,7 @@ class GystEndToEndVisualAuditTest {
                     tab = MainTab.SUMMARY,
                     themeMode = "obsidian_brass",
                     s = s,
-                    heightDp = 1520,
+                    heightDp = 1840,
                 ) {
                     ResumoTab(
                         s = s,
@@ -166,7 +166,7 @@ class GystEndToEndVisualAuditTest {
                     tab = MainTab.SUMMARY,
                     themeMode = "paper_editorial",
                     s = s,
-                    heightDp = 1520,
+                    heightDp = 1840,
                 ) {
                     ResumoTab(
                         s = s,

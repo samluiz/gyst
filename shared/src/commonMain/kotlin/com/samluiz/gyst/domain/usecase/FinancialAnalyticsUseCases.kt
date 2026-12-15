@@ -6,11 +6,14 @@ import com.samluiz.gyst.domain.model.CreditCard
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
+import com.samluiz.gyst.domain.model.IncomeEntry
+import com.samluiz.gyst.domain.model.IncomeKind
 import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.MonthComparison
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.PaymentScheduleItem
 import com.samluiz.gyst.domain.model.PlannedExpense
+import com.samluiz.gyst.domain.model.PlannedIncome
 import com.samluiz.gyst.domain.model.RecurrenceType
 import com.samluiz.gyst.domain.model.SavingsGoal
 import com.samluiz.gyst.domain.model.SavingsReserve
@@ -246,6 +249,53 @@ data class CategoryInstallmentSplit(
     val installmentCents: Long,
 )
 
+enum class PlannedIncomeReceiptSource {
+    PENDING,
+    MANUAL,
+    BANK_DEPOSIT,
+}
+
+data class ReconciledPlannedIncome(
+    val plannedIncome: PlannedIncome,
+    val expectedAmountCents: Long,
+    val expectedDateInCycle: LocalDate,
+    val source: PlannedIncomeReceiptSource,
+    val matchedIncomeId: String? = null,
+    val matchedAmountCents: Long? = null,
+) {
+    val isReceived: Boolean
+        get() = source != PlannedIncomeReceiptSource.PENDING
+}
+
+data class CycleIncomeReconciliation(
+    val items: List<ReconciledPlannedIncome>,
+    val loggedTotalCents: Long,
+    val loggedRecurringCents: Long,
+    val pendingPlannedCents: Long,
+    val pendingRecurringPlannedCents: Long,
+    val receivedPlannedCents: Long,
+    val totalPlannedCents: Long,
+    val effectiveActiveIncomeCents: Long,
+    val effectiveActiveNonRefundIncomeCents: Long,
+)
+
+/**
+ * Pure domain snapshot separating what has already happened in the cycle from what is still
+ * expected to arrive or be paid before the cycle closes — bridging cycle accounting and real
+ * checking-account cash flow without double-counting paid card bills.
+ */
+data class CycleCashFlowSnapshot(
+    val realizedCycleNetCents: Long,
+    val pendingIncomeCents: Long,
+    val pendingCommitmentsCents: Long,
+    val unpaidCardBillsCents: Long,
+    val remainingCashOutflowsCents: Long,
+    val currentBankBalanceCents: Long?,
+    val projectedRealCashCents: Long?,
+    val cardBillsTotalCents: Long,
+    val directExpensesCents: Long,
+)
+
 object FinancialAnalytics {
     private val INSTALLMENT_REGEX =
         Regex("(?:\\((\\d{1,2})/(\\d{1,2})\\)|(?:parc(?:ela)?\\.?\\s*)?\\b(\\d{1,2})/(\\d{1,2})\\b)", RegexOption.IGNORE_CASE)
@@ -325,6 +375,15 @@ object FinancialAnalytics {
         isActiveCycle: Boolean,
         currentCommitmentsCents: Long,
         previousCommitmentsCents: Long,
+        currentCycleIncomes: List<IncomeEntry> = emptyList(),
+        previousCycleIncomes: List<IncomeEntry> = emptyList(),
+        currentIncomeFallbackCents: Long = 0L,
+        previousIncomeFallbackCents: Long = 0L,
+        includeRefundsAsIncome: Boolean = true,
+        currentCardBillsCents: Long = 0L,
+        previousCardBillsCents: Long = 0L,
+        currentSavedCents: Long = 0L,
+        previousSavedCents: Long? = null,
     ): MonthComparison {
         val currentTotal =
             if (isActiveCycle) {
@@ -342,11 +401,318 @@ object FinancialAnalytics {
             } else {
                 previousCycleExpenses.sumOf { it.amountCents }
             }
+        val filteredCurrentIncomes =
+            currentCycleIncomes.filter { includeRefundsAsIncome || it.kind != IncomeKind.REFUND }
+        val filteredPreviousIncomes =
+            previousCycleIncomes.filter { includeRefundsAsIncome || it.kind != IncomeKind.REFUND }
+        val currentIncomeAtPace =
+            if (filteredCurrentIncomes.isNotEmpty()) {
+                if (isActiveCycle) {
+                    filteredCurrentIncomes
+                        .filter { ((it.receivedAt.toEpochDays() - currentCycleStart.toEpochDays()).toInt() + 1) <= elapsedCycleDays }
+                        .sumOf { it.amountCents }
+                } else {
+                    filteredCurrentIncomes.sumOf { it.amountCents }
+                }
+            } else {
+                currentIncomeFallbackCents
+            }
+        val previousIncomeAtPace =
+            if (filteredPreviousIncomes.isNotEmpty()) {
+                if (isActiveCycle) {
+                    filteredPreviousIncomes
+                        .filter { ((it.receivedAt.toEpochDays() - previousCycleStart.toEpochDays()).toInt() + 1) <= elapsedCycleDays }
+                        .sumOf { it.amountCents }
+                } else {
+                    filteredPreviousIncomes.sumOf { it.amountCents }
+                }
+            } else {
+                previousIncomeFallbackCents
+            }
+        val currentBalanceAtPace = currentIncomeAtPace - currentTotal
+        val previousBalanceAtPace = previousIncomeAtPace - previousTotal
+        val hasCardBills = currentCardBillsCents > 0L || previousCardBillsCents > 0L
         return MonthComparison(
             previousMonth = previousMonth,
             spentDeltaCents = currentTotal - previousTotal,
             commitmentsDeltaCents = currentCommitmentsCents - previousCommitmentsCents,
+            currentBalanceAtPaceCents = currentBalanceAtPace,
+            previousBalanceAtPaceCents = previousBalanceAtPace,
+            balanceAtPaceDeltaCents = currentBalanceAtPace - previousBalanceAtPace,
+            currentCardBillsCents = currentCardBillsCents,
+            previousCardBillsCents = previousCardBillsCents,
+            cardBillsDeltaCents = if (hasCardBills) currentCardBillsCents - previousCardBillsCents else null,
+            currentSavedCents = currentSavedCents,
+            previousSavedCents = previousSavedCents,
+            savedDeltaCents = previousSavedCents?.let { currentSavedCents - it },
         )
+    }
+
+    /**
+     * Resolves a planned income's [expectedDay] into the exact date falling inside the active
+     * financial cycle bounds for [yearMonth] (e.g., day 30 in a `penultimate_business_day` Dec 2026
+     * cycle `27 nov – 29 dez` resolves to `2026-11-30`, not `2026-12-30`).
+     */
+    fun resolveExpectedDateInCycle(
+        yearMonth: YearMonth,
+        cycleConfig: FinancialCycleConfig,
+        expectedDay: Int,
+    ): LocalDate {
+        val (cycleStart, cycleEnd) = FinancialCycle.bounds(yearMonth, cycleConfig)
+        return resolveDueDateInCycle(yearMonth, cycleStart, cycleEnd, expectedDay.coerceIn(1, 31))
+    }
+
+    /**
+     * Reconciles each active [PlannedIncome] applicable to [yearMonth] against real [cycleIncomes]
+     * (and manual `receivedYearMonths` marks) so already-received salaries are never double-counted
+     * and pending inflows (such as a 13th salary arriving later in the cycle) are preserved intact.
+     */
+    fun reconcilePlannedIncomes(
+        yearMonth: YearMonth,
+        cycleStart: LocalDate,
+        cycleEnd: LocalDate,
+        today: LocalDate,
+        plannedIncomes: List<PlannedIncome>,
+        cycleIncomes: List<IncomeEntry>,
+        includeRefundsAsIncome: Boolean = true,
+    ): CycleIncomeReconciliation {
+        val applicable = plannedIncomes.filter { it.appliesToMonth(yearMonth) }
+        val loggedTotal = cycleIncomes.sumOf { it.amountCents }
+        val loggedRecurring = cycleIncomes.filter { it.kind != IncomeKind.REFUND }.sumOf { it.amountCents }
+        val activeLogged = if (includeRefundsAsIncome) loggedTotal else loggedRecurring
+        val totalPlanned = applicable.sumOf { it.amountForMonth(yearMonth) }
+
+        if (applicable.isEmpty()) {
+            return CycleIncomeReconciliation(
+                items = emptyList(),
+                loggedTotalCents = loggedTotal,
+                loggedRecurringCents = loggedRecurring,
+                pendingPlannedCents = 0L,
+                pendingRecurringPlannedCents = 0L,
+                receivedPlannedCents = 0L,
+                totalPlannedCents = 0L,
+                effectiveActiveIncomeCents = activeLogged,
+                effectiveActiveNonRefundIncomeCents = loggedRecurring,
+            )
+        }
+
+        val nonRefundEntries = cycleIncomes.filter { it.kind != IncomeKind.REFUND && it.amountCents > 0L }
+        val consumedIds = mutableSetOf<String>()
+        val resultsById = mutableMapOf<String, ReconciledPlannedIncome>()
+
+        // Pass 1: honor explicit manual receipt marks and consume any matching real deposit so
+        // it cannot accidentally satisfy another still-pending planned income.
+        applicable
+            .filter { it.isReceivedForMonth(yearMonth) }
+            .sortedByDescending { it.amountForMonth(yearMonth) }
+            .forEach { item ->
+                val expected = item.amountForMonth(yearMonth)
+                val expectedDate = resolveDueDateInCycle(yearMonth, cycleStart, cycleEnd, item.expectedDay)
+                val bestDeposit =
+                    findBestMatchingDeposit(
+                        item = item,
+                        expectedAmountCents = expected,
+                        expectedDateInCycle = expectedDate,
+                        candidates = nonRefundEntries.filter { it.id !in consumedIds },
+                        allowLooseManualMatch = true,
+                    )
+                if (bestDeposit != null) {
+                    consumedIds += bestDeposit.id
+                }
+                resultsById[item.id] =
+                    ReconciledPlannedIncome(
+                        plannedIncome = item,
+                        expectedAmountCents = expected,
+                        expectedDateInCycle = expectedDate,
+                        source = PlannedIncomeReceiptSource.MANUAL,
+                        matchedIncomeId = bestDeposit?.id,
+                        matchedAmountCents = bestDeposit?.amountCents,
+                    )
+            }
+
+        // Pass 2: auto-match remaining planned incomes against unmatched non-refund deposits.
+        applicable
+            .filterNot { it.id in resultsById }
+            .sortedByDescending { it.amountForMonth(yearMonth) }
+            .forEach { item ->
+                val expected = item.amountForMonth(yearMonth)
+                val expectedDate = resolveDueDateInCycle(yearMonth, cycleStart, cycleEnd, item.expectedDay)
+                val available = nonRefundEntries.filter { it.id !in consumedIds }
+                val singleMatch =
+                    findBestMatchingDeposit(
+                        item = item,
+                        expectedAmountCents = expected,
+                        expectedDateInCycle = expectedDate,
+                        candidates = available,
+                        allowLooseManualMatch = false,
+                    )
+                if (singleMatch != null) {
+                    consumedIds += singleMatch.id
+                    resultsById[item.id] =
+                        ReconciledPlannedIncome(
+                            plannedIncome = item,
+                            expectedAmountCents = expected,
+                            expectedDateInCycle = expectedDate,
+                            source = PlannedIncomeReceiptSource.BANK_DEPOSIT,
+                            matchedIncomeId = singleMatch.id,
+                            matchedAmountCents = singleMatch.amountCents,
+                        )
+                } else {
+                    // Split-payroll fallback (e.g. adiantamento + saldo both within this cycle):
+                    // only applies to recurring planned incomes whose expected date already passed.
+                    val splitWindowEnd = expectedDate.plus(DatePeriod(days = 5))
+                    val splitDeposits =
+                        if (item.recurringMonthly && expectedDate <= today) {
+                            available.filter { it.receivedAt <= splitWindowEnd }
+                        } else {
+                            emptyList()
+                        }
+                    val splitSum = splitDeposits.sumOf { it.amountCents }
+                    val splitMatches =
+                        splitDeposits.size >= 2 &&
+                            splitSum >= (expected * 85L) / 100L &&
+                            splitSum <= (expected * 135L) / 100L
+                    if (splitMatches) {
+                        splitDeposits.forEach { consumedIds += it.id }
+                        resultsById[item.id] =
+                            ReconciledPlannedIncome(
+                                plannedIncome = item,
+                                expectedAmountCents = expected,
+                                expectedDateInCycle = expectedDate,
+                                source = PlannedIncomeReceiptSource.BANK_DEPOSIT,
+                                matchedIncomeId = splitDeposits.maxByOrNull { it.amountCents }?.id,
+                                matchedAmountCents = splitSum,
+                            )
+                    } else {
+                        resultsById[item.id] =
+                            ReconciledPlannedIncome(
+                                plannedIncome = item,
+                                expectedAmountCents = expected,
+                                expectedDateInCycle = expectedDate,
+                                source = PlannedIncomeReceiptSource.PENDING,
+                            )
+                    }
+                }
+            }
+
+        val orderedItems = applicable.mapNotNull { resultsById[it.id] }
+        val pendingPlanned = orderedItems.filter { !it.isReceived }.sumOf { it.expectedAmountCents }
+        val pendingRecurring =
+            orderedItems.filter { !it.isReceived && it.plannedIncome.recurringMonthly }.sumOf { it.expectedAmountCents }
+        val receivedPlanned = orderedItems.filter { it.isReceived }.sumOf { it.expectedAmountCents }
+        val manualUnmatchedFloor =
+            orderedItems
+                .filter { it.source == PlannedIncomeReceiptSource.MANUAL && it.matchedIncomeId == null }
+                .sumOf { it.expectedAmountCents }
+        val effectiveBase = maxOf(activeLogged, manualUnmatchedFloor)
+        val effectiveNonRefundBase = maxOf(loggedRecurring, manualUnmatchedFloor)
+
+        return CycleIncomeReconciliation(
+            items = orderedItems,
+            loggedTotalCents = loggedTotal,
+            loggedRecurringCents = loggedRecurring,
+            pendingPlannedCents = pendingPlanned,
+            pendingRecurringPlannedCents = pendingRecurring,
+            receivedPlannedCents = receivedPlanned,
+            totalPlannedCents = totalPlanned,
+            effectiveActiveIncomeCents = effectiveBase + pendingPlanned,
+            effectiveActiveNonRefundIncomeCents = effectiveNonRefundBase + pendingPlanned,
+        )
+    }
+
+    /**
+     * Computes a transparent cash-flow snapshot for a cycle: realized cycle net, still-pending
+     * incomes/outflows, unpaid credit card bills (which remain in checking until paid), and real
+     * projected cash (`bankBalance + pendingIncome - unpaidCardBills - pendingCommitments`).
+     */
+    fun computeCycleCashFlowSnapshot(
+        receivedIncomeCents: Long,
+        recordedExpensesCents: Long,
+        pendingIncomeCents: Long,
+        pendingCommitmentsCents: Long,
+        openCardBills: List<OpenCardBillSummary>,
+        cycleExpenses: List<Expense>,
+        bankAccountBalances: List<BankAccountBalanceSummary>,
+    ): CycleCashFlowSnapshot {
+        val safePendingIncome = pendingIncomeCents.coerceAtLeast(0L)
+        val safePendingCommitments = pendingCommitmentsCents.coerceAtLeast(0L)
+        val unpaidCardBillsCents =
+            openCardBills
+                .filter { !it.isPaid && !it.isProjected }
+                .sumOf { bill ->
+                    val rawBill = bill.openBillAmountCents ?: bill.cycleSpendCents
+                    (rawBill - bill.paidAmountCents).coerceAtLeast(0L)
+                }
+        val remainingCashOutflows = unpaidCardBillsCents + safePendingCommitments
+        val bankTotal = bankAccountBalances.takeIf { it.isNotEmpty() }?.sumOf { it.balanceCents }
+        val projectedRealCash = bankTotal?.let { it + safePendingIncome - remainingCashOutflows }
+        val cardBillsTotal = openCardBills.sumOf { it.displayAmountCents }
+        val creditExpensesInCycle =
+            cycleExpenses
+                .filter { it.paymentMethod == PaymentMethod.CREDIT }
+                .sumOf { it.amountCents }
+        val directExpenses = (recordedExpensesCents - creditExpensesInCycle).coerceAtLeast(0L)
+
+        return CycleCashFlowSnapshot(
+            realizedCycleNetCents = receivedIncomeCents - recordedExpensesCents,
+            pendingIncomeCents = safePendingIncome,
+            pendingCommitmentsCents = safePendingCommitments,
+            unpaidCardBillsCents = unpaidCardBillsCents,
+            remainingCashOutflowsCents = remainingCashOutflows,
+            currentBankBalanceCents = bankTotal,
+            projectedRealCashCents = projectedRealCash,
+            cardBillsTotalCents = cardBillsTotal,
+            directExpensesCents = directExpenses,
+        )
+    }
+
+    private fun findBestMatchingDeposit(
+        item: PlannedIncome,
+        expectedAmountCents: Long,
+        expectedDateInCycle: LocalDate,
+        candidates: List<IncomeEntry>,
+        allowLooseManualMatch: Boolean,
+    ): IncomeEntry? {
+        if (candidates.isEmpty() || expectedAmountCents <= 0L) return null
+        val itemNorm = normalizeTransactionText(item.name)
+        val itemTokens = itemNorm.split(' ').filter { it.length >= 3 && it !in GENERIC_INCOME_TOKENS }.toSet()
+        val itemIsSalary = SALARY_KEYWORDS.any { itemNorm.contains(it) }
+        val itemIs13th = THIRTEENTH_KEYWORDS.any { itemNorm.contains(it) }
+
+        return candidates
+            .mapNotNull { entry ->
+                val entryNorm = normalizeTransactionText(entry.description)
+                val entryTokens = entryNorm.split(' ').filter { it.length >= 3 && it !in GENERIC_INCOME_TOKENS }.toSet()
+                val directNameHit =
+                    (itemNorm.length >= 4 && entryNorm.length >= 4 && (entryNorm.contains(itemNorm) || itemNorm.contains(entryNorm))) ||
+                        (itemTokens.isNotEmpty() && itemTokens.any { it in entryTokens })
+                val salaryHit = itemIsSalary && SALARY_KEYWORDS.any { entryNorm.contains(it) }
+                val thirteenthHit = itemIs13th && THIRTEENTH_KEYWORDS.any { entryNorm.contains(it) }
+                val nameAffinity = directNameHit || salaryHit || thirteenthHit
+                val diff = abs(entry.amountCents - expectedAmountCents)
+                val dayDelta = abs((entry.receivedAt.toEpochDays() - expectedDateInCycle.toEpochDays()).toInt())
+
+                val strongTol = maxOf(50_000L, (expectedAmountCents * 20L) / 100L)
+                val nameTol = maxOf(50_000L, (expectedAmountCents * 35L) / 100L)
+                val looseTol = maxOf(50_000L, (expectedAmountCents * 30L) / 100L)
+
+                val eligible =
+                    when {
+                        nameAffinity && diff <= nameTol -> true
+                        diff <= strongTol && (item.recurringMonthly || dayDelta <= 10) -> true
+                        allowLooseManualMatch && diff <= looseTol -> true
+                        else -> false
+                    }
+                if (!eligible) return@mapNotNull null
+
+                val score =
+                    (if (nameAffinity) 1_000_000L else 0L) -
+                        (diff / 100L) -
+                        (dayDelta.toLong() * 25L)
+                entry to score
+            }
+            .maxByOrNull { it.second }
+            ?.first
     }
 
     fun computeDailyBurnSeries(
@@ -1399,17 +1765,69 @@ object FinancialAnalytics {
         if (discretionary.size < MIN_CYCLE_ITEMS_FOR_OUTLIER_FILTER) {
             return discretionary.sumOf { it.amountCents }
         }
-        val sortedAmounts = discretionary.map { it.amountCents }.sorted()
-        val medianTx = sortedAmounts[sortedAmounts.size / 2].coerceAtLeast(1L)
+
+        // Collapse split PIX / bank transfer bursts (e.g. PIX daily-limit legs when buying a car)
+        // into single logical purchases BEFORE computing medianTx so split legs cannot skew the median.
+        val groupedIds = mutableSetOf<String>()
+        val logicalUnits = mutableListOf<List<Expense>>()
+        val largeTransfers =
+            discretionary.filter { exp ->
+                exp.amountCents >= SPLIT_TRANSFER_LEG_MIN_CENTS &&
+                    (exp.paymentMethod == PaymentMethod.PIX || exp.paymentMethod == PaymentMethod.TRANSFER)
+            }
+        // Group 1: same-day large PIX/transfer burst (e.g. 7x R$ 5.000 on car purchase day)
+        largeTransfers
+            .groupBy { it.occurredAt }
+            .values
+            .forEach { sameDayGroup ->
+                if (sameDayGroup.size >= 2) {
+                    logicalUnits += sameDayGroup
+                    sameDayGroup.forEach { groupedIds += it.id }
+                }
+            }
+        // Group 2: same normalized counterparty/description across nearby days (e.g. 2-5 days PIX limit)
+        largeTransfers
+            .filter { it.id !in groupedIds }
+            .groupBy { normalizeTransactionText(it.displayDescription().orEmpty()) }
+            .forEach { (normKey, group) ->
+                if (normKey.length >= 5 && normKey !in GENERIC_NON_RECURRING_DESCRIPTIONS && group.size >= 2) {
+                    val sorted = group.sortedBy { it.occurredAt }
+                    val spanDays = (sorted.last().occurredAt.toEpochDays() - sorted.first().occurredAt.toEpochDays()).toInt()
+                    if (spanDays <= 5) {
+                        logicalUnits += sorted
+                        sorted.forEach { groupedIds += it.id }
+                    }
+                }
+            }
+        discretionary
+            .filterNot { it.id in groupedIds }
+            .forEach { logicalUnits += listOf(it) }
+
+        if (logicalUnits.size < MIN_CYCLE_ITEMS_FOR_OUTLIER_FILTER) {
+            return discretionary.sumOf { it.amountCents }
+        }
+
+        val unitTotals = logicalUnits.map { unit -> unit.sumOf { it.amountCents } }
+        val sortedTotals = unitTotals.sorted()
+        val medianTx = sortedTotals[sortedTotals.size / 2].coerceAtLeast(1L)
         val outlierCutoff = maxOf(EXTRAORDINARY_OUTLIER_FLOOR_CENTS, medianTx * EXTRAORDINARY_OUTLIER_MULTIPLIER)
-        return discretionary
-            .filter { it.amountCents < outlierCutoff }
-            .sumOf { it.amountCents }
+
+        return unitTotals
+            .filter { it < outlierCutoff }
+            .sum()
     }
 
-    private const val MIN_CYCLE_ITEMS_FOR_OUTLIER_FILTER = 8
+    private const val MIN_CYCLE_ITEMS_FOR_OUTLIER_FILTER = 3
     private const val EXTRAORDINARY_OUTLIER_FLOOR_CENTS = 500_000L
     private const val EXTRAORDINARY_OUTLIER_MULTIPLIER = 15L
+    private const val SPLIT_TRANSFER_LEG_MIN_CENTS = 100_000L
+
+    private val SALARY_KEYWORDS =
+        setOf("salario", "pagamento", "remuneracao", "provento", "folha", "holerite", "vencimento")
+    private val THIRTEENTH_KEYWORDS =
+        setOf("13", "decimo terceiro", "gratificacao natalina")
+    private val GENERIC_INCOME_TOKENS =
+        setOf("pix", "ted", "doc", "transferencia", "recebida", "recebido", "credito", "conta", "valor", "para", "pelo")
 
     private val GENERIC_COMMITMENT_TOKENS =
         setOf(

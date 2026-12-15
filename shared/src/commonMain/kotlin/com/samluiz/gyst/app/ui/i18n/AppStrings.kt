@@ -400,6 +400,18 @@ data class UiV38Strings(
     val advisorErrorNetwork: String,
     val advisorErrorInvalidResponse: String,
     val advisorErrorUnsupported: String,
+    val heroPendingInflowPill: String,
+    val heroPendingOutflowPill: String,
+    val heroRealCashSummary: String,
+    val incomesStripPending: String,
+    val incomesStripCycleTotal: String,
+    val plannedIncomeReconciledTag: String,
+    val comparisonBalanceAtPaceLabel: String,
+    val comparisonBalanceClosedLabel: String,
+    val comparisonCardBillsLabel: String,
+    val comparisonSavedLabel: String,
+    val comparisonSavedBaselineNote: String,
+    val comparisonValuesHint: String,
 )
 
 @Immutable
@@ -2300,6 +2312,18 @@ private val ptBr =
                 advisorErrorUnsupported =
                     "Este modelo não suporta o recurso solicitado (ex.: streaming ou visão). " +
                         "Troque nas configurações.",
+                heroPendingInflowPill = "Falta entrar: +{amount}",
+                heroPendingOutflowPill = "Falta pagar: {amount}",
+                heroRealCashSummary = "Caixa real até fim do ciclo: {cash} (em conta {bank} + {inflow} − {outflow})",
+                incomesStripPending = "A entrar",
+                incomesStripCycleTotal = "Total do ciclo",
+                plannedIncomeReconciledTag = "Conciliado",
+                comparisonBalanceAtPaceLabel = "Saldo nesta altura",
+                comparisonBalanceClosedLabel = "Saldo do ciclo",
+                comparisonCardBillsLabel = "Faturas",
+                comparisonSavedLabel = "Dinheiro guardado",
+                comparisonSavedBaselineNote = "1º ciclo medido",
+                comparisonValuesHint = "{current} vs. {previous}",
             ),
         help =
             ConceptHelpStrings(
@@ -3407,6 +3431,18 @@ private val enUs =
                 advisorErrorNetwork = "Could not reach the AI provider. Check your internet connection and try again.",
                 advisorErrorInvalidResponse = "Unexpected provider response for this model. Try another model.",
                 advisorErrorUnsupported = "This model does not support the requested capability (e.g. streaming or vision).",
+                heroPendingInflowPill = "Expected in: +{amount}",
+                heroPendingOutflowPill = "Due to pay: {amount}",
+                heroRealCashSummary = "Projected real cash: {cash} (in bank {bank} + {inflow} − {outflow})",
+                incomesStripPending = "Expected",
+                incomesStripCycleTotal = "Cycle total",
+                plannedIncomeReconciledTag = "Reconciled",
+                comparisonBalanceAtPaceLabel = "Balance at this point",
+                comparisonBalanceClosedLabel = "Cycle balance",
+                comparisonCardBillsLabel = "Card bills",
+                comparisonSavedLabel = "Saved money",
+                comparisonSavedBaselineNote = "Tracking started",
+                comparisonValuesHint = "{current} vs. {previous}",
             ),
         mcp = enMcpGuideStrings,
         help =

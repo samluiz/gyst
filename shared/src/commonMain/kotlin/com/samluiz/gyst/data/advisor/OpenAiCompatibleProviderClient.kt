@@ -44,9 +44,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
-private const val DEFAULT_REQUEST_TIMEOUT_MILLIS = 90_000L
+private const val DEFAULT_REQUEST_TIMEOUT_MILLIS = 150_000L
 private const val DEFAULT_CONNECT_TIMEOUT_MILLIS = 15_000L
-private const val DEFAULT_SOCKET_TIMEOUT_MILLIS = 30_000L
+private const val DEFAULT_SOCKET_TIMEOUT_MILLIS = 60_000L
 
 class OpenAiCompatibleProviderClient(
     providedClient: HttpClient? = null,

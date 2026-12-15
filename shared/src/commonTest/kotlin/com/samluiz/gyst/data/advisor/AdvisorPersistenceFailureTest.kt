@@ -154,6 +154,40 @@ class AdvisorPersistenceFailureTest {
             assertEquals(1, repository.messages(checkNotNull(service.state.value.selectedConversationId)).size)
         }
 
+    @Test
+    fun retryMessageRegeneratesCompletedAssistantResponse() =
+        runTest {
+            val repository = FakeConversationRepository()
+            var calls = 0
+            val provider =
+                ScriptedTextProvider(
+                    response = AiProviderResponse("First truncated reply"),
+                    onRequest = {
+                        calls++
+                        if (calls == 1) {
+                            AiProviderResponse("First truncated reply")
+                        } else {
+                            AiProviderResponse("Second complete and regenerated reply.")
+                        }
+                    },
+                )
+            val service = configuredService(repository, provider)
+            val conversationId = service.createConversation()
+            service.ask("O que resta pagar no mês?", financialContext(), "pt")
+            val completedAssistant = repository.messages(conversationId).last()
+            assertEquals(ConversationMessageStatus.COMPLETED, completedAssistant.status)
+            assertEquals("First truncated reply", completedAssistant.content)
+
+            service.retryMessage(completedAssistant.id, financialContext(), "pt")
+
+            assertEquals(2, calls)
+            val regenerated = repository.messages(conversationId).last()
+            assertEquals(completedAssistant.id, regenerated.id)
+            assertEquals(ConversationMessageStatus.COMPLETED, regenerated.status)
+            assertEquals(1L, regenerated.retryCount)
+            assertEquals("Second complete and regenerated reply.", regenerated.content)
+        }
+
     private suspend fun configuredService(
         repository: ConversationRepository,
         provider: AiProviderClient,

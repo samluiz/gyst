@@ -97,11 +97,16 @@ internal object AdvisorPromptBuilder {
                 val status =
                     when {
                         bill.isPaid -> "paid"
+                        bill.isClosed -> "closed"
                         bill.isPartial -> "partial"
+                        bill.isProjected -> "projected"
                         else -> "open"
                     }
                 val limitAttrs =
                     buildString {
+                        if (bill.paidAmountCents > 0L) {
+                            append(" paid_amount=\"${formatMoney(bill.paidAmountCents, locale)}\"")
+                        }
                         bill.usedLimitCents?.let { append(" used_limit=\"${formatMoney(it, locale)}\"") }
                         bill.creditLimitCents?.let { append(" credit_limit=\"${formatMoney(it, locale)}\"") }
                     }
@@ -116,9 +121,21 @@ internal object AdvisorPromptBuilder {
             context.plannedIncomes.joinToString("\n") { item ->
                 val kind = if (item.recurringMonthly) "fixed_monthly" else "one_time"
                 val endAttr = item.endYearMonth?.let { " ends=\"${formatMonth(it, locale)}\"" }.orEmpty()
+                val cycleDateAttr = item.expectedDateInCycle?.let { " expected_date=\"$it\"" }.orEmpty()
                 "    <planned_income name=\"${xmlEscape(item.name)}\" kind=\"$kind\" " +
-                    "amount=\"${formatMoney(item.amountCents, locale)}\" expected_day=\"${item.expectedDay}\" " +
-                    "received_this_month=\"${item.receivedThisMonth}\"$endAttr />"
+                    "amount=\"${formatMoney(item.amountCents, locale)}\" expected_day=\"${item.expectedDay}\"$cycleDateAttr " +
+                    "received_this_month=\"${item.receivedThisMonth}\" reconciled_by=\"${item.receiptSource}\"$endAttr />"
+            }.ifBlank { "    <none />" }
+        val receivedIncomesXml =
+            context.receivedIncomes.joinToString("\n") { inc ->
+                "    <income description=\"${xmlEscape(inc.description)}\" date=\"${inc.receivedAt}\" " +
+                    "amount=\"${formatMoney(inc.amountCents, locale)}\" kind=\"${inc.kind}\" />"
+            }.ifBlank { "    <none />" }
+        val bankAccountsTotalCents = context.bankAccounts.sumOf { it.balanceCents }
+        val bankAccountsXml =
+            context.bankAccounts.joinToString("\n") { acc ->
+                "    <account name=\"${xmlEscape(acc.name)}\" balance=\"${formatMoney(acc.balanceCents, locale)}\" " +
+                    "status=\"${xmlEscape(acc.status)}\" />"
             }.ifBlank { "    <none />" }
         val plannedExpensesXml =
             context.plannedExpenses.joinToString("\n") { item ->
@@ -135,9 +152,19 @@ internal object AdvisorPromptBuilder {
             }.ifBlank { "    <none />" }
         val comparison =
             context.previousMonthComparison?.let { previous ->
-                "  <previous_month date=\"${formatMonth(previous.previousMonth, locale)}\" " +
-                    "expense_change=\"${formatSignedMoney(previous.spentDeltaCents, locale)}\" " +
-                    "commitment_change=\"${formatSignedMoney(previous.commitmentsDeltaCents, locale)}\" />"
+                buildString {
+                    append("  <previous_month date=\"").append(formatMonth(previous.previousMonth, locale))
+                    append("\" expense_change=\"").append(formatSignedMoney(previous.spentDeltaCents, locale))
+                    append("\" commitment_change=\"").append(formatSignedMoney(previous.commitmentsDeltaCents, locale))
+                    append("\" balance_at_pace_change=\"").append(formatSignedMoney(previous.balanceAtPaceDeltaCents, locale))
+                    previous.cardBillsDeltaCents?.let {
+                        append("\" card_bills_change=\"").append(formatSignedMoney(it, locale))
+                    }
+                    previous.savedDeltaCents?.let {
+                        append("\" saved_change=\"").append(formatSignedMoney(it, locale))
+                    }
+                    append("\" />")
+                }
             } ?: "  <previous_month unavailable=\"true\" />"
         val assessment = if (context.recordedMonthCount < 3) "preliminary" else "established"
         return buildString {
@@ -176,7 +203,28 @@ internal object AdvisorPromptBuilder {
             append("\" total_outflow=\"").append(formatMoney(totalOutflow, locale))
             append("\" available=\"").append(formatMoney(summary?.remainingTotalCents ?: 0L, locale))
             append("\" available_share_of_income=\"").append(availableShare).appendLine("\" />")
+            context.cycleCashFlow?.let { cf ->
+                append("  <cycle_cash_flow realized_cycle_net=\"").append(formatMoney(cf.realizedCycleNetCents, locale))
+                append("\" pending_income=\"").append(formatMoney(cf.pendingIncomeCents, locale))
+                append("\" pending_commitments=\"").append(formatMoney(cf.pendingCommitmentsCents, locale))
+                append("\" unpaid_card_bills=\"").append(formatMoney(cf.unpaidCardBillsCents, locale))
+                append("\" remaining_cash_outflows=\"").append(formatMoney(cf.remainingCashOutflowsCents, locale))
+                append("\" card_bills_in_cycle=\"").append(formatMoney(cf.cardBillsTotalCents, locale))
+                append("\" direct_expenses_in_cycle=\"").append(formatMoney(cf.directExpensesCents, locale))
+                cf.currentBankBalanceCents?.let {
+                    append("\" current_bank_balance=\"").append(formatMoney(it, locale))
+                }
+                cf.projectedRealCashCents?.let {
+                    append("\" projected_real_cash=\"").append(formatMoney(it, locale))
+                }
+                appendLine("\" />")
+            }
             appendLine(comparison)
+            if (context.bankAccounts.isNotEmpty()) {
+                append("  <bank_accounts total=\"").append(formatMoney(bankAccountsTotalCents, locale)).appendLine("\">")
+                appendLine(bankAccountsXml)
+                appendLine("  </bank_accounts>")
+            }
             append("  <portfolio active_subscriptions=\"").append(context.activeSubscriptions)
             append("\" active_installments=\"").append(context.activeInstallments)
             append("\" next_freed_cash_month=\"")
@@ -207,6 +255,9 @@ internal object AdvisorPromptBuilder {
             appendLine("  <planned_incomes>")
             appendLine(plannedIncomesXml)
             appendLine("  </planned_incomes>")
+            appendLine("  <received_incomes>")
+            appendLine(receivedIncomesXml)
+            appendLine("  </received_incomes>")
             appendLine("  <planned_expenses>")
             appendLine(plannedExpensesXml)
             appendLine("  </planned_expenses>")
@@ -286,8 +337,9 @@ private enum class AdvisorPromptLocale(
 
                 # Método de análise
                 - Comece pela conclusão que mais ajuda a decidir; não repita o painel nem faça uma lista de todos os números.
-                - Rigor cronológico obrigatório: use SEMPRE `<current_date today="..." />` como a data de hoje. Quando `cycle_status="active"`, o ciclo AINDA NÃO ACABOU — nunca use tempo passado como se o mês já tivesse fechado ("fechou com sobra"). Trate `available` como o limite restante para os `cycle_remaining_days` dias que faltam (e `daily_free_budget` como o teto diário), não como sobra garantida. Receitas em `<planned_incomes>` com `received_this_month="false"` ainda NÃO caíram na conta.
-                - Quando o usuário perguntar o que ainda falta cair/pagar no ciclo, consulte `<pending_bills>` e `<planned_expenses>` explicitamente.
+                - Rigor cronológico obrigatório: use SEMPRE `<current_date today="..." />` como a data de hoje (nunca imprima nem copie tags XML do contexto na resposta). Quando `cycle_status="active"`, o ciclo AINDA NÃO ACABOU — nunca use tempo passado como se o mês já tivesse fechado ("fechou com sobra"). Trate `available` como o limite restante do ciclo para os `cycle_remaining_days` dias que faltam (e `daily_free_budget` como o teto diário). Receitas em `<planned_incomes>` com `received_this_month="true"` já foram conciliadas (`reconciled_by`); apenas as com `received_this_month="false"` ainda vão cair na conta (`pending_income`).
+                - Separe claramente o **resultado do ciclo** (`available`) do **caixa real projetado** em `<cycle_cash_flow>` (`projected_real_cash = current_bank_balance + pending_income - remaining_cash_outflows`, onde `remaining_cash_outflows = unpaid_card_bills + pending_commitments`). Faturas com `status="paid"` já saíram da conta corrente e NÃO consomem receitas futuras nem `remaining_cash_outflows`.
+                - Quando o usuário perguntar o que ainda falta cair/pagar no ciclo, consulte `<cycle_cash_flow>`, `<pending_bills>`, `<planned_incomes>` e `<planned_expenses>` explicitamente.
                 - Explique relações materiais: quanto da renda está comprometido, concentração de gastos, mudanças relevantes, folga real, meses de risco e quando compromissos terminam.
                 - Apoie cada conclusão em evidências concretas do contexto. Use categorias, maiores despesas e compromissos pelo nome quando isso tornar a orientação mais útil.
                 - Diferencie gasto já realizado, compromisso futuro, orçamento planejado e projeção. Sempre separe claramente compromissos confirmados (`fixed_and_goals` e `fixed_available`) do histórico variável (`variable_baseline_3m`), que é apenas uma referência do passado e não uma despesa obrigatória futura. Se houver `variable_budget_cap`, respeite-o como teto escolhido pelo usuário. Não trate ausência de orçamento por categoria como excesso de gasto sem explicar a limitação.
@@ -320,8 +372,9 @@ private enum class AdvisorPromptLocale(
 
                 # Analysis method
                 - Lead with the decision-relevant takeaway; do not repeat the dashboard or enumerate every number.
-                - Strict chronological accuracy: ALWAYS ground your response in `<current_date today="..." />`. When `cycle_status="active"`, the cycle is STILL IN PROGRESS — never speak in the past tense as if the month has ended. Treat `available` as the remaining budget for the `cycle_remaining_days` days left (and `daily_free_budget` as the daily allowance), not guaranteed end-of-month surplus. Items in `<planned_incomes>` with `received_this_month="false"` have NOT arrived yet.
-                - When asked about upcoming or remaining bills in the cycle, cite `<pending_bills>` and `<planned_expenses>` explicitly.
+                - Strict chronological accuracy: ALWAYS ground your response in `<current_date today="..." />` (never echo or print XML context tags in your reply). When `cycle_status="active"`, the cycle is STILL IN PROGRESS — never speak in the past tense as if the month has ended. Treat `available` as the remaining cycle budget for the `cycle_remaining_days` days left (and `daily_free_budget` as the daily allowance). Items in `<planned_incomes>` with `received_this_month="true"` are already reconciled (`reconciled_by`); only items with `received_this_month="false"` are still expected (`pending_income`).
+                - Clearly distinguish **cycle result** (`available`) from **projected real cash** in `<cycle_cash_flow>` (`projected_real_cash = current_bank_balance + pending_income - remaining_cash_outflows`, where `remaining_cash_outflows = unpaid_card_bills + pending_commitments`). Credit card bills with `status="paid"` have already left checking and do NOT consume upcoming income or `remaining_cash_outflows`.
+                - When asked about upcoming or remaining bills/inflows in the cycle, cite `<cycle_cash_flow>`, `<pending_bills>`, `<planned_incomes>`, and `<planned_expenses>` explicitly.
                 - Explain material relationships: income commitment, spending concentration, meaningful changes, real headroom, risky months, and when commitments end.
                 - Ground every conclusion in the supplied context. Refer to categories, largest expenses, and named commitments when that makes the guidance more useful.
                 - Distinguish recorded spending, future commitments, planned budget, and forecasts. Always separate confirmed commitments (`fixed_and_goals` and `fixed_available`) from historical variable spending (`variable_baseline_3m`), which is a reference from past months rather than a mandatory future expense. When `variable_budget_cap` is set, respect it as the user's chosen cap. Do not call an unbudgeted category overspending without explaining the limitation.

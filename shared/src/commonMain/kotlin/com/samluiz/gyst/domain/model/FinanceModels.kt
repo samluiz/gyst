@@ -233,6 +233,7 @@ data class MonthlySummary(
     val cycleLifecycle: CycleLifecycle = CycleLifecycle.ACTIVE,
     val explicitPlannedIncomeCents: Long? = null,
     val receivedIncomeExcludingRefundsCents: Long = loggedIncomeCents,
+    val pendingIncomeCents: Long = 0L,
 )
 
 data class ForecastMonth(
@@ -253,4 +254,13 @@ data class MonthComparison(
     val previousMonth: YearMonth,
     val spentDeltaCents: Long,
     val commitmentsDeltaCents: Long,
+    val currentBalanceAtPaceCents: Long = 0L,
+    val previousBalanceAtPaceCents: Long = 0L,
+    val balanceAtPaceDeltaCents: Long = 0L,
+    val currentCardBillsCents: Long = 0L,
+    val previousCardBillsCents: Long = 0L,
+    val cardBillsDeltaCents: Long? = null,
+    val currentSavedCents: Long = 0L,
+    val previousSavedCents: Long? = null,
+    val savedDeltaCents: Long? = null,
 )

@@ -105,6 +105,7 @@ class MainStore(
     private companion object {
         const val TAG = "MainStore"
         const val KEY_LEDGER_MODE = "app.ledger_mode"
+        const val KEY_SAVED_CYCLE_SNAPSHOTS = "finance.saved_cycle_snapshots"
         const val OPEN_FINANCE_LIVE_POLL_MS = 3L * 60_000L
         const val OPEN_FINANCE_LIVE_MIN_INTERVAL_SEC = 180L
     }
@@ -2288,18 +2289,13 @@ class MainStore(
         val previousSummary = trailingSummariesList.first()
         val isActiveCycle = currentMonth == activeCycleMonth
         val (elapsedCycleDays, _) = FinancialCycle.elapsedAndTotalDays(currentMonth, now, cycleConfig)
-        val comparison =
-            FinancialAnalytics.computePaceAdjustedComparison(
-                previousMonth = previousMonth,
-                currentCycleExpenses = currentMonthAllExpenses,
-                previousCycleExpenses = trailingExpensesList.firstOrNull().orEmpty(),
-                currentCycleStart = cycleStart,
-                previousCycleStart = trailingBounds.first().first,
-                elapsedCycleDays = elapsedCycleDays,
-                isActiveCycle = isActiveCycle,
-                currentCommitmentsCents = summary.commitmentsCents,
-                previousCommitmentsCents = previousSummary.commitmentsCents,
-            )
+        val (previousStart, previousEnd) = trailingBounds.first()
+        val previousMonthIncomes =
+            if (cycleConfig.isCustomCycle) {
+                incomeRepository.byDateRange(previousStart, previousEnd)
+            } else {
+                incomeRepository.byMonth(previousMonth)
+            }
         val categoryDrifts =
             FinancialAnalytics.computeCategoryDrift(
                 currentMonthExpenses = currentMonthAllExpenses,
@@ -2340,6 +2336,22 @@ class MainStore(
                 entityMetadata = entityMetadataMap,
                 cardLookupExpenses = cardLookupExpenses,
                 plannedExpenses = plannedExpenses,
+            )
+        val previousOpenCardBills =
+            FinancialAnalytics.computeOpenCardBills(
+                cards = data.creditCards,
+                expenses = trailingExpensesList.firstOrNull().orEmpty(),
+                openFinanceAccounts = openFinanceSnapshot.accounts,
+                today = now,
+                creditBills = openFinanceSnapshot.creditBills,
+                selectedMonth = previousMonth,
+                cycleConfig = cycleConfig,
+                selectedMonthSchedules = emptyList(),
+                installments = installments,
+                subscriptions = subs,
+                entityMetadata = entityMetadataMap,
+                cardLookupExpenses = trailingExpensesList.firstOrNull().orEmpty(),
+                plannedExpenses = emptyList(),
             )
         val detectedFromLedger =
             FinancialAnalytics.detectOpenFinanceInstallments(
@@ -2461,6 +2473,65 @@ class MainStore(
         val totalSavedCents =
             visibleReserves.filter { it.active }.sumOf { it.balanceCents.coerceAtLeast(0L) } +
                 savingsGoals.filter { it.active }.sumOf { it.allocatedCents.coerceAtLeast(0L) }
+        val savedSnapshots = loadSavedCycleSnapshots().toMutableMap()
+        val activeMonthKey = activeCycleMonth.toString()
+        if (totalSavedCents > 0L && savedSnapshots[activeMonthKey] != totalSavedCents) {
+            savedSnapshots[activeMonthKey] = totalSavedCents
+            persistSavedCycleSnapshots(savedSnapshots)
+        }
+        val currentSavedForComparison =
+            if (currentMonth == activeCycleMonth) {
+                totalSavedCents
+            } else {
+                savedSnapshots[currentMonth.toString()] ?: totalSavedCents
+            }
+        val previousSavedForComparison = savedSnapshots[previousMonth.toString()]
+        val comparison =
+            FinancialAnalytics.computePaceAdjustedComparison(
+                previousMonth = previousMonth,
+                currentCycleExpenses = currentMonthAllExpenses,
+                previousCycleExpenses = trailingExpensesList.firstOrNull().orEmpty(),
+                currentCycleStart = cycleStart,
+                previousCycleStart = previousStart,
+                elapsedCycleDays = elapsedCycleDays,
+                isActiveCycle = isActiveCycle,
+                currentCommitmentsCents = summary.commitmentsCents,
+                previousCommitmentsCents = previousSummary.commitmentsCents,
+                currentCycleIncomes = data.incomes,
+                previousCycleIncomes = previousMonthIncomes,
+                currentIncomeFallbackCents = summary.totalIncomeCents,
+                previousIncomeFallbackCents = previousSummary.totalIncomeCents,
+                includeRefundsAsIncome = includeRefundsAsIncome,
+                currentCardBillsCents = openCardBills.sumOf { it.displayAmountCents },
+                previousCardBillsCents = previousOpenCardBills.sumOf { it.displayAmountCents },
+                currentSavedCents = currentSavedForComparison,
+                previousSavedCents = previousSavedForComparison,
+            )
+        val incomeReconciliation =
+            FinancialAnalytics.reconcilePlannedIncomes(
+                yearMonth = currentMonth,
+                cycleStart = cycleStart,
+                cycleEnd = cycleEnd,
+                today = now,
+                plannedIncomes = plannedIncomes,
+                cycleIncomes = data.incomes,
+                includeRefundsAsIncome = includeRefundsAsIncome,
+            )
+        val bankAccountBalances =
+            FinancialAnalytics.computeBankAccountBalances(
+                accounts = openFinanceSnapshot.accounts,
+                items = openFinanceSnapshot.items,
+            )
+        val cycleCashFlow =
+            FinancialAnalytics.computeCycleCashFlowSnapshot(
+                receivedIncomeCents = summary.loggedIncomeCents,
+                recordedExpensesCents = summary.spentTotalCents,
+                pendingIncomeCents = summary.pendingIncomeCents,
+                pendingCommitmentsCents = summary.commitmentsCents,
+                openCardBills = openCardBills,
+                cycleExpenses = currentMonthAllExpenses,
+                bankAccountBalances = bankAccountBalances,
+            )
         val slowQueries =
             perf
                 .filter { it.second >= SLOW_QUERY_MS }
@@ -2533,6 +2604,8 @@ class MainStore(
                 notificationsSupported = reminderDispatcher.isSupported,
                 cycleSpendBreakdown = cycleSpendBreakdown,
                 categoryInstallmentSplits = categoryInstallmentSplits,
+                reconciledPlannedIncomes = incomeReconciliation.items,
+                cycleCashFlow = cycleCashFlow,
                 googleSync = googleAuthSyncService.state.value,
                 googleSheets = googleSheetsSyncService?.state?.value ?: GoogleSheetsSyncState(),
                 openFinance = openFinanceSnapshot,
@@ -2595,6 +2668,32 @@ class MainStore(
         val safeName = name.trim().take(MAX_TEXT_FIELD_LENGTH)
         require(safeName.isNotBlank()) { ERROR_REQUIRED_DESCRIPTION }
         return safeName
+    }
+
+    private suspend fun loadSavedCycleSnapshots(): Map<String, Long> {
+        val raw = settingsRepository.getString(KEY_SAVED_CYCLE_SNAPSHOTS)?.trim().orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        return buildMap {
+            raw.split(';').forEach { token ->
+                val parts = token.split('=')
+                if (parts.size == 2) {
+                    val key = parts[0].trim()
+                    val cents = parts[1].trim().toLongOrNull()
+                    if (key.length == 7 && cents != null && cents >= 0L) {
+                        put(key, cents)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun persistSavedCycleSnapshots(snapshots: Map<String, Long>) {
+        val serialized =
+            snapshots.entries
+                .sortedByDescending { it.key }
+                .take(36)
+                .joinToString(";") { (monthKey, cents) -> "$monthKey=$cents" }
+        settingsRepository.setString(KEY_SAVED_CYCLE_SNAPSHOTS, serialized)
     }
 
     private fun sanitizeOptionalNote(value: String?): String? {

@@ -4,7 +4,9 @@ import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.displayDescription
+import com.samluiz.gyst.domain.service.AdvisorBankAccountContext
 import com.samluiz.gyst.domain.service.AdvisorCardBillContext
+import com.samluiz.gyst.domain.service.AdvisorCashFlowContext
 import com.samluiz.gyst.domain.service.AdvisorCategoryContext
 import com.samluiz.gyst.domain.service.AdvisorCommitmentContext
 import com.samluiz.gyst.domain.service.AdvisorConfig
@@ -13,8 +15,10 @@ import com.samluiz.gyst.domain.service.AdvisorGoalContext
 import com.samluiz.gyst.domain.service.AdvisorPendingBillContext
 import com.samluiz.gyst.domain.service.AdvisorPlannedExpenseContext
 import com.samluiz.gyst.domain.service.AdvisorPlannedIncomeContext
+import com.samluiz.gyst.domain.service.AdvisorReceivedIncomeContext
 import com.samluiz.gyst.domain.service.AdvisorReserveContext
 import com.samluiz.gyst.domain.service.AdvisorService
+import com.samluiz.gyst.domain.usecase.FinancialAnalytics
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
@@ -209,27 +213,99 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
                     closingDate = bill.closingDate?.toString(),
                     dueDate = bill.dueDate?.toString(),
                     isPaid = bill.isPaid,
+                    isClosed = bill.isClosed,
                     isPartial = bill.hasManualPartial,
+                    isProjected = bill.isProjected,
+                    paidAmountCents = bill.paidAmountCents,
                     usedLimitCents = bill.liveBalanceCents,
                     creditLimitCents = bill.creditLimitCents,
                 )
             }
     val cardsById = creditCards.associateBy { it.id }
+    val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+    val (cycleStart, cycleEnd) = FinancialCycle.bounds(currentMonth, cycleConfig)
+    val effectiveReconciledPlanned =
+        if (reconciledPlannedIncomes.isNotEmpty()) {
+            reconciledPlannedIncomes
+        } else {
+            FinancialAnalytics.reconcilePlannedIncomes(
+                yearMonth = currentMonth,
+                cycleStart = cycleStart,
+                cycleEnd = cycleEnd,
+                today = today,
+                plannedIncomes = plannedIncomes,
+                cycleIncomes = incomes,
+                includeRefundsAsIncome = includeRefundsAsIncome,
+            ).items
+        }
     val plannedIncomeContexts =
-        plannedIncomes
-            .filter { it.appliesToMonth(currentMonth) }
-            .sortedByDescending { it.amountForMonth(currentMonth) }
-            .map { item ->
+        effectiveReconciledPlanned
+            .sortedByDescending { it.expectedAmountCents }
+            .map { rec ->
+                val item = rec.plannedIncome
                 AdvisorPlannedIncomeContext(
                     name = item.name,
-                    amountCents = item.amountForMonth(currentMonth),
+                    amountCents = rec.expectedAmountCents,
                     recurringMonthly = item.recurringMonthly,
                     expectedDay = item.expectedDay,
                     startYearMonth = item.startYearMonth,
                     endYearMonth = item.endYearMonth,
-                    receivedThisMonth = item.isReceivedForMonth(currentMonth),
+                    receivedThisMonth = rec.isReceived,
+                    receiptSource = rec.source.name.lowercase(),
+                    expectedDateInCycle = rec.expectedDateInCycle.toString(),
                 )
             }
+    val bankAccountSummaries =
+        FinancialAnalytics.computeBankAccountBalances(
+            accounts = openFinance.accounts,
+            items = openFinance.items,
+        )
+    val bankAccountContexts =
+        bankAccountSummaries.map { acc ->
+            AdvisorBankAccountContext(
+                name = acc.displayName,
+                balanceCents = acc.balanceCents,
+                status = acc.status,
+            )
+        }
+    val receivedIncomeContexts =
+        incomes
+            .sortedByDescending { it.receivedAt }
+            .take(12)
+            .map { inc ->
+                AdvisorReceivedIncomeContext(
+                    description = inc.description,
+                    receivedAt = inc.receivedAt.toString(),
+                    amountCents = inc.amountCents,
+                    kind = inc.kind.name,
+                )
+            }
+    val resolvedCashFlow =
+        cycleCashFlow ?: summary?.let { sum ->
+            FinancialAnalytics.computeCycleCashFlowSnapshot(
+                receivedIncomeCents = sum.loggedIncomeCents,
+                recordedExpensesCents = sum.spentTotalCents,
+                pendingIncomeCents = sum.pendingIncomeCents,
+                pendingCommitmentsCents = sum.commitmentsCents,
+                openCardBills = openCardBills,
+                cycleExpenses = expenses,
+                bankAccountBalances = bankAccountSummaries,
+            )
+        }
+    val cashFlowContext =
+        resolvedCashFlow?.let { cf ->
+            AdvisorCashFlowContext(
+                realizedCycleNetCents = cf.realizedCycleNetCents,
+                pendingIncomeCents = cf.pendingIncomeCents,
+                pendingCommitmentsCents = cf.pendingCommitmentsCents,
+                unpaidCardBillsCents = cf.unpaidCardBillsCents,
+                remainingCashOutflowsCents = cf.remainingCashOutflowsCents,
+                currentBankBalanceCents = cf.currentBankBalanceCents,
+                projectedRealCashCents = cf.projectedRealCashCents,
+                cardBillsTotalCents = cf.cardBillsTotalCents,
+                directExpensesCents = cf.directExpensesCents,
+            )
+        }
     val plannedExpenseContexts =
         plannedExpenses
             .filter { it.active }
@@ -244,7 +320,6 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
                     cardName = item.creditCardId?.let { cardsById[it]?.name },
                 )
             }
-    val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
     val (elapsedDays, totalDays) = FinancialCycle.elapsedAndTotalDays(currentMonth, today, cycleConfig)
     val activeCycleMonth = FinancialCycle.cycleMonthForDate(today, cycleConfig)
     val remainingDays =
@@ -317,5 +392,8 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
         plannedIncomes = plannedIncomeContexts,
         plannedExpenses = plannedExpenseContexts,
         pendingBills = pendingBillContexts,
+        bankAccounts = bankAccountContexts,
+        receivedIncomes = receivedIncomeContexts,
+        cycleCashFlow = cashFlowContext,
     )
 }

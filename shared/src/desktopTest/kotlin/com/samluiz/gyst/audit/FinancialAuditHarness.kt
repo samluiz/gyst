@@ -201,6 +201,7 @@ internal object FinancialAuditHarness {
                 recurringExpenseRepository = recurringRepo,
                 expenseRepository = expenseRepo,
                 incomeRepository = incomeRepo,
+                now = nowProvider,
             )
         val handleMonthRollover = HandleMonthRolloverUseCase(budgetRepo, expenseRepo, recurringRepo)
 
