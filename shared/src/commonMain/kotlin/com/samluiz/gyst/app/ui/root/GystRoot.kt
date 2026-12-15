@@ -421,6 +421,11 @@ fun GystRoot() {
                                                                 store.askAdvisor(prompt, s.languageCode)
                                                             }
                                                         },
+                                                        onOpenNextCycleBills = { targetMonth ->
+                                                            store.selectMonth(targetMonth)
+                                                            despesasSectionIndex = 0
+                                                            navigator.selectTab(MainTab.EXPENSES)
+                                                        },
                                                     )
                                                 MainTab.EXPENSES ->
                                                     DespesasTab(
@@ -433,6 +438,9 @@ fun GystRoot() {
                                                         onAddPlannedExpense = store::addPlannedExpense,
                                                         onDeletePlannedExpense = store::deletePlannedExpense,
                                                         onSetCardBillPartial = store::setCardBillPartial,
+                                                        onOpenNextCycleBills = { targetMonth ->
+                                                            store.selectMonth(targetMonth)
+                                                        },
                                                         onMarkSchedulePaid = store::markSchedulePaid,
                                                         onAddIncomeEntry = store::addIncomeEntry,
                                                         onUpdateIncomeEntry = store::updateIncomeEntry,

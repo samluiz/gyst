@@ -2353,6 +2353,32 @@ class MainStore(
                 cardLookupExpenses = trailingExpensesList.firstOrNull().orEmpty(),
                 plannedExpenses = emptyList(),
             )
+        val nextCycleCardBillsPreview =
+            if (currentMonth == activeCycleMonth && data.creditCards.isNotEmpty()) {
+                val nextMonth = currentMonth.plusMonths(1)
+                val (nextStart, nextEnd) = FinancialCycle.bounds(nextMonth, cycleConfig)
+                val nextMonthExpenses = expenseRepository.byDateRange(nextStart, nextEnd)
+                val nextMonthSchedules = scheduleRepository.listForCycle(nextMonth, cycleConfig)
+                val nextMonthBills =
+                    FinancialAnalytics.computeOpenCardBills(
+                        cards = data.creditCards,
+                        expenses = nextMonthExpenses,
+                        openFinanceAccounts = openFinanceSnapshot.accounts,
+                        today = now,
+                        creditBills = openFinanceSnapshot.creditBills,
+                        selectedMonth = nextMonth,
+                        cycleConfig = cycleConfig,
+                        selectedMonthSchedules = nextMonthSchedules,
+                        installments = installments,
+                        subscriptions = subs,
+                        entityMetadata = entityMetadataMap,
+                        cardLookupExpenses = (nextMonthExpenses + currentMonthAllExpenses).distinctBy { it.id },
+                        plannedExpenses = plannedExpenses,
+                    )
+                NextCycleCardBillsPreview.fromBills(nextMonth, nextMonthBills)
+            } else {
+                null
+            }
         val detectedFromLedger =
             FinancialAnalytics.detectOpenFinanceInstallments(
                 recentExpenses = recentExpensesForCards,
@@ -2591,6 +2617,7 @@ class MainStore(
                 detectedRecurringBills = detectedRecurringBills,
                 predictedUpcomingBills = predictedUpcomingBills,
                 openCardBills = openCardBills,
+                nextCycleCardBillsPreview = nextCycleCardBillsPreview,
                 entityMetadata = entityMetadataMap,
                 recentHistorySummaries = trailingSummariesList.reversed(),
                 bulkRecategorizePrompt = previous.bulkRecategorizePrompt,

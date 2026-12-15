@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Description
@@ -84,6 +85,7 @@ import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityKind
 import com.samluiz.gyst.domain.openfinance.OpenFinanceEntityMetadata
 import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
 import com.samluiz.gyst.domain.usecase.FinancialAnalytics
+import com.samluiz.gyst.domain.usecase.NextCycleCardBillsPreview
 import com.samluiz.gyst.domain.usecase.OpenCardBillSummary
 import com.samluiz.gyst.presentation.BulkRecategorizePrompt
 import com.samluiz.gyst.presentation.MainState
@@ -146,6 +148,7 @@ internal fun DespesasTab(
     onToggleExpenseFixedRecurring: (String) -> Unit = {},
     onQuickChangeExpenseCategory: (String, String) -> Unit = { _, _ -> },
     onReclassifyHistorical: () -> Unit = {},
+    onOpenNextCycleBills: (YearMonth) -> Unit = {},
 ) {
     val dialogs = remember { ExpenseDialogState() }
     val categoryById = remember(state.categories) { state.categories.associateBy { it.id } }
@@ -461,6 +464,8 @@ internal fun DespesasTab(
                         allProjectedItems = allProjectedItems,
                         filteredProjectedItems = filteredProjectedItems,
                         openCardBills = state.openCardBills,
+                        nextCycleCardBillsPreview = state.nextCycleCardBillsPreview,
+                        onOpenNextCycleBills = onOpenNextCycleBills,
                         categoryById = categoryById,
                         categoryIndexById = categoryIndexById,
                         cardById = cardById,
@@ -971,6 +976,8 @@ private fun ExpensesSectionList(
     allProjectedItems: List<ProjectedLedgerItem>,
     filteredProjectedItems: List<ProjectedLedgerItem>,
     openCardBills: List<OpenCardBillSummary>,
+    nextCycleCardBillsPreview: NextCycleCardBillsPreview?,
+    onOpenNextCycleBills: (YearMonth) -> Unit,
     categoryById: Map<String, Category>,
     categoryIndexById: Map<String, Int>,
     cardById: Map<String, CreditCard>,
@@ -1164,6 +1171,8 @@ private fun ExpensesSectionList(
                         },
                         onEditPartial = onEditCardBillPartial,
                         onHelpClick = onBillsHelpClick,
+                        nextCyclePreview = nextCycleCardBillsPreview,
+                        onOpenNextCycleBills = onOpenNextCycleBills,
                     )
                 }
             }
@@ -1880,6 +1889,8 @@ private fun MonthlyCardBillsBreakdownCard(
     onSelectCard: (String) -> Unit,
     onEditPartial: (OpenCardBillSummary) -> Unit = {},
     onHelpClick: (() -> Unit)? = null,
+    nextCyclePreview: NextCycleCardBillsPreview? = null,
+    onOpenNextCycleBills: (YearMonth) -> Unit = {},
 ) {
     val palette = LocalGystPalette.current
     val sorted =
@@ -2168,6 +2179,91 @@ private fun MonthlyCardBillsBreakdownCard(
                     }
                 }
             }
+        }
+        nextCyclePreview?.let { preview ->
+            NextCycleCardBillsPreviewRow(
+                s = s,
+                preview = preview,
+                onClick = { onOpenNextCycleBills(preview.cycleMonth) },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun NextCycleCardBillsPreviewRow(
+    s: AppStrings,
+    preview: NextCycleCardBillsPreview,
+    onClick: () -> Unit,
+) {
+    val palette = LocalGystPalette.current
+    val monthLabel = formatYearMonthHuman(preview.cycleMonth, s.languageCode)
+    val title = s.v32.nextCycleBillsPreviewTitle.replace("{month}", monthLabel)
+    val meta = s.v32.nextCycleBillsPreviewMeta.replace("{count}", preview.activeCardsCount.toString())
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, palette.hairline, RoundedCornerShape(10.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = s.v32.nextCycleBillsPreviewBadge,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.primary)
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                )
+            }
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = formatBrl(preview.totalCents),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
         }
     }
 }

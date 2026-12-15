@@ -18,6 +18,7 @@ import com.samluiz.gyst.domain.usecase.DailyBurnSample
 import com.samluiz.gyst.domain.usecase.DetectedOpenFinanceInstallment
 import com.samluiz.gyst.domain.usecase.DetectedRecurringBill
 import com.samluiz.gyst.domain.usecase.GoalProgressSummary
+import com.samluiz.gyst.domain.usecase.NextCycleCardBillsPreview
 import com.samluiz.gyst.domain.usecase.OpenCardBillSummary
 import com.samluiz.gyst.domain.usecase.ReconciledPlannedIncome
 
@@ -71,6 +72,7 @@ data class MainState(
     val detectedRecurringBills: List<DetectedRecurringBill> = emptyList(),
     val predictedUpcomingBills: List<DetectedRecurringBill> = emptyList(),
     val openCardBills: List<OpenCardBillSummary> = emptyList(),
+    val nextCycleCardBillsPreview: NextCycleCardBillsPreview? = null,
     val entityMetadata: Map<String, OpenFinanceEntityMetadata> = emptyMap(),
     val recentHistorySummaries: List<MonthlySummary> = emptyList(),
     val bulkRecategorizePrompt: BulkRecategorizePrompt? = null,

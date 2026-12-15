@@ -54,6 +54,7 @@ import com.samluiz.gyst.domain.openfinance.OpenFinanceItemInfo
 import com.samluiz.gyst.domain.usecase.BankAccountBalanceSummary
 import com.samluiz.gyst.domain.usecase.FinancialAnalytics
 import com.samluiz.gyst.domain.usecase.GoalProgressSummary
+import com.samluiz.gyst.domain.usecase.NextCycleCardBillsPreview
 import com.samluiz.gyst.domain.usecase.OpenCardBillSummary
 import com.samluiz.gyst.presentation.MainState
 import kotlinx.datetime.TimeZone
@@ -75,6 +76,7 @@ internal fun ResumoTab(
     onOpenGoals: () -> Unit = {},
     onAddPlannedIncome: (String, Long, Boolean, Int, YearMonth, YearMonth?, String?) -> Unit = { _, _, _, _, _, _, _ -> },
     onAskAdvisor: ((String) -> Unit)? = null,
+    onOpenNextCycleBills: (YearMonth) -> Unit = {},
 ) {
     val summary = state.summary
     var showAddPlannedIncomeDialog by remember(state.currentMonth) { mutableStateOf(false) }
@@ -324,7 +326,9 @@ internal fun ResumoTab(
                             OpenCardBillsSection(
                                 s = s,
                                 bills = state.openCardBills,
+                                nextCyclePreview = state.nextCycleCardBillsPreview,
                                 onOpenCard = onOpenCardExpenses,
+                                onOpenNextCycleBills = onOpenNextCycleBills,
                                 onEditPartial = { partialDialogBill = it },
                                 onHelpClick = {
                                     val visibleTotal = state.openCardBills.sumOf { it.displayAmountCents }
@@ -453,7 +457,9 @@ internal fun ResumoTab(
                         OpenCardBillsSection(
                             s = s,
                             bills = state.openCardBills,
+                            nextCyclePreview = state.nextCycleCardBillsPreview,
                             onOpenCard = onOpenCardExpenses,
+                            onOpenNextCycleBills = onOpenNextCycleBills,
                             onEditPartial = { partialDialogBill = it },
                             onHelpClick = {
                                 val visibleTotal = state.openCardBills.sumOf { it.displayAmountCents }
@@ -1106,7 +1112,9 @@ private fun PatrimonySummarySection(
 private fun OpenCardBillsSection(
     s: AppStrings,
     bills: List<OpenCardBillSummary>,
+    nextCyclePreview: NextCycleCardBillsPreview? = null,
     onOpenCard: (String) -> Unit,
+    onOpenNextCycleBills: (YearMonth) -> Unit = {},
     onEditPartial: (OpenCardBillSummary) -> Unit = {},
     onHelpClick: (() -> Unit)? = null,
 ) {
@@ -1285,6 +1293,13 @@ private fun OpenCardBillsSection(
                     }
                 }
             }
+        }
+        nextCyclePreview?.let { preview ->
+            NextCycleCardBillsPreviewRow(
+                s = s,
+                preview = preview,
+                onClick = { onOpenNextCycleBills(preview.cycleMonth) },
+            )
         }
     }
 }

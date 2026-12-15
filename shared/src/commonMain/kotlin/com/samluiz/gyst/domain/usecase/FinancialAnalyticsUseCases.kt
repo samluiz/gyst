@@ -78,6 +78,28 @@ data class DetectedRecurringBill(
     val categoryId: String,
 )
 
+data class NextCycleCardBillsPreview(
+    val cycleMonth: YearMonth,
+    val totalCents: Long,
+    val activeCardsCount: Int,
+) {
+    companion object {
+        fun fromBills(
+            cycleMonth: YearMonth,
+            bills: List<OpenCardBillSummary>,
+        ): NextCycleCardBillsPreview? {
+            val total = bills.sumOf { it.displayAmountCents }
+            if (total <= 0L) return null
+            val activeCards = bills.count { it.displayAmountCents > 0L }
+            return NextCycleCardBillsPreview(
+                cycleMonth = cycleMonth,
+                totalCents = total,
+                activeCardsCount = activeCards,
+            )
+        }
+    }
+}
+
 data class OpenCardBillSummary(
     val cardId: String,
     val cardName: String,
