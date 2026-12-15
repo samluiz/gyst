@@ -2,13 +2,18 @@ package com.samluiz.gyst.domain.usecase
 
 import com.samluiz.gyst.data.advisor.AdvisorPromptBuilder
 import com.samluiz.gyst.domain.model.BudgetCycleMode
+import com.samluiz.gyst.domain.model.CreditCard
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.IncomeKind
+import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.PaymentMethod
+import com.samluiz.gyst.domain.model.PaymentScheduleItem
 import com.samluiz.gyst.domain.model.PlannedIncome
+import com.samluiz.gyst.domain.model.ScheduleKind
+import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.service.AdvisorBankAccountContext
 import com.samluiz.gyst.domain.service.AdvisorCardBillContext
@@ -369,5 +374,97 @@ class CycleConsistencyAndCashFlowTest {
         assertTrue(prompt.contains("reconciled_by=\"bank_deposit\""))
         assertTrue(prompt.contains("reconciled_by=\"pending\""))
         assertTrue(prompt.contains("<received_incomes>"))
+    }
+
+    @Test
+    fun nextCycleOpenCardBillIncludesBothPostedChargesAndDueInstallmentsWithoutDoubleCounting() {
+        val mpCard = CreditCard(id = "card-mp", name = "Mercado Pago", closingDay = 29, dueDay = 4, active = true)
+        val jan2027 = YearMonth(2027, 1)
+        val jan4 = LocalDate(2027, 1, 4)
+        val postedJanExpenses =
+            listOf(
+                Expense("e1", jan4, 590L, "cat", "Apple", null, PaymentMethod.CREDIT, createdAt = createdAt, creditCardId = "card-mp"),
+                Expense("e2", jan4, 1990L, "cat", "Amazon", null, PaymentMethod.CREDIT, createdAt = createdAt, creditCardId = "card-mp"),
+                Expense("e3", jan4, 5390L, "cat", "YouTube", null, PaymentMethod.CREDIT, createdAt = createdAt, creditCardId = "card-mp"),
+                Expense("e4", jan4, 3390L, "cat", "Claro", null, PaymentMethod.CREDIT, createdAt = createdAt, creditCardId = "card-mp"),
+                Expense("e5", jan4, 9990L, "cat", "Selfit", null, PaymentMethod.CREDIT, createdAt = createdAt, creditCardId = "card-mp"),
+            )
+        val plans =
+            listOf(
+                InstallmentPlan(
+                    id = "inst-evo",
+                    name = "Evo",
+                    totalInstallments = 2,
+                    totalAmountCents = 134_490L,
+                    monthlyAmountCents = 67_245L,
+                    startYearMonth = YearMonth(2026, 12),
+                    endYearMonth = jan2027,
+                    categoryId = "cat",
+                    active = true,
+                    creditCardId = "card-mp",
+                ),
+                InstallmentPlan(
+                    id = "inst-ml",
+                    name = "Mercadolivre",
+                    totalInstallments = 2,
+                    totalAmountCents = 51_000L,
+                    monthlyAmountCents = 25_500L,
+                    startYearMonth = YearMonth(2026, 12),
+                    endYearMonth = jan2027,
+                    categoryId = "cat",
+                    active = true,
+                    creditCardId = "card-mp",
+                ),
+            )
+        val dueSchedules =
+            listOf(
+                PaymentScheduleItem("s1", ScheduleKind.INSTALLMENT, "inst-evo", "cat", LocalDate(2027, 1, 1), 67_245L, ScheduleStatus.DUE),
+                PaymentScheduleItem("s2", ScheduleKind.INSTALLMENT, "inst-ml", "cat", LocalDate(2027, 1, 1), 25_500L, ScheduleStatus.DUE),
+            )
+
+        // Before 2/2 posts to Pluggy: cycleSpend (213,50) + DUE installments (927,45) = 1.140,95
+        val billsBeforePost =
+            FinancialAnalytics.computeOpenCardBills(
+                cards = listOf(mpCard),
+                expenses = postedJanExpenses,
+                openFinanceAccounts = emptyList(),
+                today = LocalDate(2026, 12, 14),
+                selectedMonth = jan2027,
+                cycleConfig = cycleConfig,
+                selectedMonthSchedules = dueSchedules,
+                installments = plans,
+            )
+        assertEquals(114_095L, billsBeforePost.single().displayAmountCents)
+
+        // After Evo 2/2 posts to Pluggy and its schedule is marked PAID: total stays 1.140,95 (zero double count)
+        val evoPosted =
+            Expense(
+                id = "e6",
+                occurredAt = LocalDate(2027, 1, 4),
+                amountCents = 67_245L,
+                categoryId = "cat",
+                note = "Evo (2/2)",
+                merchant = "Evo",
+                paymentMethod = PaymentMethod.CREDIT,
+                createdAt = createdAt,
+                creditCardId = "card-mp",
+            )
+        val schedulesAfterPost =
+            listOf(
+                dueSchedules[0].copy(status = ScheduleStatus.PAID),
+                dueSchedules[1],
+            )
+        val billsAfterPost =
+            FinancialAnalytics.computeOpenCardBills(
+                cards = listOf(mpCard),
+                expenses = postedJanExpenses + evoPosted,
+                openFinanceAccounts = emptyList(),
+                today = LocalDate(2026, 12, 14),
+                selectedMonth = jan2027,
+                cycleConfig = cycleConfig,
+                selectedMonthSchedules = schedulesAfterPost,
+                installments = plans,
+            )
+        assertEquals(114_095L, billsAfterPost.single().displayAmountCents)
     }
 }

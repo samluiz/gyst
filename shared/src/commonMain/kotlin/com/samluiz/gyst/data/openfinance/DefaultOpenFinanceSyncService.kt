@@ -2073,6 +2073,7 @@ class DefaultOpenFinanceSyncService(
                         endYearMonth = candidate.endYearMonth,
                         categoryId = candidate.categoryId,
                         active = true,
+                        creditCardId = candidate.creditCardId,
                     )
                 useCase(plan)
                 // Immediately mark past-cycle installment items PAID so historical months never accrue fake dues.
@@ -2294,6 +2295,47 @@ class DefaultOpenFinanceSyncService(
                             }
                         }
                         else -> Unit
+                    }
+                }
+            }
+
+            // Self-heal future-cycle installment schedules prematurely marked PAID without any
+            // matching expense or closed card statement in `targetCycle` (e.g. Mercado Pago 2/2
+            // installments not yet posted to `/transactions` before statement closing).
+            if (targetCycle > currentCycleMonth) {
+                val (monthStart, monthEnd) = monthBounds(targetCycle)
+                val paidFutureInstallments =
+                    schedRepo
+                        .byDateRange(monthStart, monthEnd)
+                        .filter { it.kind == ScheduleKind.INSTALLMENT && it.status == ScheduleStatus.PAID }
+                paidFutureInstallments.forEach { sched ->
+                    val plan = activeInstById[sched.refId] ?: return@forEach
+                    if (targetCycle < plan.startYearMonth || targetCycle > plan.endYearMonth) return@forEach
+                    val planMeta = allMetaByKey["${OpenFinanceEntityKind.INSTALLMENT.name}:${plan.id}"]
+                    val matchedByExpense =
+                        cycleExpenses.any { exp ->
+                            FinancialAnalytics.expenseMatchesInstallment(
+                                expense = exp,
+                                plan = plan,
+                                scheduledAmountCents = sched.amountCents,
+                                expenseMeta = allMetaByKey["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"],
+                                planMeta = planMeta,
+                            )
+                        }
+                    val closedBillArrivedForCard =
+                        plan.creditCardId?.let { cardId ->
+                            val linkedAccount = creditAccountByCardId[cardId]
+                            val matchedBill =
+                                linkedAccount?.let { acc ->
+                                    billsByAccountId[acc.id].orEmpty()
+                                        .filter { FinancialCycle.cycleMonthForDate(it.dueDate, cycleConfig) == targetCycle }
+                                        .maxByOrNull { it.dueDate }
+                                }
+                            matchedBill != null && (matchedBill.totalAmountCents > 0L || matchedBill.isPaid)
+                        } ?: false
+                    if (!matchedByExpense && !closedBillArrivedForCard) {
+                        runCatching { schedRepo.markStatus(sched.id, ScheduleStatus.DUE, null) }
+                        reconciled++
                     }
                 }
             }

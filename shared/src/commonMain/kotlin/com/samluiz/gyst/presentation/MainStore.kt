@@ -2384,6 +2384,7 @@ class MainStore(
                                 endYearMonth = candidate.endYearMonth,
                                 categoryId = candidate.categoryId,
                                 active = true,
+                                creditCardId = candidate.creditCardId,
                             )
                         createInstallmentPlanUseCase(plan)
                         // Mark past & already-billed cycles PAID so auto-tracked plans never double-count in Commitments
