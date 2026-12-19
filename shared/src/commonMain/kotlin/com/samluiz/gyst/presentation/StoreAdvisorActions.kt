@@ -156,7 +156,7 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
                 endMonth = it.endYearMonth,
             )
         } +
-            installments.filter { it.active }.map {
+            installments.filter { it.active && it.endYearMonth >= currentMonth }.map {
                 AdvisorCommitmentContext(
                     name = it.name,
                     kind = "INSTALLMENT",
@@ -372,7 +372,7 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
         nextFreedCashCents = nextFreedCashCents,
         categoryBreakdown = categoryBreakdown,
         largestExpenses = largestExpenses,
-        commitments = commitmentDetails.sortedByDescending { it.monthlyCents }.take(16),
+        commitments = commitmentDetails.sortedByDescending { it.monthlyCents }.take(30),
         previousMonthComparison = comparison,
         recordedMonthCount = monthHistory.size,
         cycleLabel = cycleLabel,
