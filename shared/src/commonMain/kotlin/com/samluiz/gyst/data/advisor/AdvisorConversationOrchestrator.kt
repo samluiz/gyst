@@ -8,6 +8,7 @@ import com.samluiz.gyst.domain.repository.CompleteConversationMessage
 import com.samluiz.gyst.domain.repository.ConversationRepository
 import com.samluiz.gyst.domain.service.AdvisorAttachment
 import com.samluiz.gyst.domain.service.AdvisorAttachmentKind
+import com.samluiz.gyst.domain.service.AdvisorBackgroundKeepAlive
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.service.AiCapability
 import com.samluiz.gyst.domain.service.AiFileInput
@@ -70,6 +71,7 @@ class AdvisorConversationOrchestrator(
     private val fallbackModelsResolver: (
         suspend (AdvisorConfig, String) -> List<com.samluiz.gyst.domain.service.AdvisorModelOption>
     )? = null,
+    private val backgroundKeepAlive: AdvisorBackgroundKeepAlive = AdvisorBackgroundKeepAlive.NoOp,
 ) {
     private val activeMutex = Mutex()
     private val activeByConversation = mutableMapOf<String, ActiveGeneration>()
@@ -190,6 +192,7 @@ class AdvisorConversationOrchestrator(
                 return@supervisorScope AdvisorGenerationOutcome.AlreadyRunning(proposedMessageId)
             }
 
+            backgroundKeepAlive.acquire()
             request.start()
             try {
                 request.await()
@@ -260,6 +263,7 @@ class AdvisorConversationOrchestrator(
                     AdvisorGenerationOutcome.Failed(active.messageId, code, safeDetail)
                 }
             } finally {
+                backgroundKeepAlive.release()
                 withContext(NonCancellable) {
                     activeMutex.withLock {
                         if (activeByConversation[conversationId] === active) activeByConversation.remove(conversationId)
@@ -327,6 +331,17 @@ class AdvisorConversationOrchestrator(
                 onPersistedChange = onPersistedChange,
             )
         } catch (primaryError: AiProviderException) {
+            if (active.partialLength == 0 && primaryError.code == AiProviderFailureCode.NETWORK) {
+                kotlinx.coroutines.delay(1_500L)
+                return executeForConfig(
+                    active = active,
+                    config = config,
+                    apiKey = apiKey,
+                    instructions = instructions,
+                    messages = contextMessages,
+                    onPersistedChange = onPersistedChange,
+                )
+            }
             if (active.partialLength > 0 || !isFallbackEligible(primaryError)) {
                 throw primaryError
             }

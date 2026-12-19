@@ -308,3 +308,23 @@ interface AdvisorService {
 
     suspend fun disconnect()
 }
+
+/**
+ * Platform hook that keeps the process/network alive (e.g., an Android short Foreground Service)
+ * while an Advisor generation is actively streaming, preventing background socket kills when the
+ * user switches apps or locks the screen.
+ */
+interface AdvisorBackgroundKeepAlive {
+    fun acquire()
+
+    fun release()
+
+    companion object {
+        val NoOp: AdvisorBackgroundKeepAlive =
+            object : AdvisorBackgroundKeepAlive {
+                override fun acquire() = Unit
+
+                override fun release() = Unit
+            }
+    }
+}

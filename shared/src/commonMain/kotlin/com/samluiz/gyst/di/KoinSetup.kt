@@ -107,6 +107,7 @@ private val sharedModule =
                 conversationRepository = get(),
                 providerProfileRepository = get(),
                 providerClient = get(),
+                backgroundKeepAlive = getOrNull() ?: com.samluiz.gyst.domain.service.AdvisorBackgroundKeepAlive.NoOp,
             )
         }
         single {

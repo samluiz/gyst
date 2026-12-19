@@ -15,6 +15,7 @@ import com.samluiz.gyst.domain.repository.ProviderProfileRepository
 import com.samluiz.gyst.domain.repository.SettingsRepository
 import com.samluiz.gyst.domain.service.AdvisorApiFormat
 import com.samluiz.gyst.domain.service.AdvisorAttachment
+import com.samluiz.gyst.domain.service.AdvisorBackgroundKeepAlive
 import com.samluiz.gyst.domain.service.AdvisorConfig
 import com.samluiz.gyst.domain.service.AdvisorFailure
 import com.samluiz.gyst.domain.service.AdvisorFailureCode
@@ -64,6 +65,7 @@ class OpenAiCompatibleAdvisorService(
     private val providerProfileRepository: ProviderProfileRepository? = null,
     private val providerClient: AiProviderClient = OpenAiCompatibleProviderClient(providedClient),
     private val modelCatalogService: AdvisorModelCatalogService = OpenAiCompatibleModelCatalogClient(providedClient),
+    private val backgroundKeepAlive: AdvisorBackgroundKeepAlive = AdvisorBackgroundKeepAlive.NoOp,
 ) : AdvisorService {
     private val mutableState = MutableStateFlow(AdvisorState())
     private val configurationMutex = Mutex()
@@ -73,6 +75,7 @@ class OpenAiCompatibleAdvisorService(
             AdvisorConversationOrchestrator(
                 conversationRepository = repository,
                 providerClient = providerClient,
+                backgroundKeepAlive = backgroundKeepAlive,
                 fallbackModelsResolver = { config, apiKey ->
                     val current = mutableState.value
                     if (

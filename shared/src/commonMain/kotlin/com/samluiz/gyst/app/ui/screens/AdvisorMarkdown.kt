@@ -283,7 +283,7 @@ private val leakedContextXmlTagNames =
     ).joinToString("|")
 private val leakedContextXmlTag =
     Regex(
-        """</?(?:$leakedContextXmlTagNames)(?:\s+[^>]*)?\s*/?>""",
+        """`*</?(?:$leakedContextXmlTagNames)(?:\s+[^>]*)?\s*/?>`*""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
     )
 

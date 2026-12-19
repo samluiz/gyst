@@ -25,6 +25,7 @@ import com.samluiz.gyst.domain.importer.StatementFilePickerService
 import com.samluiz.gyst.domain.openfinance.OpenFinanceActivityNotifier
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.service.AdvisorAttachmentPickerService
+import com.samluiz.gyst.domain.service.AdvisorBackgroundKeepAlive
 import com.samluiz.gyst.domain.service.AdvisorSecretStore
 import com.samluiz.gyst.domain.service.AppUpdateService
 import com.samluiz.gyst.domain.service.AutomaticTransactionDetectionService
@@ -55,6 +56,7 @@ fun androidPlatformModule(context: Context): org.koin.core.module.Module {
             AndroidAppUpdateService(context.applicationContext)
         }
         single<AdvisorSecretStore> { AndroidAdvisorSecretStore(context.applicationContext) }
+        single<AdvisorBackgroundKeepAlive> { AndroidAdvisorBackgroundKeepAlive(context.applicationContext) }
         single { AndroidImageSourceService(context.applicationContext) }
         single<ImageSourceService> { get<AndroidImageSourceService>() }
         single { AndroidStatementFilePickerService(context.applicationContext) }
