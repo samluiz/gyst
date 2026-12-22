@@ -693,7 +693,8 @@ SET category_id = :newCategoryId,
     amount_cents = :newAmountCents,
     note = :newNote,
     merchant = :newMerchant,
-    payment_method = :newPaymentMethod
+    payment_method = :newPaymentMethod,
+    credit_card_id = :newCreditCardId
 WHERE occurred_at > :fromDate
   AND recurrence_type = 'MONTHLY'
   AND schedule_item_id IS NULL
@@ -728,10 +729,16 @@ WHERE start_year_month <= :yearMonth
   AND (end_year_month IS NULL OR end_year_month >= :yearMonth)
 ORDER BY day_of_month, id;
 
-endRecurringExpenseSeries:
+endRecurringExpenseSeries {
+DELETE FROM recurring_expense_series
+WHERE id = :id
+  AND start_year_month > :lastActiveMonth;
+
 UPDATE recurring_expense_series
 SET active = 0, end_year_month = :lastActiveMonth
-WHERE id = :id;
+WHERE id = :id
+  AND start_year_month <= :lastActiveMonth;
+}
 
 selectExpenseById:
 SELECT * FROM expense WHERE id = ? LIMIT 1;

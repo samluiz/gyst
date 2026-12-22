@@ -15,6 +15,10 @@ import com.samluiz.gyst.domain.model.PlannedIncome
 import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.YearMonth
+import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
+import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
+import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBill
+import com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBillPayment
 import com.samluiz.gyst.domain.service.AdvisorBankAccountContext
 import com.samluiz.gyst.domain.service.AdvisorCardBillContext
 import com.samluiz.gyst.domain.service.AdvisorCashFlowContext
@@ -472,5 +476,228 @@ class CycleConsistencyAndCashFlowTest {
                 installments = plans,
             )
         assertEquals(114_095L, billsAfterPost.single().displayAmountCents)
+    }
+
+    @Test
+    fun cycleCashFlowPreservesCycleSpendOnCardsWithProjectedItems() {
+        val bills =
+            listOf(
+                OpenCardBillSummary(
+                    cardId = "c-proj",
+                    cardName = "Card Projected",
+                    closingDay = 25,
+                    dueDay = 4,
+                    cycleSpendCents = 250_000L,
+                    liveBalanceCents = 250_000L,
+                    daysUntilClosing = 5,
+                    daysUntilDue = 14,
+                    openBillAmountCents = null,
+                    isPaid = false,
+                    isClosed = false,
+                    projectedScheduleCents = 100_000L,
+                    projectedItemsCount = 1,
+                ),
+            )
+        val bankAccounts =
+            listOf(
+                BankAccountBalanceSummary(
+                    accountId = "b1",
+                    itemId = "it1",
+                    institutionName = "Nubank",
+                    displayLabel = "Nubank",
+                    brandId = "nubank",
+                    lastDigits = null,
+                    ownerLabel = null,
+                    balanceCents = 1_000_000L,
+                    positiveShareBps = 10_000,
+                    status = "UPDATED",
+                ),
+            )
+
+        val snapshot =
+            FinancialAnalytics.computeCycleCashFlowSnapshot(
+                receivedIncomeCents = 1_000_000L,
+                recordedExpensesCents = 250_000L,
+                pendingIncomeCents = 0L,
+                pendingCommitmentsCents = 100_000L,
+                openCardBills = bills,
+                cycleExpenses = emptyList(),
+                bankAccountBalances = bankAccounts,
+            )
+
+        assertTrue(bills.single().isProjected)
+        // Posted cycle spend (250k) stays in unpaidCardBillsCents; projected schedule (100k) is counted once in pendingCommitmentsCents.
+        assertEquals(250_000L, snapshot.unpaidCardBillsCents)
+        assertEquals(350_000L, snapshot.remainingCashOutflowsCents)
+        assertEquals(650_000L, snapshot.projectedRealCashCents)
+    }
+
+    @Test
+    fun openCardBillDoesNotAttributePriorBillFullPaymentToNextCycleWhenGapExceedsTenDays() {
+        val card =
+            CreditCard(
+                id = "card-gap",
+                name = "Long Gap Card",
+                closingDay = 25,
+                dueDay = 17,
+                active = true,
+            )
+        val linkedAccount =
+            OpenFinanceAccount(
+                id = "acc-gap",
+                itemId = "item-gap",
+                institutionName = "Bank",
+                name = "Long Gap Card",
+                type = OpenFinanceAccountType.CREDIT,
+                enabled = true,
+                mappedCreditCardId = "card-gap",
+                creditClosingDay = 25,
+                creditDueDay = 17,
+            )
+        val priorBill =
+            OpenFinanceCreditBill(
+                id = "bill-nov",
+                accountId = "acc-gap",
+                dueDate = LocalDate(2026, 12, 17),
+                closingDate = LocalDate(2026, 11, 25),
+                totalAmountCents = 300_000L,
+                payments =
+                    listOf(
+                        // Paid on Dec 17 — inside [Dec 25 - 10d .. Jan 17 + 10d], but belongs to prior bill (before Dec 25 closing).
+                        OpenFinanceCreditBillPayment(
+                            paymentDate = LocalDate(2026, 12, 17),
+                            amountCents = 300_000L,
+                            valueType = "FULL_PAYMENT",
+                        ),
+                    ),
+            )
+        val nextBill =
+            OpenFinanceCreditBill(
+                id = "bill-dec",
+                accountId = "acc-gap",
+                dueDate = LocalDate(2027, 1, 17),
+                closingDate = LocalDate(2026, 12, 25),
+                totalAmountCents = 180_000L,
+                payments = emptyList(),
+            )
+
+        val summaries =
+            FinancialAnalytics.computeOpenCardBills(
+                cards = listOf(card),
+                expenses = emptyList(),
+                openFinanceAccounts = listOf(linkedAccount),
+                today = LocalDate(2026, 12, 28),
+                selectedMonth = YearMonth(2027, 1),
+                cycleConfig = FinancialCycleConfig(mode = BudgetCycleMode.CALENDAR_MONTH),
+                creditBills = listOf(priorBill, nextBill),
+            )
+
+        val nextSummary = summaries.single()
+        assertEquals(180_000L, nextSummary.openBillAmountCents)
+        assertEquals(0L, nextSummary.paidAmountCents)
+        assertFalse(nextSummary.isPaid)
+
+        // Contrast: early payment attached to prior bill that occurred ON OR AFTER next bill's closingDate IS captured.
+        val priorBillWithEarlyNextPayment =
+            priorBill.copy(
+                payments =
+                    priorBill.payments +
+                        OpenFinanceCreditBillPayment(
+                            paymentDate = LocalDate(2026, 12, 26),
+                            amountCents = 180_000L,
+                            valueType = "FULL_PAYMENT",
+                        ),
+            )
+        val paidSummaries =
+            FinancialAnalytics.computeOpenCardBills(
+                cards = listOf(card),
+                expenses = emptyList(),
+                openFinanceAccounts = listOf(linkedAccount),
+                today = LocalDate(2026, 12, 28),
+                selectedMonth = YearMonth(2027, 1),
+                cycleConfig = FinancialCycleConfig(mode = BudgetCycleMode.CALENDAR_MONTH),
+                creditBills = listOf(priorBillWithEarlyNextPayment, nextBill),
+            )
+        assertEquals(180_000L, paidSummaries.single().paidAmountCents)
+        assertTrue(paidSummaries.single().isPaid)
+    }
+
+    @Test
+    fun reconcilePlannedIncomesPreservesManuallyMarkedUnmatchedIncomeAlongsideBankDeposit() {
+        val dec = YearMonth(2026, 12)
+        val (cycleStart, cycleEnd) = FinancialCycle.bounds(dec, cycleConfig)
+        val plannedIncomes =
+            listOf(
+                PlannedIncome(
+                    id = "p-salary",
+                    name = "Salário",
+                    amountCents = 1_000_000L,
+                    recurringMonthly = true,
+                    expectedDay = 30,
+                    startYearMonth = YearMonth(2026, 1),
+                    createdAt = createdAt,
+                ),
+                PlannedIncome(
+                    id = "p-freelance",
+                    name = "Freelance",
+                    amountCents = 200_000L,
+                    recurringMonthly = false,
+                    expectedDay = 10,
+                    startYearMonth = dec,
+                    receivedYearMonths = setOf(dec),
+                    createdAt = createdAt,
+                ),
+            )
+        val cycleIncomes =
+            listOf(
+                IncomeEntry(
+                    id = "inc-salary",
+                    receivedAt = LocalDate(2026, 11, 27),
+                    amountCents = 1_000_000L,
+                    description = "TED Salário",
+                    kind = IncomeKind.INCOME,
+                    createdAt = createdAt,
+                ),
+            )
+
+        val result =
+            FinancialAnalytics.reconcilePlannedIncomes(
+                yearMonth = dec,
+                cycleStart = cycleStart,
+                cycleEnd = cycleEnd,
+                today = LocalDate(2026, 12, 14),
+                plannedIncomes = plannedIncomes,
+                cycleIncomes = cycleIncomes,
+                includeRefundsAsIncome = true,
+            )
+
+        val freelance = result.items.first { it.plannedIncome.id == "p-freelance" }
+        assertEquals(PlannedIncomeReceiptSource.MANUAL, freelance.source)
+        assertNull(freelance.matchedIncomeId)
+        assertEquals(1_200_000L, result.effectiveActiveIncomeCents)
+        assertEquals(1_200_000L, result.effectiveActiveNonRefundIncomeCents)
+
+        // Adding a smaller unmatched refund must not swallow the manual unmatched floor.
+        val withRefund =
+            FinancialAnalytics.reconcilePlannedIncomes(
+                yearMonth = dec,
+                cycleStart = cycleStart,
+                cycleEnd = cycleEnd,
+                today = LocalDate(2026, 12, 14),
+                plannedIncomes = plannedIncomes,
+                cycleIncomes =
+                    cycleIncomes +
+                        IncomeEntry(
+                            id = "inc-refund",
+                            receivedAt = LocalDate(2026, 12, 3),
+                            amountCents = 50_000L,
+                            description = "Reembolso",
+                            kind = IncomeKind.REFUND,
+                            createdAt = createdAt,
+                        ),
+                includeRefundsAsIncome = true,
+            )
+        assertEquals(1_200_000L, withRefund.effectiveActiveIncomeCents)
+        assertEquals(1_200_000L, withRefund.effectiveActiveNonRefundIncomeCents)
     }
 }

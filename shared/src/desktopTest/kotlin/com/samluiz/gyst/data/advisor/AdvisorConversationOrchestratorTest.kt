@@ -29,6 +29,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -353,6 +354,56 @@ class AdvisorConversationOrchestratorTest {
             assertEquals("gemini-2.5-flash", assistant.modelId)
         }
 
+    @Test
+    fun retryWhileActiveGenerationIsCancellingWaitsForSlotAndCompletesWithoutClobber() =
+        runTest {
+            createConversation()
+            val blockingCancelRepo = BlockingCancelConversationRepository(conversations)
+            val streamStarted = CompletableDeferred<Unit>()
+            val provider =
+                ScriptedProvider(
+                    textResponse = AiProviderResponse("Retried successfully"),
+                    stream = {
+                        flow {
+                            emit(AiStreamEvent.ContentDelta("Stale partial"))
+                            streamStarted.complete(Unit)
+                            awaitCancellation()
+                        }
+                    },
+                )
+            val orchestrator = AdvisorConversationOrchestrator(blockingCancelRepo, provider)
+
+            val first = async { orchestrator.generate(command(streaming = true)) }
+            streamStarted.await()
+
+            val retryDeferred =
+                async {
+                    orchestrator.retry(
+                        conversationId = CONVERSATION_ID,
+                        assistantMessageId = "assistant-1",
+                        config = config(streaming = false),
+                        apiKey = "key",
+                        instructions = "system",
+                    )
+                }
+
+            blockingCancelRepo.cancelEntered.await()
+            // While cancel terminal persistence is still running, retry must NOT have acquired the slot yet.
+            yield()
+            assertEquals(false, retryDeferred.isCompleted)
+
+            blockingCancelRepo.releaseCancel.complete(Unit)
+
+            assertIs<AdvisorGenerationOutcome.Cancelled>(first.await())
+            val retryOutcome = retryDeferred.await()
+            assertIs<AdvisorGenerationOutcome.Completed>(retryOutcome)
+
+            val assistant = conversations.messages(CONVERSATION_ID).last()
+            assertEquals("assistant-1", assistant.id)
+            assertEquals(ConversationMessageStatus.COMPLETED, assistant.status)
+            assertEquals("Retried successfully", assistant.content)
+        }
+
     private suspend fun createConversation() {
         val now = Instant.parse("2026-07-14T12:00:00Z")
         conversations.create(
@@ -406,6 +457,23 @@ class AdvisorConversationOrchestratorTest {
 
     private companion object {
         const val CONVERSATION_ID = "conversation-1"
+    }
+}
+
+private class BlockingCancelConversationRepository(
+    private val delegate: ConversationRepository,
+) : ConversationRepository by delegate {
+    val cancelEntered = CompletableDeferred<Unit>()
+    val releaseCancel = CompletableDeferred<Unit>()
+
+    override suspend fun cancel(
+        messageId: String,
+        partialContent: String,
+        updatedAt: Instant,
+    ) {
+        cancelEntered.complete(Unit)
+        releaseCancel.await()
+        delegate.cancel(messageId, partialContent, updatedAt)
     }
 }
 

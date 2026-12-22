@@ -165,7 +165,7 @@ class EncryptedConfigBackupManager(
                         model = entry.model.trim(),
                         apiFormat = entry.apiFormat.trim().ifBlank { "CHAT_COMPLETIONS" },
                         capabilities = entry.capabilities.toProviderCapabilities(),
-                        active = profileId == targetActiveId,
+                        active = true,
                         createdAt = existing?.createdAt ?: now,
                         updatedAt = now,
                         lastUsedAt = existing?.lastUsedAt,

@@ -50,7 +50,10 @@ class SqlRecurringExpenseRepository(private val holder: DatabaseHolder) : Recurr
         lastActiveMonth: YearMonth,
     ) {
         holder.withDatabase { db ->
-            db.financeQueries.endRecurringExpenseSeries(lastActiveMonth.toString(), id)
+            db.financeQueries.endRecurringExpenseSeries(
+                id = id,
+                lastActiveMonth = lastActiveMonth.toString(),
+            )
         }
     }
 }

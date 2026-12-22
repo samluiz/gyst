@@ -335,29 +335,57 @@ internal class StoreExpenseActions(
         val current = installmentRepository.list().firstOrNull { it.id == installmentId } ?: return
         val currentMonth = getState().currentMonth
         val start = current.startYearMonth
-        val monthStart = LocalDate(currentMonth.year, currentMonth.month, 1)
-        scheduleRepository.deleteByRefAndKindFromDate(installmentId, ScheduleKind.INSTALLMENT, monthStart)
         val resolvedCardId = creditCardId?.takeIf(String::isNotBlank)
         val linkedCardDueDay =
             resolvedCardId?.let { cardId ->
                 getState().creditCards.firstOrNull { it.id == cardId }?.dueDay
             } ?: 1
-        createInstallmentPlanUseCase(
-            plan =
-                InstallmentPlan(
-                    id = installmentId,
-                    name = safeName,
-                    totalInstallments = safeInstallments,
-                    totalAmountCents = amountCents,
-                    monthlyAmountCents = monthlyAmountCents,
-                    startYearMonth = start,
-                    endYearMonth = start.plusMonths(safeInstallments - 1),
-                    categoryId = categoryId,
-                    active = true,
-                    creditCardId = resolvedCardId,
-                ),
-            dueDayOfMonth = linkedCardDueDay,
-        )
+        val updatedPlan =
+            InstallmentPlan(
+                id = installmentId,
+                name = safeName,
+                totalInstallments = safeInstallments,
+                totalAmountCents = amountCents,
+                monthlyAmountCents = monthlyAmountCents,
+                startYearMonth = start,
+                endYearMonth = start.plusMonths(safeInstallments - 1),
+                categoryId = categoryId,
+                active = true,
+                creditCardId = resolvedCardId,
+            )
+        installmentRepository.upsert(updatedPlan)
+
+        val monthStart = LocalDate(currentMonth.year, currentMonth.month, 1)
+        scheduleRepository.deleteByRefAndKindFromDate(installmentId, ScheduleKind.INSTALLMENT, monthStart)
+
+        val (startBounds, _) = monthBounds(start)
+        val (_, endBounds) = monthBounds(updatedPlan.endYearMonth)
+        val existingByMonth =
+            scheduleRepository.byDateRange(startBounds, endBounds)
+                .filter { it.refId == installmentId && it.kind == ScheduleKind.INSTALLMENT }
+                .groupBy { YearMonth.fromDate(it.dueDate) }
+
+        repeat(updatedPlan.totalInstallments) { index ->
+            val month = updatedPlan.startYearMonth.plusMonths(index)
+            if (month < currentMonth) return@repeat
+            val existingForMonth = existingByMonth[month].orEmpty()
+            if (existingForMonth.any { it.status == ScheduleStatus.PAID }) return@repeat
+            val safeDay = linkedCardDueDay.coerceIn(1, monthBounds(month).second.day)
+            val due = LocalDate(month.year, month.month, safeDay)
+            if (existingForMonth.none { it.dueDate == due }) {
+                scheduleRepository.upsert(
+                    PaymentScheduleItem(
+                        id = id("sch-ins"),
+                        kind = ScheduleKind.INSTALLMENT,
+                        refId = updatedPlan.id,
+                        categoryId = updatedPlan.categoryId,
+                        dueDate = due,
+                        amountCents = installmentAmountAt(updatedPlan.totalAmountCents, updatedPlan.totalInstallments, index),
+                        status = ScheduleStatus.DUE,
+                    ),
+                )
+            }
+        }
         refresh(false)
     }
 

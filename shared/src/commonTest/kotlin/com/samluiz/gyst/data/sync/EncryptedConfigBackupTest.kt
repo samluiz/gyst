@@ -212,6 +212,63 @@ class EncryptedConfigBackupTest {
         }
 
     @Test
+    fun managerRestoreKeepsSecondaryAdvisorProfilesActive() =
+        runTest {
+            val sourceSettings = InMemorySettingsRepository()
+            val sourceProfiles = InMemoryProviderProfileRepository()
+            val sourceSecrets = InMemorySecretStore()
+
+            val primaryProfile =
+                ProviderProfile(
+                    id = "prof-primary",
+                    providerId = "openai",
+                    displayName = "Primary OpenAI",
+                    baseUrl = "https://api.openai.com/v1",
+                    model = "gpt-4.1",
+                    apiFormat = "CHAT_COMPLETIONS",
+                    capabilities = ProviderCapabilities(textGeneration = true, visionInput = true),
+                    active = true,
+                    createdAt = Instant.parse("2026-01-01T00:00:00Z"),
+                    updatedAt = Instant.parse("2026-01-02T00:00:00Z"),
+                )
+            val secondaryProfile =
+                ProviderProfile(
+                    id = "prof-secondary",
+                    providerId = "gemini",
+                    displayName = "Secondary Gemini",
+                    baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+                    model = "gemini-2.5-pro",
+                    apiFormat = "CHAT_COMPLETIONS",
+                    capabilities = ProviderCapabilities(textGeneration = true, visionInput = true),
+                    active = true,
+                    createdAt = Instant.parse("2026-01-01T00:00:00Z"),
+                    updatedAt = Instant.parse("2026-01-03T00:00:00Z"),
+                )
+            sourceProfiles.upsert(primaryProfile)
+            sourceProfiles.upsert(secondaryProfile)
+            sourceSecrets.writeApiKey("prof-primary", "sk-primary")
+            sourceSecrets.writeApiKey("prof-secondary", "AIza-secondary")
+            sourceSettings.setString(EncryptedConfigBackupManager.KEY_ADVISOR_PROFILE_ID, "prof-primary")
+
+            val sourceManager = EncryptedConfigBackupManager(sourceSettings, sourceProfiles, sourceSecrets)
+            val encrypted = sourceManager.encryptCurrentConfig("my-passphrase", iterations = 10_000)
+
+            val targetSettings = InMemorySettingsRepository()
+            val targetProfiles = InMemoryProviderProfileRepository()
+            val targetSecrets = InMemorySecretStore()
+            val targetManager = EncryptedConfigBackupManager(targetSettings, targetProfiles, targetSecrets)
+
+            val result = targetManager.decryptAndRestore(encrypted, "my-passphrase")
+
+            assertEquals(2, result.restoredAdvisorProfiles)
+            assertEquals("prof-primary", targetSettings.getString(EncryptedConfigBackupManager.KEY_ADVISOR_PROFILE_ID))
+            assertTrue(targetProfiles.get("prof-primary")?.active == true)
+            assertTrue(targetProfiles.get("prof-secondary")?.active == true)
+            assertEquals(2, targetProfiles.listVisionCapable().size)
+            assertEquals("AIza-secondary", targetSecrets.readApiKey("prof-secondary"))
+        }
+
+    @Test
     fun wrongPassphraseRestoreDoesNotOverwriteExistingLocalSecrets() =
         runTest {
             val settings = InMemorySettingsRepository()

@@ -270,7 +270,7 @@ class ComputeCashFlowForecastUseCase(
             }
         var carryIncome =
             if (startPlannedFixedIncome > 0L) {
-                startPlannedFixedIncome
+                startBudget?.totalIncomeCents ?: 0L
             } else {
                 maxOf(startLoggedRecurringIncome, startBudget?.totalIncomeCents ?: 0L, fallbackIncomeCents)
             }
@@ -315,8 +315,6 @@ class ComputeCashFlowForecastUseCase(
             val budgetIncome = budget?.totalIncomeCents ?: 0L
             val applicablePlannedIncomes = activePlannedIncomes.filter { it.appliesToMonth(ym) }
             val plannedIncomesTotal = applicablePlannedIncomes.sumOf { it.amountForMonth(ym) }
-            val plannedFixedIncome =
-                applicablePlannedIncomes.filter { it.recurringMonthly }.sumOf { it.amountCents }
             val currentMonthLoggedIncome =
                 if (includeRefundsAsIncome) startLoggedTotalIncome else startLoggedRecurringIncome
             val reconciliation =
@@ -345,9 +343,7 @@ class ComputeCashFlowForecastUseCase(
                     loggedRecurringIncome > 0L -> loggedRecurringIncome
                     else -> 0L
                 }
-            if (plannedFixedIncome > 0L) {
-                carryIncome = plannedFixedIncome
-            } else if (plannedIncomesTotal == 0L && (budgetIncome > 0L || loggedRecurringIncome > carryIncome)) {
+            if (plannedIncomesTotal == 0L && (budgetIncome > 0L || loggedRecurringIncome > carryIncome)) {
                 carryIncome = recurringIncomeForMonth
             }
             if (allocations.isNotEmpty() && (budgetIncome > 0L || loggedRecurringIncome > carryIncome)) {

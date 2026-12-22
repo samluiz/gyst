@@ -137,6 +137,7 @@ class FinancialReminderRunner(
                     activeCycleMonth = activeCycleMonth,
                     cycleStart = cycleStart,
                     cycleEnd = cycleEnd,
+                    cycleConfig = cycleConfig,
                     preferences = prefs,
                     alreadySentKeys = alreadySent,
                     languageCode = languageCode,

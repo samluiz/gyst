@@ -194,6 +194,115 @@ class StoreExpenseActionsTest {
             actions.deleteSubscription("sub-1")
             assertEquals(LocalDate(1900, 1, 1), scheduleRepo.deletedFromDates.last())
         }
+
+    @Test
+    fun updateInstallmentDoesNotDuplicatePastOrPaidSchedulesWhenCardDueDayChanges() =
+        runTest {
+            val expenseRepo = FakeExpenseRepo()
+            val subRepo = FakeSubscriptionRepo()
+            val instRepo = FakeInstallmentRepo()
+            val recurringRepo = FakeRecurringExpenseRepo()
+            val scheduleRepo = FakeScheduleRepo()
+            val card = CreditCard(id = "card-15", name = "C6", closingDay = 8, dueDay = 15, active = true)
+            val state =
+                MainState(
+                    currentMonth = YearMonth(2026, 7),
+                    creditCards = listOf(card),
+                )
+
+            instRepo.upsert(
+                InstallmentPlan(
+                    id = "inst-1",
+                    name = "Laptop",
+                    totalInstallments = 4,
+                    totalAmountCents = 400_00L,
+                    monthlyAmountCents = 100_00L,
+                    startYearMonth = YearMonth(2026, 5),
+                    endYearMonth = YearMonth(2026, 8),
+                    categoryId = "cat-tech",
+                    active = true,
+                    creditCardId = null,
+                ),
+            )
+            scheduleRepo.upsert(
+                PaymentScheduleItem(
+                    id = "sch-may",
+                    kind = ScheduleKind.INSTALLMENT,
+                    refId = "inst-1",
+                    categoryId = "cat-tech",
+                    dueDate = LocalDate(2026, 5, 1),
+                    amountCents = 100_00L,
+                    status = ScheduleStatus.PAID,
+                ),
+            )
+            scheduleRepo.upsert(
+                PaymentScheduleItem(
+                    id = "sch-jun",
+                    kind = ScheduleKind.INSTALLMENT,
+                    refId = "inst-1",
+                    categoryId = "cat-tech",
+                    dueDate = LocalDate(2026, 6, 1),
+                    amountCents = 100_00L,
+                    status = ScheduleStatus.DUE,
+                ),
+            )
+            scheduleRepo.upsert(
+                PaymentScheduleItem(
+                    id = "sch-jul-paid",
+                    kind = ScheduleKind.INSTALLMENT,
+                    refId = "inst-1",
+                    categoryId = "cat-tech",
+                    dueDate = LocalDate(2026, 7, 1),
+                    amountCents = 100_00L,
+                    status = ScheduleStatus.PAID,
+                ),
+            )
+            scheduleRepo.upsert(
+                PaymentScheduleItem(
+                    id = "sch-aug-due",
+                    kind = ScheduleKind.INSTALLMENT,
+                    refId = "inst-1",
+                    categoryId = "cat-tech",
+                    dueDate = LocalDate(2026, 8, 1),
+                    amountCents = 100_00L,
+                    status = ScheduleStatus.DUE,
+                ),
+            )
+
+            val actions =
+                StoreExpenseActions(
+                    expenseRepository = expenseRepo,
+                    subscriptionRepository = subRepo,
+                    installmentRepository = instRepo,
+                    recurringExpenseRepository = recurringRepo,
+                    scheduleRepository = scheduleRepo,
+                    addOrUpdateExpenseUseCase = AddOrUpdateExpenseUseCase(expenseRepo),
+                    upsertSubscriptionUseCase = UpsertSubscriptionUseCase(subRepo, scheduleRepo),
+                    createInstallmentPlanUseCase = CreateInstallmentPlanUseCase(instRepo, scheduleRepo),
+                    getState = { state },
+                    refresh = { },
+                )
+
+            actions.updateInstallment(
+                installmentId = "inst-1",
+                name = "Laptop Pro",
+                amountCents = 480_00L,
+                totalInstallments = 4,
+                categoryId = "cat-tech",
+                creditCardId = "card-15",
+            )
+
+            val allSchedules = scheduleRepo.byDateRange(LocalDate(2026, 1, 1), LocalDate(2026, 12, 31))
+            assertEquals(1, allSchedules.count { YearMonth.fromDate(it.dueDate) == YearMonth(2026, 5) })
+            assertEquals(1, allSchedules.count { YearMonth.fromDate(it.dueDate) == YearMonth(2026, 6) })
+            assertEquals(1, allSchedules.count { YearMonth.fromDate(it.dueDate) == YearMonth(2026, 7) })
+            assertEquals(1, allSchedules.count { YearMonth.fromDate(it.dueDate) == YearMonth(2026, 8) })
+
+            val augSchedule = allSchedules.single { YearMonth.fromDate(it.dueDate) == YearMonth(2026, 8) }
+            assertEquals(LocalDate(2026, 8, 15), augSchedule.dueDate)
+            assertEquals(120_00L, augSchedule.amountCents)
+            assertEquals(ScheduleStatus.DUE, augSchedule.status)
+        }
 }
 
 private class FakeExpenseRepo : ExpenseRepository {
@@ -311,20 +420,24 @@ private class FakeRecurringExpenseRepo : RecurringExpenseRepository {
 
 private class FakeScheduleRepo : ScheduleRepository {
     val deletedFromDates = mutableListOf<LocalDate>()
+    private val items = mutableListOf<PaymentScheduleItem>()
 
-    override suspend fun upsert(item: PaymentScheduleItem) = Unit
+    override suspend fun upsert(item: PaymentScheduleItem) {
+        items.removeAll { it.id == item.id }
+        items += item
+    }
 
     override suspend fun byDateRange(
         from: LocalDate,
         to: LocalDate,
-    ): List<PaymentScheduleItem> = emptyList()
+    ): List<PaymentScheduleItem> = items.filter { it.dueDate in from..to }
 
     override suspend fun findByRefAndDate(
         refId: String,
         dueDate: LocalDate,
-    ): PaymentScheduleItem? = null
+    ): PaymentScheduleItem? = items.firstOrNull { it.refId == refId && it.dueDate == dueDate }
 
-    override suspend fun findById(id: String): PaymentScheduleItem? = null
+    override suspend fun findById(id: String): PaymentScheduleItem? = items.firstOrNull { it.id == id }
 
     override suspend fun deleteByRefAndKindFromDate(
         refId: String,
@@ -332,6 +445,12 @@ private class FakeScheduleRepo : ScheduleRepository {
         fromDateInclusive: LocalDate,
     ) {
         deletedFromDates += fromDateInclusive
+        items.removeAll {
+            it.refId == refId &&
+                it.kind == kind &&
+                it.dueDate >= fromDateInclusive &&
+                it.status == ScheduleStatus.DUE
+        }
     }
 
     override suspend fun markStatus(

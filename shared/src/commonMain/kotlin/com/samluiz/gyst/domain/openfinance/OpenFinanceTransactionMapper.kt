@@ -857,7 +857,8 @@ object OpenFinanceTransactionMapper {
         preferredRefId: String? = null,
     ): PaymentScheduleItem? {
         val txCycleMonth = FinancialCycle.cycleMonthForDate(tx.date, cycleConfig)
-        val sameMonthDue = remainingDueSchedules.filter { YearMonth.fromDate(it.dueDate) == txCycleMonth }
+        val sameMonthDue =
+            remainingDueSchedules.filter { FinancialCycle.cycleMonthForDate(it.dueDate, cycleConfig) == txCycleMonth }
         if (sameMonthDue.isEmpty()) return null
 
         val byPreferredRef =
@@ -1207,6 +1208,10 @@ object OpenFinanceTransactionMapper {
             StatementRowKind.EXPENSE ->
                 existingExpenses.any { existing ->
                     val existingDesc = normalizeTransactionText(existing.displayDescription().orEmpty())
+                    val existingTokens = meaningfulTokens(existingDesc)
+                    val descMatches =
+                        (normalizedDesc.isNotBlank() && existingDesc == normalizedDesc) ||
+                            existingTokens.any { it in descTokens }
                     val sameExactAmount = existing.amountCents == tx.amountCents
                     val gap =
                         minOf(
@@ -1214,32 +1219,27 @@ object OpenFinanceTransactionMapper {
                             originalPurchaseDate?.let { daysApart(existing.occurredAt, it) } ?: Int.MAX_VALUE,
                         )
                     val sameDayOrMatchingDesc =
-                        sameExactAmount &&
-                            (
-                                gap <= 1 ||
-                                    (
-                                        gap <= CARD_POSTING_DEDUP_WINDOW_DAYS &&
-                                            (
-                                                existingDesc == normalizedDesc ||
-                                                    meaningfulTokens(existingDesc).any { it in descTokens }
-                                            )
-                                    )
-                            )
+                        sameExactAmount && gap <= CARD_POSTING_DEDUP_WINDOW_DAYS && descMatches
                     val recurringSameMonthMatch =
                         existing.recurrenceType == RecurrenceType.MONTHLY &&
                             YearMonth.fromDate(existing.occurredAt) == txMonth &&
                             sameExactAmount &&
-                            (existingDesc == normalizedDesc || meaningfulTokens(existingDesc).any { it in descTokens })
+                            descMatches
                     sameDayOrMatchingDesc || recurringSameMonthMatch
                 }
             StatementRowKind.INCOME, StatementRowKind.REFUND ->
                 existingIncomes.any { existing ->
+                    val existingDesc = normalizeTransactionText(existing.description)
+                    val existingTokens = meaningfulTokens(existingDesc)
+                    val descMatches =
+                        (normalizedDesc.isNotBlank() && existingDesc == normalizedDesc) ||
+                            existingTokens.any { it in descTokens }
                     val gap =
                         minOf(
                             daysApart(existing.receivedAt, tx.date),
                             originalPurchaseDate?.let { daysApart(existing.receivedAt, it) } ?: Int.MAX_VALUE,
                         )
-                    existing.amountCents == tx.amountCents && gap <= CARD_POSTING_DEDUP_WINDOW_DAYS
+                    existing.amountCents == tx.amountCents && gap <= CARD_POSTING_DEDUP_WINDOW_DAYS && descMatches
                 }
         }
     }

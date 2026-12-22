@@ -24,6 +24,7 @@ import com.samluiz.gyst.domain.service.prepareAttachmentTextContext
 import com.samluiz.gyst.domain.service.supports
 import com.samluiz.gyst.logging.AppLogger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -155,17 +156,15 @@ class AdvisorConversationOrchestrator(
 
     suspend fun cancel(conversationId: String): Boolean {
         val active = activeMutex.withLock { activeByConversation[conversationId] } ?: return false
-        active.job?.let { job ->
-            job.cancel(CancellationException("Cancelled by user"))
-            job.join()
-        }
+        active.job?.cancel(CancellationException("Cancelled by user"))
+        active.slotCompleted.await()
         return true
     }
 
     suspend fun cancelAll() {
-        val jobs = activeMutex.withLock { activeByConversation.values.mapNotNull(ActiveGeneration::job) }
-        jobs.forEach { job -> job.cancel(CancellationException("Database replacement requested")) }
-        jobs.forEach { job -> job.join() }
+        val actives = activeMutex.withLock { activeByConversation.values.toList() }
+        actives.forEach { active -> active.job?.cancel(CancellationException("Database replacement requested")) }
+        actives.forEach { active -> active.slotCompleted.await() }
     }
 
     private suspend fun runWithGenerationSlot(
@@ -268,6 +267,7 @@ class AdvisorConversationOrchestrator(
                     activeMutex.withLock {
                         if (activeByConversation[conversationId] === active) activeByConversation.remove(conversationId)
                     }
+                    active.slotCompleted.complete(Unit)
                 }
             }
         }
@@ -520,6 +520,7 @@ private class ActiveGeneration(
     var messagePersisted: Boolean = false,
     var terminalPersisted: Boolean = false,
     var job: Job? = null,
+    val slotCompleted: CompletableDeferred<Unit> = CompletableDeferred(),
 ) {
     private val partialContentBuffer = StringBuilder()
 

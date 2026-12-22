@@ -942,6 +942,73 @@ class FinanceUseCasesTest {
             assertEquals(0L, forecastOpenFinanceNoRefunds[2].recurringCents)
             assertEquals(1_250_000L, forecastOpenFinanceNoRefunds[1].incomeCents)
         }
+
+    @Test
+    fun forecastStopsProjectingEndedRecurringPlannedIncomeAfterEndYearMonth() =
+        runTest {
+            val budgetRepo = FakeBudgetRepository()
+            val expenseRepo = FakeExpenseRepository()
+            val scheduleRepo = FakeScheduleRepository()
+            val recurringRepo = FakeRecurringExpenseRepository()
+            val incomeRepo = FakeIncomeRepository()
+            val plannedIncomeRepo = FakePlannedIncomeRepository()
+            val createdAt = Instant.parse("2026-07-01T12:00:00Z")
+
+            plannedIncomeRepo.upsert(
+                PlannedIncome(
+                    id = "pi-temp-contract",
+                    name = "Contrato Temporário",
+                    amountCents = 500_000L,
+                    recurringMonthly = true,
+                    expectedDay = 5,
+                    startYearMonth = YearMonth(2026, 7),
+                    endYearMonth = YearMonth(2026, 8),
+                    createdAt = createdAt,
+                ),
+            )
+            incomeRepo.upsert(
+                IncomeEntry(
+                    id = "inc-jul",
+                    receivedAt = LocalDate(2026, 7, 5),
+                    amountCents = 500_000L,
+                    description = "Contrato Temporário",
+                    kind = IncomeKind.INCOME,
+                    createdAt = createdAt,
+                ),
+            )
+
+            val summaryUseCase =
+                ComputeMonthlySummaryUseCase(
+                    budgetRepository = budgetRepo,
+                    expenseRepository = expenseRepo,
+                    scheduleRepository = scheduleRepo,
+                    incomeRepository = incomeRepo,
+                    now = { createdAt },
+                    plannedIncomeRepository = plannedIncomeRepo,
+                )
+            val forecastUseCase =
+                ComputeCashFlowForecastUseCase(
+                    budgetRepository = budgetRepo,
+                    scheduleRepository = scheduleRepo,
+                    recurringExpenseRepository = recurringRepo,
+                    expenseRepository = expenseRepo,
+                    incomeRepository = incomeRepo,
+                    plannedIncomeRepository = plannedIncomeRepo,
+                    now = { createdAt },
+                )
+
+            val forecast = forecastUseCase(fromDate = LocalDate(2026, 7, 1), monthsAhead = 4)
+            val augSummary = summaryUseCase(YearMonth(2026, 8))
+            val sepSummary = summaryUseCase(YearMonth(2026, 9))
+
+            // Jul & Aug include the contract; Sep & Oct drop to 0 after endYearMonth (2026-08).
+            assertEquals(500_000L, forecast[0].incomeCents)
+            assertEquals(500_000L, forecast[1].incomeCents)
+            assertEquals(augSummary.totalIncomeCents, forecast[1].incomeCents)
+            assertEquals(0L, forecast[2].incomeCents)
+            assertEquals(sepSummary.totalIncomeCents, forecast[2].incomeCents)
+            assertEquals(0L, forecast[3].incomeCents)
+        }
 }
 
 private class FakeBudgetRepository : BudgetRepository {
@@ -1242,4 +1309,23 @@ private class FakeIncomeRepository : IncomeRepository {
         from: LocalDate,
         to: LocalDate,
     ): Long = byDateRange(from, to).sumOf { it.amountCents }
+}
+
+private class FakePlannedIncomeRepository : PlannedIncomeRepository {
+    private val items = mutableListOf<PlannedIncome>()
+
+    override suspend fun upsert(item: PlannedIncome) {
+        items.removeAll { it.id == item.id }
+        items.add(item)
+    }
+
+    override suspend fun delete(id: String) {
+        items.removeAll { it.id == id }
+    }
+
+    override suspend fun findById(id: String): PlannedIncome? = items.find { it.id == id }
+
+    override suspend fun list(): List<PlannedIncome> = items.toList()
+
+    override suspend fun listActive(): List<PlannedIncome> = items.filter { it.active }
 }

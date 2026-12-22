@@ -1,5 +1,6 @@
 package com.samluiz.gyst.domain.service
 
+import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.MonthlySummary
 import com.samluiz.gyst.domain.model.PaymentScheduleItem
 import com.samluiz.gyst.domain.model.PlannedExpense
@@ -8,6 +9,8 @@ import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.YearMonth
+import com.samluiz.gyst.domain.openfinance.OpenFinanceTransactionMapper
+import com.samluiz.gyst.domain.usecase.FinancialAnalytics
 import com.samluiz.gyst.domain.usecase.OpenCardBillSummary
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.DayOfWeek
@@ -22,6 +25,7 @@ data class FinancialReminderEvaluationInput(
     val activeCycleMonth: YearMonth,
     val cycleStart: LocalDate,
     val cycleEnd: LocalDate,
+    val cycleConfig: FinancialCycleConfig? = null,
     val preferences: NotificationPreferences,
     val alreadySentKeys: Set<String>,
     val languageCode: String = "pt",
@@ -117,20 +121,7 @@ object FinancialReminderEvaluator {
             .forEach { item ->
                 val days = input.today.daysUntil(item.dueDate)
                 if (days !in targetDays) return@forEach
-                val label =
-                    when (item.kind) {
-                        ScheduleKind.SUBSCRIPTION -> {
-                            val sub = input.subscriptionsById[item.refId]
-                            if (sub != null && !sub.creditCardId.isNullOrBlank()) return@forEach
-                            sub?.name
-                        }
-                        ScheduleKind.PLANNED -> {
-                            val planned = input.plannedExpensesById[item.refId]
-                            if (planned != null && !planned.creditCardId.isNullOrBlank()) return@forEach
-                            planned?.name
-                        }
-                        ScheduleKind.INSTALLMENT -> return@forEach
-                    } ?: return@forEach
+                val label = actionableScheduleLabel(item, input) ?: return@forEach
 
                 val tag = if (days == 0) "d0" else "d2"
                 val amount = formatBrlSimple(item.amountCents)
@@ -204,7 +195,8 @@ object FinancialReminderEvaluator {
                     ),
                 )
             }
-        } else if (summary.totalIncomeCents > 0L && summary.remainingTotalCents < 0L) {
+        }
+        if (summary.totalIncomeCents > 0L && summary.remainingTotalCents < 0L) {
             val deficit = formatBrlSimple(abs(summary.remainingTotalCents))
             return listOf(
                 FinancialNotificationCandidate(
@@ -233,7 +225,11 @@ object FinancialReminderEvaluator {
         val horizon = input.today.plus(DatePeriod(days = 7))
         val dueNext7Days =
             input.openCardBills.count { !it.isPaid && !it.isProjected && it.dueDate != null && it.dueDate in input.today..horizon } +
-                input.dueSchedules.count { it.status == ScheduleStatus.DUE && it.dueDate in input.today..horizon }
+                input.dueSchedules.count {
+                    it.status == ScheduleStatus.DUE &&
+                        it.dueDate in input.today..horizon &&
+                        actionableScheduleLabel(it, input) != null
+                }
         val spentText = formatBrlSimple(input.weeklySpendCents)
         val freeText = formatBrlSimple(summary.remainingTotalCents)
         val body =
@@ -303,6 +299,22 @@ object FinancialReminderEvaluator {
         )
     }
 
+    private fun actionableScheduleLabel(
+        item: PaymentScheduleItem,
+        input: FinancialReminderEvaluationInput,
+    ): String? =
+        when (item.kind) {
+            ScheduleKind.SUBSCRIPTION -> {
+                val sub = input.subscriptionsById[item.refId]
+                if (sub != null && !sub.creditCardId.isNullOrBlank()) null else sub?.name
+            }
+            ScheduleKind.PLANNED -> {
+                val planned = input.plannedExpensesById[item.refId]
+                if (planned != null && !planned.creditCardId.isNullOrBlank()) null else planned?.name
+            }
+            ScheduleKind.INSTALLMENT -> null
+        }
+
     private fun evaluatePlannedIncomes(
         input: FinancialReminderEvaluationInput,
         isPt: Boolean,
@@ -310,9 +322,21 @@ object FinancialReminderEvaluator {
         val ym = input.activeCycleMonth
         return input.plannedIncomes
             .filter { item ->
-                item.appliesToMonth(ym) &&
-                    !item.isReceivedForMonth(ym) &&
-                    item.expectedDateForMonth(ym) == input.today
+                if (!item.appliesToMonth(ym) || item.isReceivedForMonth(ym)) return@filter false
+                val expectedDate =
+                    if (input.cycleConfig != null) {
+                        FinancialAnalytics.resolveExpectedDateInCycle(ym, input.cycleConfig, item.expectedDay)
+                    } else {
+                        val expectedDay = item.expectedDay.coerceIn(1, 31)
+                        val candidates =
+                            listOf(
+                                OpenFinanceTransactionMapper.dateForMonthDay(ym, expectedDay),
+                                OpenFinanceTransactionMapper.dateForMonthDay(ym.plusMonths(-1), expectedDay),
+                                OpenFinanceTransactionMapper.dateForMonthDay(ym.plusMonths(1), expectedDay),
+                            )
+                        candidates.firstOrNull { it >= input.cycleStart && it <= input.cycleEnd } ?: candidates.first()
+                    }
+                expectedDate == input.today
             }
             .map { item ->
                 val amount = formatBrlSimple(item.amountForMonth(ym))

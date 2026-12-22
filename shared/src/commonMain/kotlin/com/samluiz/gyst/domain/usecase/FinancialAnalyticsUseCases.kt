@@ -628,8 +628,14 @@ object FinancialAnalytics {
             orderedItems
                 .filter { it.source == PlannedIncomeReceiptSource.MANUAL && it.matchedIncomeId == null }
                 .sumOf { it.expectedAmountCents }
-        val effectiveBase = maxOf(activeLogged, manualUnmatchedFloor)
-        val effectiveNonRefundBase = maxOf(loggedRecurring, manualUnmatchedFloor)
+        val matchedLoggedCents =
+            nonRefundEntries
+                .filter { it.id in consumedIds }
+                .sumOf { it.amountCents }
+        val unmatchedLogged = (activeLogged - matchedLoggedCents).coerceAtLeast(0L)
+        val unmatchedLoggedRecurring = (loggedRecurring - matchedLoggedCents).coerceAtLeast(0L)
+        val effectiveBase = matchedLoggedCents + maxOf(unmatchedLogged, manualUnmatchedFloor)
+        val effectiveNonRefundBase = matchedLoggedCents + maxOf(unmatchedLoggedRecurring, manualUnmatchedFloor)
 
         return CycleIncomeReconciliation(
             items = orderedItems,
@@ -662,7 +668,7 @@ object FinancialAnalytics {
         val safePendingCommitments = pendingCommitmentsCents.coerceAtLeast(0L)
         val unpaidCardBillsCents =
             openCardBills
-                .filter { !it.isPaid && !it.isProjected }
+                .filter { !it.isPaid }
                 .sumOf { bill ->
                     val rawBill = bill.openBillAmountCents ?: bill.cycleSpendCents
                     (rawBill - bill.paidAmountCents).coerceAtLeast(0L)
@@ -1377,8 +1383,16 @@ object FinancialAnalytics {
                     val windowStart = billClosingDate.minus(DatePeriod(days = BILL_PAYMENT_WINDOW_DAYS))
                     val windowEnd = billDueDate.plus(DatePeriod(days = BILL_PAYMENT_WINDOW_DAYS))
                     accountBills
-                        .flatMap { it.payments }
-                        .filter { it.paymentDate >= windowStart && it.paymentDate <= windowEnd }
+                        .flatMap { bill ->
+                            val isMatchedBill = matchedBill != null && bill.id == matchedBill.id
+                            bill.payments.filter { payment ->
+                                if (isMatchedBill) {
+                                    payment.paymentDate >= windowStart && payment.paymentDate <= windowEnd
+                                } else {
+                                    payment.paymentDate >= billClosingDate && payment.paymentDate <= windowEnd
+                                }
+                            }
+                        }
                 } else {
                     matchedBill?.payments.orEmpty()
                 }

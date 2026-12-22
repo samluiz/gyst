@@ -1,12 +1,16 @@
 package com.samluiz.gyst.domain.service
 
+import com.samluiz.gyst.app.parseLocalizedAmountToCents
+import com.samluiz.gyst.domain.model.BudgetCycleMode
 import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.CategoryType
 import com.samluiz.gyst.domain.model.Expense
+import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.InstallmentPlan
 import com.samluiz.gyst.domain.model.MonthlySummary
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.PaymentScheduleItem
+import com.samluiz.gyst.domain.model.PlannedExpense
 import com.samluiz.gyst.domain.model.PlannedIncome
 import com.samluiz.gyst.domain.model.RecurrenceType
 import com.samluiz.gyst.domain.model.ScheduleKind
@@ -207,18 +211,168 @@ class FinancialReminderEvaluatorTest {
         assertEquals(67_245L, petsSplit?.installmentCents)
     }
 
+    @Test
+    fun plannedIncomeReminderResolvesExpectedDayInsideCustomCycleBounds() {
+        val cycleConfig = FinancialCycleConfig(mode = BudgetCycleMode.PENULTIMATE_BUSINESS_DAY)
+        val nov30 = LocalDate(2026, 11, 30)
+        val plannedSalary =
+            PlannedIncome(
+                id = "pi-30",
+                name = "Salário",
+                amountCents = 800_000L,
+                recurringMonthly = true,
+                expectedDay = 30,
+                startYearMonth = YearMonth(2026, 11),
+                createdAt = Instant.parse("2026-11-01T00:00:00Z"),
+            )
+        val results =
+            FinancialReminderEvaluator.evaluate(
+                baseInput(
+                    today = nov30,
+                    currentHour = 10,
+                    cycleStart = LocalDate(2026, 11, 27),
+                    cycleEnd = LocalDate(2026, 12, 29),
+                    cycleConfig = cycleConfig,
+                    plannedIncomes = listOf(plannedSalary),
+                ),
+            )
+        assertEquals(1, results.count { it.category == FinancialNotificationCategory.PLANNED_INCOME })
+    }
+
+    @Test
+    fun weeklyDigestExcludesCardLinkedSchedulesAndInstallments() {
+        val monday = LocalDate(2026, 12, 7)
+        val cardSub =
+            Subscription(
+                id = "sub-card",
+                name = "Streaming",
+                amountCents = 5_000L,
+                billingDay = 8,
+                categoryId = "cat-fun",
+                startYearMonth = YearMonth(2026, 12),
+                creditCardId = "card-nu",
+                active = true,
+            )
+        val cashSub =
+            Subscription(
+                id = "sub-cash",
+                name = "Internet",
+                amountCents = 10_000L,
+                billingDay = 8,
+                categoryId = "cat-home",
+                startYearMonth = YearMonth(2026, 12),
+                active = true,
+            )
+        val cardPlanned =
+            PlannedExpense(
+                id = "plan-card",
+                name = "Seguro",
+                amountCents = 20_000L,
+                dueDate = LocalDate(2026, 12, 9),
+                categoryId = "cat-home",
+                creditCardId = "card-nu",
+                active = true,
+                createdAt = Instant.parse("2026-12-01T00:00:00Z"),
+            )
+        val schedules =
+            listOf(
+                PaymentScheduleItem(
+                    id = "sch-card-sub",
+                    kind = ScheduleKind.SUBSCRIPTION,
+                    refId = cardSub.id,
+                    categoryId = "cat-fun",
+                    dueDate = LocalDate(2026, 12, 8),
+                    amountCents = 5_000L,
+                    status = ScheduleStatus.DUE,
+                ),
+                PaymentScheduleItem(
+                    id = "sch-cash-sub",
+                    kind = ScheduleKind.SUBSCRIPTION,
+                    refId = cashSub.id,
+                    categoryId = "cat-home",
+                    dueDate = LocalDate(2026, 12, 8),
+                    amountCents = 10_000L,
+                    status = ScheduleStatus.DUE,
+                ),
+                PaymentScheduleItem(
+                    id = "sch-card-plan",
+                    kind = ScheduleKind.PLANNED,
+                    refId = cardPlanned.id,
+                    categoryId = "cat-home",
+                    dueDate = LocalDate(2026, 12, 9),
+                    amountCents = 20_000L,
+                    status = ScheduleStatus.DUE,
+                ),
+                PaymentScheduleItem(
+                    id = "sch-inst",
+                    kind = ScheduleKind.INSTALLMENT,
+                    refId = "inst-1",
+                    categoryId = "cat-fun",
+                    dueDate = LocalDate(2026, 12, 9),
+                    amountCents = 15_000L,
+                    status = ScheduleStatus.DUE,
+                ),
+            )
+        val results =
+            FinancialReminderEvaluator.evaluate(
+                baseInput(
+                    today = monday,
+                    currentHour = 10,
+                    dueSchedules = schedules,
+                    subscriptionsById = mapOf(cardSub.id to cardSub, cashSub.id to cashSub),
+                    plannedExpensesById = mapOf(cardPlanned.id to cardPlanned),
+                ),
+            )
+        val digest = results.first { it.category == FinancialNotificationCategory.WEEKLY_DIGEST }
+        assertTrue(digest.body.contains("1 a vencer em 7 dias"), "Unexpected digest body: ${digest.body}")
+    }
+
+    @Test
+    fun negativeCycleBalanceAlertFiresEvenWhenVariableCapIsSetAndBelowThreshold() {
+        val results =
+            FinancialReminderEvaluator.evaluate(
+                baseInput(
+                    today = LocalDate(2026, 12, 10),
+                    currentHour = 10,
+                    discretionarySpendCents = 50_000L,
+                    variableBudgetTargetCents = 200_000L,
+                    remainingTotalCents = -45_000L,
+                ),
+            )
+        val paceAlert = results.firstOrNull { it.category == FinancialNotificationCategory.PACE_AND_CAP }
+        assertTrue(paceAlert != null)
+        assertEquals("cap:${YearMonth(2026, 12)}:negative", paceAlert.dedupKey)
+    }
+
+    @Test
+    fun parseLocalizedAmountToCentsHandlesDotAndCommaDecimals() {
+        assertEquals(10_050L, parseLocalizedAmountToCents("100.50"))
+        assertEquals(10_050L, parseLocalizedAmountToCents("100,50"))
+        assertEquals(125_050L, parseLocalizedAmountToCents("1.250,50"))
+        assertEquals(125_050L, parseLocalizedAmountToCents("R$ 1.250,50"))
+        assertEquals(125_050L, parseLocalizedAmountToCents("1,250.50"))
+        assertEquals(100_000L, parseLocalizedAmountToCents("1.000"))
+        assertEquals(10_000L, parseLocalizedAmountToCents("100"))
+        assertEquals(10_050L, parseLocalizedAmountToCents("100.5"))
+        assertEquals(null, parseLocalizedAmountToCents(""))
+        assertEquals(null, parseLocalizedAmountToCents("-10.00"))
+    }
+
     private fun baseInput(
         today: LocalDate,
         currentHour: Int,
         cycleStart: LocalDate = LocalDate(2026, 11, 27),
         cycleEnd: LocalDate = LocalDate(2026, 12, 29),
+        cycleConfig: FinancialCycleConfig? = null,
         alreadySentKeys: Set<String> = emptySet(),
         discretionarySpendCents: Long = 0L,
         variableBudgetTargetCents: Long? = null,
         weeklySpendCents: Long = 0L,
+        remainingTotalCents: Long = 600_000L,
         openCardBills: List<OpenCardBillSummary> = emptyList(),
         dueSchedules: List<PaymentScheduleItem> = emptyList(),
         subscriptionsById: Map<String, Subscription> = emptyMap(),
+        plannedExpensesById: Map<String, PlannedExpense> = emptyMap(),
         plannedIncomes: List<PlannedIncome> = emptyList(),
         freedThisCycleCents: Long = 0L,
         endedInstallmentsCount: Int = 0,
@@ -229,6 +383,7 @@ class FinancialReminderEvaluatorTest {
             activeCycleMonth = YearMonth(2026, 12),
             cycleStart = cycleStart,
             cycleEnd = cycleEnd,
+            cycleConfig = cycleConfig,
             preferences = NotificationPreferences(),
             alreadySentKeys = alreadySentKeys,
             languageCode = "pt",
@@ -238,7 +393,7 @@ class FinancialReminderEvaluatorTest {
                     totalIncomeCents = 1_000_000L,
                     plannedTotalCents = 0L,
                     spentTotalCents = 400_000L,
-                    remainingTotalCents = 600_000L,
+                    remainingTotalCents = remainingTotalCents,
                     commitmentsCents = 0L,
                     perCategory = emptyList(),
                 ),
@@ -258,6 +413,7 @@ class FinancialReminderEvaluatorTest {
             openCardBills = openCardBills,
             dueSchedules = dueSchedules,
             subscriptionsById = subscriptionsById,
+            plannedExpensesById = plannedExpensesById,
             plannedIncomes = plannedIncomes,
             freedThisCycleCents = freedThisCycleCents,
             endedInstallmentsCount = endedInstallmentsCount,

@@ -31,6 +31,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -44,6 +46,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.math.abs
+import kotlin.time.Instant
 
 /**
  * Shared Ktor client for Pluggy Open Finance API (`https://api.pluggy.ai`), supporting personal
@@ -59,6 +62,7 @@ class PluggyOpenFinanceClient(
             }
         },
     private val baseUrl: String = DEFAULT_BASE_URL,
+    private val timeZone: TimeZone = TimeZone.currentSystemDefault(),
 ) : OpenFinanceProvider {
     override val id: OpenFinanceProviderId = OpenFinanceProviderId.PLUGGY
 
@@ -285,139 +289,137 @@ class PluggyOpenFinanceClient(
     override suspend fun fetchInvestments(
         apiKey: String,
         item: OpenFinanceItemInfo,
-    ): List<OpenFinanceInvestment> =
-        runCatching {
-            val response =
-                httpClient.get("$baseUrl/investments") {
-                    header(HEADER_API_KEY, apiKey)
-                    header(HttpHeaders.Accept, "application/json")
-                    parameter("itemId", item.itemId)
-                }
-            if (!response.status.isSuccess()) return@runCatching emptyList()
-            val root = json.parseToJsonElement(response.bodyAsText()).jsonObject
-            val results = root["results"]?.jsonArray ?: return@runCatching emptyList()
-            results.mapNotNull { element ->
-                val obj = element.asObjectOrNull() ?: return@mapNotNull null
-                val invId = obj["id"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank) ?: return@mapNotNull null
-                val name = obj["name"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank) ?: return@mapNotNull null
-                val balanceCents =
-                    obj["balance"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
-                        ?: obj["amount"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
-                        ?: return@mapNotNull null
-                if (balanceCents <= 0L) return@mapNotNull null
-                val grossCents = obj["amount"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
-                val profitCents = obj["amountProfit"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
-                val taxesCents = obj["taxes"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
-                val dueDate =
-                    obj["dueDate"]?.asPrimitiveOrNull()?.contentOrNull
-                        ?.takeIf { it.length >= 10 }
-                        ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
-                val rawRate = obj["rate"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
-                val rawRateType = obj["rateType"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
-                val rawFixedAnnual = obj["fixedAnnualRate"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
-                val rawAnnual = obj["annualRate"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
-                val rateDisplay =
-                    when {
-                        rawRate != null && rawRateType != null -> "$rawRate% $rawRateType"
-                        rawFixedAnnual != null -> "$rawFixedAnnual% a.a."
-                        rawRate != null -> "$rawRate%"
-                        rawAnnual != null -> "$rawAnnual% (12m)"
-                        else -> null
-                    }
-                OpenFinanceInvestment(
-                    id = invId,
-                    itemId = item.itemId,
-                    institutionName = item.displayLabel,
-                    name = name,
-                    type = obj["type"]?.asPrimitiveOrNull()?.contentOrNull ?: "OTHER",
-                    subtype = obj["subtype"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank),
-                    balanceCents = balanceCents,
-                    grossAmountCents = grossCents,
-                    profitCents = profitCents,
-                    taxesCents = taxesCents,
-                    currencyCode = obj["currencyCode"]?.asPrimitiveOrNull()?.contentOrNull ?: "BRL",
-                    dueDate = dueDate,
-                    code = obj["code"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank),
-                    isin = obj["isin"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank),
-                    issuer = obj["issuer"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank),
-                    rateDisplay = rateDisplay,
-                )
+    ): List<OpenFinanceInvestment> {
+        val response =
+            httpClient.get("$baseUrl/investments") {
+                header(HEADER_API_KEY, apiKey)
+                header(HttpHeaders.Accept, "application/json")
+                parameter("itemId", item.itemId)
             }
-        }.getOrElse { error ->
-            AppLogger.w(TAG, "Investments fetch skipped for ${item.itemId}: ${error.message}")
-            emptyList()
+        val body = response.bodyAsText()
+        if (!response.status.isSuccess()) {
+            throw classifyHttpError(response.status, body, isAuthCall = false)
         }
+        val root = json.parseToJsonElement(body).jsonObject
+        val results = root["results"]?.jsonArray ?: return emptyList()
+        return results.mapNotNull { element ->
+            val obj = element.asObjectOrNull() ?: return@mapNotNull null
+            val invId = obj["id"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val name = obj["name"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val balanceCents =
+                obj["balance"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+                    ?: obj["amount"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+                    ?: return@mapNotNull null
+            if (balanceCents <= 0L) return@mapNotNull null
+            val grossCents = obj["amount"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+            val profitCents = obj["amountProfit"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+            val taxesCents = obj["taxes"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+            val dueDate =
+                obj["dueDate"]?.asPrimitiveOrNull()?.contentOrNull
+                    ?.takeIf { it.length >= 10 }
+                    ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
+            val rawRate = obj["rate"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+            val rawRateType = obj["rateType"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+            val rawFixedAnnual = obj["fixedAnnualRate"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+            val rawAnnual = obj["annualRate"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+            val rateDisplay =
+                when {
+                    rawRate != null && rawRateType != null -> "$rawRate% $rawRateType"
+                    rawFixedAnnual != null -> "$rawFixedAnnual% a.a."
+                    rawRate != null -> "$rawRate%"
+                    rawAnnual != null -> "$rawAnnual% (12m)"
+                    else -> null
+                }
+            OpenFinanceInvestment(
+                id = invId,
+                itemId = item.itemId,
+                institutionName = item.displayLabel,
+                name = name,
+                type = obj["type"]?.asPrimitiveOrNull()?.contentOrNull ?: "OTHER",
+                subtype = obj["subtype"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank),
+                balanceCents = balanceCents,
+                grossAmountCents = grossCents,
+                profitCents = profitCents,
+                taxesCents = taxesCents,
+                currencyCode = obj["currencyCode"]?.asPrimitiveOrNull()?.contentOrNull ?: "BRL",
+                dueDate = dueDate,
+                code = obj["code"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank),
+                isin = obj["isin"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank),
+                issuer = obj["issuer"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank),
+                rateDisplay = rateDisplay,
+            )
+        }
+    }
 
     override suspend fun fetchCreditBills(
         apiKey: String,
         account: OpenFinanceAccount,
-    ): List<OpenFinanceCreditBill> =
-        runCatching {
-            val response =
-                httpClient.get("$baseUrl/bills") {
-                    header(HEADER_API_KEY, apiKey)
-                    header(HttpHeaders.Accept, "application/json")
-                    parameter("accountId", account.id)
-                }
-            if (!response.status.isSuccess()) return@runCatching emptyList()
-            val root = json.parseToJsonElement(response.bodyAsText()).jsonObject
-            val results = root["results"]?.jsonArray ?: return@runCatching emptyList()
-            results.mapNotNull { element ->
-                val obj = element.asObjectOrNull() ?: return@mapNotNull null
-                val billId = obj["id"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank) ?: return@mapNotNull null
-                val dueDate =
-                    obj["dueDate"]?.asPrimitiveOrNull()?.contentOrNull
-                        ?.takeIf { it.length >= 10 }
-                        ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
-                        ?: return@mapNotNull null
-                val rawTotalCents =
-                    obj["totalAmount"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
-                        ?: return@mapNotNull null
-                val totalCents = rawTotalCents.coerceAtLeast(0L)
-                val minCents =
-                    obj["minimumPaymentAmount"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
-                val closingDate =
-                    (obj["billClosingDate"] ?: obj["closingDate"])
-                        ?.asPrimitiveOrNull()
-                        ?.contentOrNull
-                        ?.takeIf { it.length >= 10 }
-                        ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
-                val payments =
-                    obj["payments"]?.asArrayOrNull()?.mapNotNull { payEl ->
-                        val payObj = payEl.asObjectOrNull() ?: return@mapNotNull null
-                        val paymentDate =
-                            payObj["paymentDate"]?.asPrimitiveOrNull()?.contentOrNull
-                                ?.takeIf { it.length >= 10 }
-                                ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
-                                ?: return@mapNotNull null
-                        val paymentAmount =
-                            payObj["amount"]?.asPrimitiveOrNull()?.contentOrNull
-                                ?.let(::parseExactJsonDecimalToCents)
-                                ?.let(::abs)
-                                ?.takeIf { it > 0L }
-                                ?: return@mapNotNull null
-                        val valueType =
-                            payObj["valueType"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
-                        OpenFinanceCreditBillPayment(
-                            paymentDate = paymentDate,
-                            amountCents = paymentAmount,
-                            valueType = valueType,
-                        )
-                    }.orEmpty()
-                OpenFinanceCreditBill(
-                    id = billId,
-                    accountId = account.id,
-                    dueDate = dueDate,
-                    closingDate = closingDate,
-                    totalAmountCents = totalCents,
-                    minimumPaymentCents = minCents?.coerceAtLeast(0L),
-                    payments = payments,
-                )
-            }.sortedByDescending { it.dueDate }
-        }.getOrElse { error ->
-            AppLogger.w(TAG, "Credit bills fetch skipped for ${account.id}: ${error.message}")
-            emptyList()
+    ): List<OpenFinanceCreditBill> {
+        val response =
+            httpClient.get("$baseUrl/bills") {
+                header(HEADER_API_KEY, apiKey)
+                header(HttpHeaders.Accept, "application/json")
+                parameter("accountId", account.id)
+            }
+        val body = response.bodyAsText()
+        if (!response.status.isSuccess()) {
+            throw classifyHttpError(response.status, body, isAuthCall = false)
         }
+        val root = json.parseToJsonElement(body).jsonObject
+        val results = root["results"]?.jsonArray ?: return emptyList()
+        return results.mapNotNull { element ->
+            val obj = element.asObjectOrNull() ?: return@mapNotNull null
+            val billId = obj["id"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val dueDate =
+                obj["dueDate"]?.asPrimitiveOrNull()?.contentOrNull
+                    ?.takeIf { it.length >= 10 }
+                    ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
+                    ?: return@mapNotNull null
+            val rawTotalCents =
+                obj["totalAmount"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+                    ?: return@mapNotNull null
+            val totalCents = rawTotalCents.coerceAtLeast(0L)
+            val minCents =
+                obj["minimumPaymentAmount"]?.asPrimitiveOrNull()?.contentOrNull?.let(::parseExactJsonDecimalToCents)
+            val closingDate =
+                (obj["billClosingDate"] ?: obj["closingDate"])
+                    ?.asPrimitiveOrNull()
+                    ?.contentOrNull
+                    ?.takeIf { it.length >= 10 }
+                    ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
+            val payments =
+                obj["payments"]?.asArrayOrNull()?.mapNotNull { payEl ->
+                    val payObj = payEl.asObjectOrNull() ?: return@mapNotNull null
+                    val paymentDate =
+                        payObj["paymentDate"]?.asPrimitiveOrNull()?.contentOrNull
+                            ?.takeIf { it.length >= 10 }
+                            ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
+                            ?: return@mapNotNull null
+                    val paymentAmount =
+                        payObj["amount"]?.asPrimitiveOrNull()?.contentOrNull
+                            ?.let(::parseExactJsonDecimalToCents)
+                            ?.let(::abs)
+                            ?.takeIf { it > 0L }
+                            ?: return@mapNotNull null
+                    val valueType =
+                        payObj["valueType"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
+                    OpenFinanceCreditBillPayment(
+                        paymentDate = paymentDate,
+                        amountCents = paymentAmount,
+                        valueType = valueType,
+                    )
+                }.orEmpty()
+            OpenFinanceCreditBill(
+                id = billId,
+                accountId = account.id,
+                dueDate = dueDate,
+                closingDate = closingDate,
+                totalAmountCents = totalCents,
+                minimumPaymentCents = minCents?.coerceAtLeast(0L),
+                payments = payments,
+            )
+        }.sortedByDescending { it.dueDate }
+    }
 
     private fun parseTransaction(
         element: JsonElement,
@@ -426,7 +428,7 @@ class PluggyOpenFinanceClient(
         val obj = element.asObjectOrNull() ?: return null
         val txId = obj["id"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank) ?: return null
         val rawDate = obj["date"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf { it.length >= 10 } ?: return null
-        val localDate = runCatching { LocalDate.parse(rawDate.substring(0, 10)) }.getOrNull() ?: return null
+        val localDate = parseProviderLocalDate(rawDate) ?: return null
         val rawAmount =
             obj["amountInAccountCurrency"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
                 ?: obj["amount"]?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
@@ -494,7 +496,7 @@ class PluggyOpenFinanceClient(
         val purchaseDate =
             creditMeta?.get("purchaseDate")?.asPrimitiveOrNull()?.contentOrNull
                 ?.takeIf { it.length >= 10 }
-                ?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
+                ?.let(::parseProviderLocalDate)
         val billId = creditMeta?.get("billId")?.asPrimitiveOrNull()?.contentOrNull?.takeIf(String::isNotBlank)
         val payeeMcc =
             creditMeta?.get("payeeMCC")?.asPrimitiveOrNull()?.let { prim ->
@@ -586,6 +588,17 @@ class PluggyOpenFinanceClient(
 
     private fun JsonElement.asPrimitiveOrNull(): JsonPrimitive? =
         (this as? JsonPrimitive)?.takeUnless { it.content == "null" && !it.isString }
+
+    private fun parseProviderLocalDate(raw: String): LocalDate? {
+        val trimmed = raw.trim()
+        if (trimmed.length < 10) return null
+        if (hasMeaningfulTimestamp(trimmed)) {
+            runCatching { Instant.parse(trimmed).toLocalDateTime(timeZone).date }
+                .getOrNull()
+                ?.let { return it }
+        }
+        return runCatching { LocalDate.parse(trimmed.substring(0, 10)) }.getOrNull()
+    }
 
     private fun hasMeaningfulTimestamp(raw: String): Boolean {
         val trimmed = raw.trim()

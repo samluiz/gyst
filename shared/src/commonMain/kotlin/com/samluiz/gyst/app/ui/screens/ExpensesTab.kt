@@ -189,6 +189,13 @@ internal fun DespesasTab(
     val subscriptionsListState = rememberLazyListState()
     val installmentsListState = rememberLazyListState()
 
+    LaunchedEffect(selectedSectionIndex) {
+        val target = selectedSectionIndex.coerceIn(0, sections.lastIndex)
+        if (target != pagerState.currentPage) {
+            pagerState.scrollToPage(target)
+        }
+    }
+
     LaunchedEffect(initialCardFilter) {
         if (initialCardFilter != null) {
             selectedCardFilter = initialCardFilter
@@ -2609,8 +2616,7 @@ private fun AddPlannedExpenseDialog(
                 text = s.save,
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    val normalized = amountText.trim().replace("R$", "").replace(" ", "").replace(".", "").replace(",", ".")
-                    val amountCents = normalized.toDoubleOrNull()?.let { kotlin.math.round(it * 100.0).toLong() }
+                    val amountCents = parseLocalizedAmountToCents(amountText)
                     val day = dayText.trim().toIntOrNull()?.coerceIn(1, 28) ?: 10
                     val dueDate = LocalDate(currentMonth.year, currentMonth.month, day)
                     when {
@@ -2721,8 +2727,7 @@ internal fun CardBillPartialDialog(
                 text = s.save,
                 modifier = Modifier.weight(1f),
                 onClick = {
-                    val normalized = amountText.trim().replace("R$", "").replace(" ", "").replace(".", "").replace(",", ".")
-                    val amountCents = normalized.toDoubleOrNull()?.let { kotlin.math.round(it * 100.0).toLong() }
+                    val amountCents = parseLocalizedAmountToCents(amountText)
                     when {
                         amountCents == null || amountCents <= 0L -> error = s.amount
                         amountCents <= bill.accountedBeforePartialCents ->
@@ -2737,6 +2742,41 @@ internal fun CardBillPartialDialog(
             )
         }
     }
+}
+
+internal fun parseLocalizedAmountToCents(raw: String): Long? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed.startsWith('-')) return null
+    val cleaned = trimmed.replace(Regex("[^0-9,.]"), "")
+    if (cleaned.none(Char::isDigit)) return null
+
+    val lastComma = cleaned.lastIndexOf(',')
+    val lastDot = cleaned.lastIndexOf('.')
+    val decimalIndex =
+        when {
+            lastComma >= 0 && lastDot >= 0 -> maxOf(lastComma, lastDot)
+            lastComma >= 0 && cleaned.length - lastComma - 1 in 1..2 -> lastComma
+            lastDot >= 0 && cleaned.length - lastDot - 1 in 1..2 -> lastDot
+            else -> -1
+        }
+    val integralPart = if (decimalIndex >= 0) cleaned.substring(0, decimalIndex) else cleaned
+    val separators = integralPart.filter { it == ',' || it == '.' }
+    if (separators.isNotEmpty()) {
+        if (separators.toSet().size != 1) return null
+        val groups = integralPart.split(separators.first())
+        if (groups.first().length !in 1..3 || groups.drop(1).any { it.length != 3 }) return null
+    }
+    val wholeDigits = integralPart.filter(Char::isDigit)
+    val fractionalDigits =
+        if (decimalIndex >= 0) {
+            cleaned.substring(decimalIndex + 1).filter(Char::isDigit).padEnd(2, '0').take(2)
+        } else {
+            "00"
+        }
+    val whole = wholeDigits.ifEmpty { "0" }.toLongOrNull() ?: return null
+    val fraction = fractionalDigits.toLongOrNull() ?: return null
+    if (whole > (Long.MAX_VALUE - fraction) / 100L) return null
+    return whole * 100L + fraction
 }
 
 internal fun formatCompactLimitBrl(cents: Long): String {

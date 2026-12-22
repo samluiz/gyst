@@ -224,6 +224,7 @@ class SqlExpenseRepository(private val holder: DatabaseHolder) : ExpenseReposito
                 newPaymentMethod = newTemplate.paymentMethod.name,
                 newNote = newTemplate.note,
                 newMerchant = newTemplate.merchant,
+                newCreditCardId = newTemplate.creditCardId,
             )
         }
     }

@@ -271,6 +271,7 @@ internal fun ResumoTab(
                                 points = burnPoints,
                                 spendBreakdown = state.cycleSpendBreakdown,
                                 onOpenReplan = onOpenReplan,
+                                onAskAdvisor = onAskAdvisor,
                                 onHelpClick = {
                                     activeConceptHelp =
                                         FinancialConcept.SPENDING_PACE to

@@ -201,7 +201,9 @@ class MainStore(
             }
             scope.launch {
                 ofService.importRevision.drop(1).collectLatest {
-                    refreshInternal(showSkeleton = false)
+                    actionMutex.withLock {
+                        refreshInternal(showSkeleton = false)
+                    }
                     val sheets = googleSheetsSyncService
                     if (
                         sheets != null &&
@@ -509,7 +511,7 @@ class MainStore(
         val hasExistingUsage =
             cycleConfig.isCustomCycle ||
                 ledgerMode == LedgerMode.OPEN_FINANCE ||
-                !settingsRepository.getString("openfinance.client_id").isNullOrBlank() ||
+                !settingsRepository.getString(EncryptedConfigBackupManager.KEY_PLUGGY_CLIENT_ID).isNullOrBlank() ||
                 expenseRepository.listAll().isNotEmpty() ||
                 incomeRepository.listAll().isNotEmpty() ||
                 budgetRepository.listMonths().size > 1
@@ -2303,13 +2305,116 @@ class MainStore(
         val installments = trailingBaseData.installments
         val plannedExpenses = trailingBaseData.plannedExpenses
         val plannedIncomes = trailingBaseData.plannedIncomes
-        val entityMetadataMap = trailingBaseData.entityMetadata
-        val selectedMonthSchedules = trailingBaseData.selectedMonthSchedules
+        val rawEntityMetadataMap = trailingBaseData.entityMetadata
+        val rawSelectedMonthSchedules = trailingBaseData.selectedMonthSchedules
+        val recentExpensesForCards = currentMonthAllExpenses + trailingExpensesList.firstOrNull().orEmpty()
+        val openFinanceSnapshot = openFinanceSyncService?.state?.value ?: _state.value.openFinance
+        val detectedFromLedger =
+            FinancialAnalytics.detectOpenFinanceInstallments(
+                recentExpenses = recentExpensesForCards,
+                existingPlans = installments,
+                currentMonth = currentMonth,
+                entityMetadata = rawEntityMetadataMap,
+                cycleConfig = cycleConfig,
+            )
+        val rawDetectedInstallments =
+            (openFinanceSnapshot.detectedInstallments + detectedFromLedger)
+                .distinctBy { it.key }
+                .filterNot { it.key in dismissedInstallmentKeys }
+        val isAutoOpenFinance =
+            persistedLedgerMode == LedgerMode.OPEN_FINANCE && openFinanceSnapshot.config.autoImportWithoutReview
+        var createdAutoPlan = false
+        if (isAutoOpenFinance && rawDetectedInstallments.isNotEmpty()) {
+            val paidAtIso = nowProvider().toString()
+            rawDetectedInstallments.forEach { candidate ->
+                runCatching {
+                    val planId = id("inst")
+                    val plan =
+                        InstallmentPlan(
+                            id = planId,
+                            name = candidate.name.take(80),
+                            totalInstallments = candidate.totalInstallments,
+                            totalAmountCents = candidate.monthlyAmountCents * candidate.totalInstallments.toLong(),
+                            monthlyAmountCents = candidate.monthlyAmountCents,
+                            startYearMonth = candidate.startYearMonth,
+                            endYearMonth = candidate.endYearMonth,
+                            categoryId = candidate.categoryId,
+                            active = true,
+                            creditCardId = candidate.creditCardId,
+                        )
+                    createInstallmentPlanUseCase(plan)
+                    createdAutoPlan = true
+                    // Mark past & already-billed cycles PAID so auto-tracked plans never double-count in Commitments
+                    val (startD, _) = monthBounds(plan.startYearMonth)
+                    val (_, endD) = monthBounds(plan.endYearMonth)
+                    scheduleRepository.byDateRange(startD, endD)
+                        .filter { it.refId == planId && it.kind == ScheduleKind.INSTALLMENT && it.status == ScheduleStatus.DUE }
+                        .forEach { sched ->
+                            val schedYm = YearMonth.fromDate(sched.dueDate)
+                            val alreadyBilled =
+                                schedYm < activeCycleMonth ||
+                                    (
+                                        schedYm == currentMonth &&
+                                            currentMonthAllExpenses.any { exp ->
+                                                exp.paymentMethod == PaymentMethod.CREDIT &&
+                                                    kotlin.math.abs(exp.amountCents - sched.amountCents) <= 200L &&
+                                                    normalizeTransactionText(exp.displayDescription().orEmpty())
+                                                        .contains(normalizeTransactionText(candidate.name))
+                                            }
+                                    )
+                            if (alreadyBilled) {
+                                scheduleRepository.markStatus(sched.id, ScheduleStatus.PAID, paidAtIso)
+                            }
+                        }
+                    val sourceExp =
+                        candidate.sourceExternalId?.let { extId ->
+                            recentExpensesForCards.firstOrNull { exp ->
+                                rawEntityMetadataMap["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"]?.externalId == extId
+                            }
+                        } ?: recentExpensesForCards.firstOrNull { exp ->
+                            val expMeta = rawEntityMetadataMap["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"]
+                            exp.paymentMethod == PaymentMethod.CREDIT &&
+                                kotlin.math.abs(exp.amountCents - candidate.monthlyAmountCents) <=
+                                maxOf(200L, (candidate.monthlyAmountCents * 2L) / 100L) &&
+                                (
+                                    (
+                                        !candidate.installmentGroupKey.isNullOrBlank() &&
+                                            candidate.installmentGroupKey == expMeta?.installmentGroupKey
+                                    ) ||
+                                        normalizeTransactionText(exp.displayDescription().orEmpty())
+                                            .contains(normalizeTransactionText(candidate.name))
+                                )
+                        }
+                    val sourceMeta = sourceExp?.let { rawEntityMetadataMap["${OpenFinanceEntityKind.EXPENSE.name}:${it.id}"] }
+                    if (sourceMeta != null) {
+                        openFinanceRepository?.upsertEntityMetadata(
+                            sourceMeta.copy(
+                                entityKind = OpenFinanceEntityKind.INSTALLMENT,
+                                entityId = planId,
+                                installmentGroupKey = candidate.installmentGroupKey ?: sourceMeta.installmentGroupKey,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        val effectiveInstallments =
+            if (createdAutoPlan) installmentRepository.list() else installments
+        val selectedMonthSchedules =
+            if (createdAutoPlan) scheduleRepository.listForCycle(currentMonth, cycleConfig) else rawSelectedMonthSchedules
+        val entityMetadataMap =
+            if (createdAutoPlan) {
+                openFinanceRepository?.listAllEntityMetadata().orEmpty()
+                    .associateBy { "${it.entityKind.name}:${it.entityId}" }
+            } else {
+                rawEntityMetadataMap
+            }
+        val detectedInstallments = if (isAutoOpenFinance) emptyList() else rawDetectedInstallments
         val variableSpendBaselineCents =
             FinancialAnalytics.computeVariableSpendBaselineCents(
                 trailingCyclesExpenses = baselineTrailingExpenses,
                 subscriptions = subs,
-                installments = installments,
+                installments = effectiveInstallments,
                 categories = categories,
                 entityMetadata = entityMetadataMap,
             )
@@ -2396,7 +2501,7 @@ class MainStore(
                     creditCards = creditCardsDeferred.await(),
                     dues = duesDeferred.await(),
                     subscriptions = subs,
-                    installments = installments,
+                    installments = effectiveInstallments,
                     language = languageDeferred.await(),
                     themeMode = themeModeDeferred.await(),
                     history = historyDeferred.await(),
@@ -2453,14 +2558,12 @@ class MainStore(
                 trailingMonthsExpenses = trailingExpensesList,
                 cycleConfig = cycleConfig,
             )
-        val recentExpensesForCards = currentMonthAllExpenses + trailingExpensesList.firstOrNull().orEmpty()
         val cardLookupExpenses =
             if (isFutureSelectedMonth) {
                 (currentMonthAllExpenses + trailingBaseData.recentCardLookupExpenses).distinctBy { it.id }
             } else {
                 recentExpensesForCards
             }
-        val openFinanceSnapshot = openFinanceSyncService?.state?.value ?: _state.value.openFinance
         val openCardBills =
             FinancialAnalytics.computeOpenCardBills(
                 cards = data.creditCards,
@@ -2471,7 +2574,7 @@ class MainStore(
                 selectedMonth = currentMonth,
                 cycleConfig = cycleConfig,
                 selectedMonthSchedules = selectedMonthSchedules,
-                installments = installments,
+                installments = effectiveInstallments,
                 subscriptions = subs,
                 entityMetadata = entityMetadataMap,
                 cardLookupExpenses = cardLookupExpenses,
@@ -2487,7 +2590,7 @@ class MainStore(
                 selectedMonth = previousMonth,
                 cycleConfig = cycleConfig,
                 selectedMonthSchedules = emptyList(),
-                installments = installments,
+                installments = effectiveInstallments,
                 subscriptions = subs,
                 entityMetadata = entityMetadataMap,
                 cardLookupExpenses = trailingExpensesList.firstOrNull().orEmpty(),
@@ -2509,7 +2612,7 @@ class MainStore(
                         selectedMonth = nextMonth,
                         cycleConfig = cycleConfig,
                         selectedMonthSchedules = nextMonthSchedules,
-                        installments = installments,
+                        installments = effectiveInstallments,
                         subscriptions = subs,
                         entityMetadata = entityMetadataMap,
                         cardLookupExpenses = (nextMonthExpenses + currentMonthAllExpenses).distinctBy { it.id },
@@ -2519,98 +2622,6 @@ class MainStore(
             } else {
                 null
             }
-        val detectedFromLedger =
-            FinancialAnalytics.detectOpenFinanceInstallments(
-                recentExpenses = recentExpensesForCards,
-                existingPlans = installments,
-                currentMonth = currentMonth,
-                entityMetadata = entityMetadataMap,
-                cycleConfig = cycleConfig,
-            )
-        val rawDetectedInstallments =
-            (openFinanceSnapshot.detectedInstallments + detectedFromLedger)
-                .distinctBy { it.key }
-                .filterNot { it.key in dismissedInstallmentKeys }
-        val isAutoOpenFinance =
-            persistedLedgerMode == LedgerMode.OPEN_FINANCE && openFinanceSnapshot.config.autoImportWithoutReview
-        val effectiveInstallments =
-            if (isAutoOpenFinance && rawDetectedInstallments.isNotEmpty()) {
-                val paidAtIso = nowProvider().toString()
-                rawDetectedInstallments.forEach { candidate ->
-                    runCatching {
-                        val planId = id("inst")
-                        val plan =
-                            InstallmentPlan(
-                                id = planId,
-                                name = candidate.name.take(80),
-                                totalInstallments = candidate.totalInstallments,
-                                totalAmountCents = candidate.monthlyAmountCents * candidate.totalInstallments.toLong(),
-                                monthlyAmountCents = candidate.monthlyAmountCents,
-                                startYearMonth = candidate.startYearMonth,
-                                endYearMonth = candidate.endYearMonth,
-                                categoryId = candidate.categoryId,
-                                active = true,
-                                creditCardId = candidate.creditCardId,
-                            )
-                        createInstallmentPlanUseCase(plan)
-                        // Mark past & already-billed cycles PAID so auto-tracked plans never double-count in Commitments
-                        val (startD, _) = monthBounds(plan.startYearMonth)
-                        val (_, endD) = monthBounds(plan.endYearMonth)
-                        scheduleRepository.byDateRange(startD, endD)
-                            .filter { it.refId == planId && it.kind == ScheduleKind.INSTALLMENT && it.status == ScheduleStatus.DUE }
-                            .forEach { sched ->
-                                val schedYm = YearMonth.fromDate(sched.dueDate)
-                                val alreadyBilled =
-                                    schedYm < activeCycleMonth ||
-                                        (
-                                            schedYm == currentMonth &&
-                                                currentMonthAllExpenses.any { exp ->
-                                                    exp.paymentMethod == PaymentMethod.CREDIT &&
-                                                        kotlin.math.abs(exp.amountCents - sched.amountCents) <= 200L &&
-                                                        normalizeTransactionText(exp.displayDescription().orEmpty())
-                                                            .contains(normalizeTransactionText(candidate.name))
-                                                }
-                                        )
-                                if (alreadyBilled) {
-                                    scheduleRepository.markStatus(sched.id, ScheduleStatus.PAID, paidAtIso)
-                                }
-                            }
-                        val sourceExp =
-                            candidate.sourceExternalId?.let { extId ->
-                                recentExpensesForCards.firstOrNull { exp ->
-                                    entityMetadataMap["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"]?.externalId == extId
-                                }
-                            } ?: recentExpensesForCards.firstOrNull { exp ->
-                                val expMeta = entityMetadataMap["${OpenFinanceEntityKind.EXPENSE.name}:${exp.id}"]
-                                exp.paymentMethod == PaymentMethod.CREDIT &&
-                                    kotlin.math.abs(exp.amountCents - candidate.monthlyAmountCents) <=
-                                    maxOf(200L, (candidate.monthlyAmountCents * 2L) / 100L) &&
-                                    (
-                                        (
-                                            !candidate.installmentGroupKey.isNullOrBlank() &&
-                                                candidate.installmentGroupKey == expMeta?.installmentGroupKey
-                                        ) ||
-                                            normalizeTransactionText(exp.displayDescription().orEmpty())
-                                                .contains(normalizeTransactionText(candidate.name))
-                                    )
-                            }
-                        val sourceMeta = sourceExp?.let { entityMetadataMap["${OpenFinanceEntityKind.EXPENSE.name}:${it.id}"] }
-                        if (sourceMeta != null) {
-                            openFinanceRepository?.upsertEntityMetadata(
-                                sourceMeta.copy(
-                                    entityKind = OpenFinanceEntityKind.INSTALLMENT,
-                                    entityId = planId,
-                                    installmentGroupKey = candidate.installmentGroupKey ?: sourceMeta.installmentGroupKey,
-                                ),
-                            )
-                        }
-                    }
-                }
-                installmentRepository.list()
-            } else {
-                installments
-            }
-        val detectedInstallments = if (isAutoOpenFinance) emptyList() else rawDetectedInstallments
         val detectedRecurringBills =
             FinancialAnalytics.detectRecurringBills(
                 trailingCyclesExpenses = listOf(currentMonthAllExpenses) + trailingExpensesList,
