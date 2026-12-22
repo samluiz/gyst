@@ -150,6 +150,7 @@ data class AdvisorCashFlowContext(
     val currentBankBalanceCents: Long?,
     val projectedRealCashCents: Long?,
     val cardBillsTotalCents: Long,
+    val creditExpensesCents: Long = 0L,
     val directExpensesCents: Long,
 )
 

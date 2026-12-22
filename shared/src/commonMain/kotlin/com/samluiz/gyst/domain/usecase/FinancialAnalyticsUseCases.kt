@@ -315,6 +315,7 @@ data class CycleCashFlowSnapshot(
     val currentBankBalanceCents: Long?,
     val projectedRealCashCents: Long?,
     val cardBillsTotalCents: Long,
+    val creditExpensesCents: Long = 0L,
     val directExpensesCents: Long,
 )
 
@@ -692,6 +693,7 @@ object FinancialAnalytics {
             currentBankBalanceCents = bankTotal,
             projectedRealCashCents = projectedRealCash,
             cardBillsTotalCents = cardBillsTotal,
+            creditExpensesCents = creditExpensesInCycle,
             directExpensesCents = directExpenses,
         )
     }

@@ -59,7 +59,8 @@ internal object AdvisorPromptBuilder {
             context.forecast.joinToString("\n") { month ->
                 val alreadyPostedCents =
                     (month.expectedSpendCents - month.commitmentsCents - month.goalAllocationCents).coerceAtLeast(0L)
-                "    <month date=\"${formatMonth(month.yearMonth, locale)}\" " +
+                val isActiveCycleAttr = if (month.yearMonth == summary?.yearMonth) " is_active_cycle=\"true\"" else ""
+                "    <month date=\"${formatMonth(month.yearMonth, locale)}\"$isActiveCycleAttr " +
                     "income=\"${formatMoney(month.incomeCents, locale)}\" " +
                     "fixed_and_goals=\"${formatMoney(month.expectedSpendCents, locale)}\" " +
                     "fixed_available=\"${formatMoney(month.expectedFreeBalanceCents, locale)}\" " +
@@ -210,6 +211,7 @@ internal object AdvisorPromptBuilder {
                 append("\" unpaid_card_bills=\"").append(formatMoney(cf.unpaidCardBillsCents, locale))
                 append("\" remaining_cash_outflows=\"").append(formatMoney(cf.remainingCashOutflowsCents, locale))
                 append("\" card_bills_in_cycle=\"").append(formatMoney(cf.cardBillsTotalCents, locale))
+                append("\" credit_expenses_in_cycle=\"").append(formatMoney(cf.creditExpensesCents, locale))
                 append("\" direct_expenses_in_cycle=\"").append(formatMoney(cf.directExpensesCents, locale))
                 cf.currentBankBalanceCents?.let {
                     append("\" current_bank_balance=\"").append(formatMoney(it, locale))
@@ -231,6 +233,7 @@ internal object AdvisorPromptBuilder {
             append(context.nextFreedCashMonth?.let { formatMonth(it, locale) } ?: locale.none)
             append("\" next_freed_cash_monthly=\"").append(formatMoney(context.nextFreedCashCents, locale))
             append("\" total_saved_reserves=\"").append(formatMoney(context.totalSavedCents, locale))
+            append("\" total_saved_includes_goals=\"true")
             append("\" total_goal_allocation_pct=\"")
             append("${context.totalGoalAllocationPercentBps / 100}.${(context.totalGoalAllocationPercentBps % 100) / 10}%")
             appendLine("\" />")
@@ -243,7 +246,7 @@ internal object AdvisorPromptBuilder {
             append("  <credit_card_bills total=\"").append(formatMoney(cardBillsTotalCents, locale)).appendLine("\">")
             appendLine(cardBills)
             appendLine("  </credit_card_bills>")
-            appendLine("  <categories>")
+            appendLine("  <categories includes_pending_commitments=\"true\">")
             appendLine(categories)
             appendLine("  </categories>")
             appendLine("  <largest_current_month_expenses>")

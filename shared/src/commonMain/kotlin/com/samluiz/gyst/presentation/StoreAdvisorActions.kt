@@ -270,8 +270,11 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
         }
     val receivedIncomeContexts =
         incomes
-            .sortedByDescending { it.receivedAt }
-            .take(12)
+            .sortedWith(
+                compareByDescending<com.samluiz.gyst.domain.model.IncomeEntry> { it.amountCents }
+                    .thenByDescending { it.receivedAt },
+            )
+            .take(25)
             .map { inc ->
                 AdvisorReceivedIncomeContext(
                     description = inc.description,
@@ -303,6 +306,7 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
                 currentBankBalanceCents = cf.currentBankBalanceCents,
                 projectedRealCashCents = cf.projectedRealCashCents,
                 cardBillsTotalCents = cf.cardBillsTotalCents,
+                creditExpensesCents = cf.creditExpensesCents,
                 directExpensesCents = cf.directExpensesCents,
             )
         }
