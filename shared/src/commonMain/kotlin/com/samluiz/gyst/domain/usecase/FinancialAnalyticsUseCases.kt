@@ -1387,11 +1387,21 @@ object FinancialAnalytics {
                     accountBills
                         .flatMap { bill ->
                             val isMatchedBill = matchedBill != null && bill.id == matchedBill.id
+                            val priorBillGraceEnd = bill.dueDate.plus(DatePeriod(days = BILL_PAYMENT_WINDOW_DAYS))
                             bill.payments.filter { payment ->
                                 if (isMatchedBill) {
                                     payment.paymentDate >= windowStart && payment.paymentDate <= windowEnd
                                 } else {
-                                    payment.paymentDate >= billClosingDate && payment.paymentDate <= windowEnd
+                                    // Allow early payday payments attached by banks (e.g. Nubank / Mercado Pago)
+                                    // to the prior bill (well after that prior bill's own due window), while
+                                    // excluding payments that actually settled the prior bill itself.
+                                    payment.paymentDate >= windowStart &&
+                                        payment.paymentDate <= windowEnd &&
+                                        (
+                                            bill.dueDate >= billClosingDate ||
+                                                payment.paymentDate >= billClosingDate ||
+                                                payment.paymentDate > priorBillGraceEnd
+                                        )
                                 }
                             }
                         }

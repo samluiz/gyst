@@ -32,9 +32,13 @@ internal object AdvisorPromptBuilder {
         val summary = context.summary
         val totalOutflow = safeAdd(summary?.spentTotalCents ?: 0L, summary?.commitmentsCents ?: 0L)
         val availableShare = ratioPercent(summary?.remainingTotalCents ?: 0L, summary?.totalIncomeCents ?: 0L, locale)
+        val categoryTotalCents =
+            context.categoryBreakdown.sumOf { it.spentCents }.takeIf { it > 0L }
+                ?: summary?.spentTotalCents
+                ?: 0L
         val categories =
             context.categoryBreakdown.joinToString("\n") { category ->
-                val share = ratioPercent(category.spentCents, summary?.spentTotalCents ?: 0L, locale)
+                val share = ratioPercent(category.spentCents, categoryTotalCents, locale)
                 "    <category name=\"${xmlEscape(category.name)}\" type=\"${category.type}\" " +
                     "planned=\"${formatMoney(category.plannedCents, locale)}\" " +
                     "spent=\"${formatMoney(category.spentCents, locale)}\" " +
@@ -459,7 +463,7 @@ private fun ratioPercent(
     locale: AdvisorPromptLocale,
 ): String {
     if (numerator < 0L || denominator <= 0L || numerator > Long.MAX_VALUE / 1_000L) return locale.none
-    val tenths = numerator * 1_000L / denominator
+    val tenths = (numerator * 1_000L + denominator / 2L) / denominator
     val decimal = if (locale == AdvisorPromptLocale.PORTUGUESE) ',' else '.'
     return "${tenths / 10}$decimal${tenths % 10}%"
 }

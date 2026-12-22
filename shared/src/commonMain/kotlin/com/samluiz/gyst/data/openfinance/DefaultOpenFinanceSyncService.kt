@@ -590,15 +590,14 @@ class DefaultOpenFinanceSyncService(
                     persistAccounts(accounts)
                 }
                 val validAccountIds = accounts.mapTo(mutableSetOf()) { it.id }
-                val effectiveBills =
-                    buildList {
-                        addAll(
-                            current.creditBills.filter {
-                                it.accountId in validAccountIds && it.accountId !in refreshedBillsByAccountId
-                            },
-                        )
-                        refreshedBillsByAccountId.values.forEach { addAll(it) }
-                    }.sortedByDescending { it.dueDate }
+                val mergedBillsById = LinkedHashMap<String, OpenFinanceCreditBill>()
+                current.creditBills
+                    .filter { it.accountId in validAccountIds }
+                    .forEach { bill -> mergedBillsById[bill.id] = bill }
+                refreshedBillsByAccountId.values.forEach { bills ->
+                    bills.forEach { bill -> mergedBillsById[bill.id] = bill }
+                }
+                val effectiveBills = mergedBillsById.values.sortedByDescending { it.dueDate }
                 if (refreshedBillsByAccountId.isNotEmpty() || effectiveBills != current.creditBills) {
                     persistCreditBills(effectiveBills)
                 }
