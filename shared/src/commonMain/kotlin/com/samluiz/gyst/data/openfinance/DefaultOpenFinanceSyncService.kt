@@ -675,6 +675,12 @@ class DefaultOpenFinanceSyncService(
                         existingInstallments.forEach { put(it.id, it.name) }
                     }
 
+                val existingPlanMetadata =
+                    openFinanceRepository
+                        .listAllEntityMetadata()
+                        .filter { it.entityKind == OpenFinanceEntityKind.INSTALLMENT }
+                        .associateBy { "${it.entityKind.name}:${it.entityId}" }
+
                 // Backfill Pluggy metadata + creditCardId + bill-due occurredAt, remove stale future
                 // bank debits & true internal transfers/noise, recover wrongly-removed external owner
                 // salaries, and reclassify history.
@@ -692,6 +698,8 @@ class DefaultOpenFinanceSyncService(
                             today = today,
                             cycleConfig = cycleConfig,
                             syncedAtIso = syncedAtIso,
+                            existingInstallments = existingInstallments,
+                            existingPlanMetadata = existingPlanMetadata,
                         )
 
                 val refreshedExpenses =
@@ -706,12 +714,6 @@ class DefaultOpenFinanceSyncService(
                     } else {
                         existingIncomes
                     }
-
-                val existingPlanMetadata =
-                    openFinanceRepository
-                        .listAllEntityMetadata()
-                        .filter { it.entityKind == OpenFinanceEntityKind.INSTALLMENT }
-                        .associateBy { "${it.entityKind.name}:${it.entityId}" }
 
                 val upcomingScheduled =
                     OpenFinanceTransactionMapper.extractUpcomingScheduledDebits(
@@ -746,6 +748,8 @@ class DefaultOpenFinanceSyncService(
                         cycleConfig = cycleConfig,
                         creditBills = effectiveBills,
                         alreadyImportedTargetIds = importedTargets.values.mapTo(mutableSetOf()) { it.second },
+                        existingInstallments = existingInstallments,
+                        existingPlanMetadata = existingPlanMetadata,
                     )
 
                 settingsRepository.setString(KEY_LAST_SYNCED_AT, syncedAtIso)
@@ -1698,6 +1702,8 @@ class DefaultOpenFinanceSyncService(
         today: LocalDate,
         cycleConfig: FinancialCycleConfig,
         syncedAtIso: String,
+        existingInstallments: List<InstallmentPlan> = emptyList(),
+        existingPlanMetadata: Map<String, OpenFinanceEntityMetadata> = emptyMap(),
     ): Int {
         if (importedTargets.isEmpty()) return 0
         val connectedAccounts = accountsById.values.toList()
@@ -1820,10 +1826,27 @@ class DefaultOpenFinanceSyncService(
 
             if (targetKind == "EXPENSE") {
                 val existing = expenseRepository.getById(targetId) ?: return@forEach
-                val cleanTitle = displayTitle
+                val matchedInstallmentPlan =
+                    if (isCreditAccount && existingInstallments.isNotEmpty()) {
+                        OpenFinanceTransactionMapper.matchExistingInstallmentPlan(
+                            tx = enrichedTx,
+                            account = account,
+                            existingPlans = existingInstallments,
+                            existingPlanMetadata = existingPlanMetadata,
+                            cycleConfig = cycleConfig,
+                        )
+                    } else {
+                        null
+                    }
+                val cleanTitle =
+                    if (matchedInstallmentPlan != null) {
+                        OpenFinanceTransactionMapper.formatInstallmentExpenseTitle(matchedInstallmentPlan.name, enrichedTx)
+                    } else {
+                        displayTitle
+                    }
                 val resolvedCat =
                     BrazilianMerchantBrain.resolveBestCategoryId(
-                        description = "${tx.descriptionRaw ?: tx.description} $cleanTitle",
+                        description = "${tx.descriptionRaw ?: tx.description} $displayTitle",
                         merchantName = tx.merchantName,
                         businessName = tx.merchantBusinessName,
                         counterpartyName = tx.counterpartyName,
@@ -1834,7 +1857,7 @@ class DefaultOpenFinanceSyncService(
                     )
                 val isFuelFix =
                     BrazilianMerchantBrain.isFuelMerchant(
-                        description = "${tx.descriptionRaw ?: tx.description} $cleanTitle",
+                        description = "${tx.descriptionRaw ?: tx.description} $displayTitle",
                         businessName = tx.merchantBusinessName,
                         counterpartyName = tx.counterpartyName,
                         cnae = tx.merchantCnae,
@@ -1848,6 +1871,7 @@ class DefaultOpenFinanceSyncService(
                         existing.categoryId == providerResolvedCat
                 val targetCatId =
                     when {
+                        matchedInstallmentPlan != null -> matchedInstallmentPlan.categoryId
                         resolvedCat != null &&
                             (
                                 existing.categoryId == firstCatId ||

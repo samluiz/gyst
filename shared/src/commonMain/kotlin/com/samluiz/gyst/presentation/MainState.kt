@@ -94,6 +94,10 @@ data class MainState(
             isAvailable = false,
             isSignedIn = false,
         ),
+    val encryptedConfigBackupEnabled: Boolean = false,
+    val isEncryptedConfigBackupInProgress: Boolean = false,
+    val encryptedConfigBackupStatus: String? = null,
+    val encryptedConfigBackupError: String? = null,
     val googleSheets: GoogleSheetsSyncState = GoogleSheetsSyncState(),
     val openFinance: OpenFinanceSyncState = OpenFinanceSyncState(),
     val appUpdate: AppUpdateState =

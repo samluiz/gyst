@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
@@ -30,6 +31,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,6 +49,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.domain.model.BudgetCycleMode
@@ -72,6 +75,9 @@ internal fun ProfileTab(
     onSignOutGoogle: () -> Unit,
     onSyncGoogleDrive: () -> Unit,
     onRestoreGoogleDrive: (Boolean) -> Unit,
+    onSetEncryptedConfigBackupEnabled: (Boolean) -> Unit = {},
+    onBackupEncryptedConfig: (String) -> Unit = {},
+    onRestoreEncryptedConfig: (String) -> Unit = {},
     onSyncGoogleSheets: () -> Unit,
     onSetGoogleSheetsAutoSync: (Boolean) -> Unit,
     onOpenOpenFinance: () -> Unit,
@@ -97,6 +103,8 @@ internal fun ProfileTab(
     var showMcpGuide by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showGoogleActions by remember { mutableStateOf(false) }
+    var showEncryptedBackupDialog by remember { mutableStateOf(false) }
+    var showEncryptedRestoreDialog by remember { mutableStateOf(false) }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
         item {
@@ -301,6 +309,17 @@ internal fun ProfileTab(
                     state = state,
                     onSyncGoogleSheets = onSyncGoogleSheets,
                     onSetAutoSync = onSetGoogleSheetsAutoSync,
+                )
+            }
+        }
+        if (google.isAvailable && google.isSignedIn) {
+            item {
+                EncryptedConfigBackupCard(
+                    s = s,
+                    state = state,
+                    onSetEnabled = onSetEncryptedConfigBackupEnabled,
+                    onOpenBackupDialog = { showEncryptedBackupDialog = true },
+                    onOpenRestoreDialog = { showEncryptedRestoreDialog = true },
                 )
             }
         }
@@ -627,6 +646,175 @@ internal fun ProfileTab(
                 },
             )
         }
+    }
+
+    if (showEncryptedBackupDialog) {
+        EncryptedConfigPassphraseDialog(
+            strings = s.encryptedConfigBackup,
+            closeLabel = s.close,
+            isBackup = true,
+            onConfirm = { passphrase ->
+                showEncryptedBackupDialog = false
+                onBackupEncryptedConfig(passphrase)
+            },
+            onDismiss = { showEncryptedBackupDialog = false },
+        )
+    }
+
+    if (showEncryptedRestoreDialog) {
+        EncryptedConfigPassphraseDialog(
+            strings = s.encryptedConfigBackup,
+            closeLabel = s.close,
+            isBackup = false,
+            onConfirm = { passphrase ->
+                showEncryptedRestoreDialog = false
+                onRestoreEncryptedConfig(passphrase)
+            },
+            onDismiss = { showEncryptedRestoreDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun EncryptedConfigBackupCard(
+    s: AppStrings,
+    state: MainState,
+    onSetEnabled: (Boolean) -> Unit,
+    onOpenBackupDialog: () -> Unit,
+    onOpenRestoreDialog: () -> Unit,
+) {
+    val cfg = s.encryptedConfigBackup
+    PanelCard(title = cfg.title, icon = Icons.Default.Lock) {
+        Text(
+            text = cfg.subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = cfg.enableToggle,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(
+                checked = state.encryptedConfigBackupEnabled,
+                onCheckedChange = onSetEnabled,
+                enabled = !state.isEncryptedConfigBackupInProgress,
+                colors = appSwitchColors(),
+                modifier = Modifier.scale(0.85f),
+            )
+        }
+        AnimatedVisibility(visible = state.encryptedConfigBackupEnabled) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CompactPrimaryButton(
+                    text = if (state.isEncryptedConfigBackupInProgress) cfg.working else cfg.backupNow,
+                    compact = true,
+                    squared = true,
+                    enabled = !state.isEncryptedConfigBackupInProgress,
+                    onClick = onOpenBackupDialog,
+                )
+                CompactPrimaryButton(
+                    text = cfg.restoreNow,
+                    compact = true,
+                    squared = true,
+                    subtle = true,
+                    enabled = !state.isEncryptedConfigBackupInProgress,
+                    onClick = onOpenRestoreDialog,
+                )
+            }
+        }
+        state.encryptedConfigBackupStatus?.let { status ->
+            Text(
+                text = status,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        state.encryptedConfigBackupError?.let { error ->
+            Text(
+                text = error,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EncryptedConfigPassphraseDialog(
+    strings: EncryptedConfigBackupStrings,
+    closeLabel: String,
+    isBackup: Boolean,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var passphrase by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    AppDialog(
+        title = if (isBackup) strings.backupDialogTitle else strings.restoreDialogTitle,
+        onClose = onDismiss,
+        closeLabel = closeLabel,
+        maxWidth = 420.dp,
+        onDismissRequest = onDismiss,
+    ) {
+        Text(
+            text = strings.passphraseHint,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            value = passphrase,
+            onValueChange = {
+                passphrase = it
+                validationError = null
+            },
+            label = { Text(strings.passphraseLabel) },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (isBackup) {
+            OutlinedTextField(
+                value = confirmation,
+                onValueChange = {
+                    confirmation = it
+                    validationError = null
+                },
+                label = { Text(strings.confirmPassphraseLabel) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        validationError?.let { message ->
+            Text(
+                text = message,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        CompactPrimaryButton(
+            text = if (isBackup) strings.backupNow else strings.restoreNow,
+            compact = true,
+            squared = true,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                when {
+                    passphrase.isBlank() -> validationError = strings.passphraseRequired
+                    isBackup && passphrase != confirmation -> validationError = strings.passphraseMismatch
+                    else -> onConfirm(passphrase)
+                }
+            },
+        )
     }
 }
 

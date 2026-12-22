@@ -391,6 +391,47 @@ class AndroidGoogleAuthSyncService(
             }.getOrNull()
         }
 
+    override suspend fun uploadEncryptedConfig(content: ByteArray): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val token = requireAccessToken()
+                val fileName = GoogleDriveBackupClient.DEFAULT_SECRETS_BACKUP_FILE_NAME
+                val existing = driveClient.findFile(token, fileName)
+                if (existing == null) {
+                    driveClient.createFile(
+                        accessToken = token,
+                        fileName = fileName,
+                        content = content,
+                        contentTypeHeader = "application/octet-stream",
+                    )
+                } else {
+                    driveClient.updateFile(
+                        accessToken = token,
+                        fileId = existing.id,
+                        fileName = fileName,
+                        content = content,
+                        contentTypeHeader = "application/octet-stream",
+                    )
+                }
+                AppLogger.i(TAG, "Encrypted config backup uploaded")
+            }.onFailure { error ->
+                AppLogger.e(TAG, "Encrypted config backup upload failed", error)
+            }
+        }
+
+    override suspend fun downloadEncryptedConfig(): Result<ByteArray?> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val token = requireAccessToken()
+                val file =
+                    driveClient.findFile(token, GoogleDriveBackupClient.DEFAULT_SECRETS_BACKUP_FILE_NAME)
+                        ?: return@runCatching null
+                driveClient.downloadBackupFile(token, file.id)
+            }.onFailure { error ->
+                AppLogger.e(TAG, "Encrypted config backup download failed", error)
+            }
+        }
+
     private suspend fun requireAccessToken(): String {
         val result = requestAuthorization(interactive = false)
         val token =

@@ -380,6 +380,9 @@ data class UiV38Strings(
     val advisorActionExpenseBadge: String,
     val advisorActionGoalBadge: String,
     val advisorActionInstallmentBadge: String,
+    val advisorActionVariableCapBadge: String,
+    val advisorActionVariableCapTitle: String,
+    val advisorActionVariableCapDetail: String,
     val advisorAskAiAction: String,
     val advisorSwitchModelHint: String,
     val advisorConfigureNewModel: String,
@@ -534,6 +537,28 @@ data class OpenFinanceStrings(
     val errorInvalidCredentials: String,
     val errorNoItems: String,
     val errorConsentExpired: String,
+    val errorGeneric: String,
+)
+
+@Immutable
+data class EncryptedConfigBackupStrings(
+    val title: String,
+    val subtitle: String,
+    val enableToggle: String,
+    val backupNow: String,
+    val restoreNow: String,
+    val backupDialogTitle: String,
+    val restoreDialogTitle: String,
+    val passphraseLabel: String,
+    val passphraseHint: String,
+    val confirmPassphraseLabel: String,
+    val passphraseMismatch: String,
+    val passphraseRequired: String,
+    val working: String,
+    val backupSuccess: String,
+    val restoreSuccess: String,
+    val wrongPassphrase: String,
+    val notFound: String,
     val errorGeneric: String,
 )
 
@@ -1187,6 +1212,7 @@ data class AppStrings(
     val statementImport: StatementImportStrings,
     val replan: ReplanStrings,
     val googleSheets: GoogleSheetsStrings,
+    val encryptedConfigBackup: EncryptedConfigBackupStrings,
     val openFinance: OpenFinanceStrings,
     val v3: UiV3Strings,
     val v31: UiV31Strings,
@@ -1840,6 +1866,29 @@ private val ptBr =
                 errorApiDisabled = "Google Sheets API não está ativada no projeto Google Cloud.",
                 errorGeneric = "Não foi possível atualizar a planilha. Tente novamente.",
             ),
+        encryptedConfigBackup =
+            EncryptedConfigBackupStrings(
+                title = "Backup criptografado (Pluggy e IA)",
+                subtitle =
+                    "Opcional. Salva suas credenciais da Pluggy e perfis/chaves da IA em um arquivo " +
+                        "criptografado na pasta oculta do seu Google Drive usando uma senha escolhida por você.",
+                enableToggle = "Ativar backup criptografado de credenciais",
+                backupNow = "Fazer backup agora",
+                restoreNow = "Restaurar credenciais",
+                backupDialogTitle = "Criptografar e enviar",
+                restoreDialogTitle = "Descriptografar e restaurar",
+                passphraseLabel = "Senha de criptografia",
+                passphraseHint = "A senha não é salva no aparelho. Guarde-a para restaurar depois.",
+                confirmPassphraseLabel = "Confirmar senha",
+                passphraseMismatch = "As senhas não coincidem.",
+                passphraseRequired = "Digite uma senha para continuar.",
+                working = "Processando…",
+                backupSuccess = "Credenciais criptografadas e enviadas para o Google Drive.",
+                restoreSuccess = "Credenciais restauradas com sucesso.",
+                wrongPassphrase = "Senha incorreta ou backup corrompido.",
+                notFound = "Nenhum backup criptografado foi encontrado no Google Drive.",
+                errorGeneric = "Não foi possível concluir o backup criptografado.",
+            ),
         openFinance =
             OpenFinanceStrings(
                 title = "Open Finance (BYOK • Pluggy)",
@@ -2293,6 +2342,9 @@ private val ptBr =
                 advisorActionExpenseBadge = "Despesa prevista",
                 advisorActionGoalBadge = "Nova meta",
                 advisorActionInstallmentBadge = "Novo parcelamento",
+                advisorActionVariableCapBadge = "Teto variável mensal",
+                advisorActionVariableCapTitle = "Definir teto de gastos variáveis",
+                advisorActionVariableCapDetail = "Aplicado na previsão e alertas do Gyst",
                 advisorAskAiAction = "Analisar com IA",
                 advisorSwitchModelHint = "Trocar modelo",
                 advisorConfigureNewModel = "Configurar provedor / modelo...",
@@ -2965,6 +3017,29 @@ private val enUs =
                 errorApiDisabled = "Google Sheets API is not enabled in the Google Cloud project.",
                 errorGeneric = "Could not update the spreadsheet. Please try again.",
             ),
+        encryptedConfigBackup =
+            EncryptedConfigBackupStrings(
+                title = "Encrypted backup (Pluggy & AI)",
+                subtitle =
+                    "Optional. Saves your Pluggy credentials and AI Advisor profiles/API keys in an " +
+                        "encrypted file inside your Google Drive app folder using a passphrase you choose.",
+                enableToggle = "Enable encrypted credentials backup",
+                backupNow = "Back up now",
+                restoreNow = "Restore credentials",
+                backupDialogTitle = "Encrypt & upload",
+                restoreDialogTitle = "Decrypt & restore",
+                passphraseLabel = "Encryption passphrase",
+                passphraseHint = "Your passphrase is never stored on device. Keep it to restore later.",
+                confirmPassphraseLabel = "Confirm passphrase",
+                passphraseMismatch = "Passphrases do not match.",
+                passphraseRequired = "Enter a passphrase to continue.",
+                working = "Working…",
+                backupSuccess = "Credentials encrypted and uploaded to Google Drive.",
+                restoreSuccess = "Credentials restored successfully.",
+                wrongPassphrase = "Wrong passphrase or corrupted backup.",
+                notFound = "No encrypted credentials backup was found on Google Drive.",
+                errorGeneric = "Could not complete encrypted backup.",
+            ),
         openFinance =
             OpenFinanceStrings(
                 title = "Open Finance (BYOK • Pluggy)",
@@ -3417,6 +3492,9 @@ private val enUs =
                 advisorActionExpenseBadge = "Planned expense",
                 advisorActionGoalBadge = "New goal",
                 advisorActionInstallmentBadge = "New installment",
+                advisorActionVariableCapBadge = "Monthly variable cap",
+                advisorActionVariableCapTitle = "Set variable spending cap",
+                advisorActionVariableCapDetail = "Applied to Gyst forecast & alerts",
                 advisorAskAiAction = "Ask AI",
                 advisorSwitchModelHint = "Switch model",
                 advisorConfigureNewModel = "Configure provider / model...",

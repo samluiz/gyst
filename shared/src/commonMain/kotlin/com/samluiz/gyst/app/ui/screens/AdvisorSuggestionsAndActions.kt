@@ -297,6 +297,7 @@ internal fun AdvisorActionProposalCard(
             is AdvisorActionProposal.AddPlannedExpense -> palette.warning
             is AdvisorActionProposal.CreateSavingsGoal -> MaterialTheme.colorScheme.primary
             is AdvisorActionProposal.AddInstallment -> palette.warning
+            is AdvisorActionProposal.SetVariableBudgetCap -> MaterialTheme.colorScheme.primary
         }
     val badgeText =
         when (proposal) {
@@ -304,6 +305,7 @@ internal fun AdvisorActionProposalCard(
             is AdvisorActionProposal.AddPlannedExpense -> s.v38.advisorActionExpenseBadge
             is AdvisorActionProposal.CreateSavingsGoal -> s.v38.advisorActionGoalBadge
             is AdvisorActionProposal.AddInstallment -> s.v38.advisorActionInstallmentBadge
+            is AdvisorActionProposal.SetVariableBudgetCap -> s.v38.advisorActionVariableCapBadge
         }
     val title =
         when (proposal) {
@@ -311,6 +313,7 @@ internal fun AdvisorActionProposalCard(
             is AdvisorActionProposal.AddPlannedExpense -> proposal.name
             is AdvisorActionProposal.CreateSavingsGoal -> proposal.name
             is AdvisorActionProposal.AddInstallment -> proposal.name
+            is AdvisorActionProposal.SetVariableBudgetCap -> s.v38.advisorActionVariableCapTitle
         }
     val amountText =
         when (proposal) {
@@ -318,6 +321,7 @@ internal fun AdvisorActionProposalCard(
             is AdvisorActionProposal.AddPlannedExpense -> formatBrl(proposal.amountCents)
             is AdvisorActionProposal.CreateSavingsGoal -> formatBrl(proposal.targetCents)
             is AdvisorActionProposal.AddInstallment -> formatBrl(proposal.totalAmountCents)
+            is AdvisorActionProposal.SetVariableBudgetCap -> formatBrl(proposal.monthlyCapCents)
         }
     val detailText =
         when (proposal) {
@@ -343,6 +347,7 @@ internal fun AdvisorActionProposalCard(
                 val cat = proposal.categoryName?.let { " • $it" }.orEmpty()
                 "${proposal.totalInstallments}x de ${formatBrl(perMonth)}$cat"
             }
+            is AdvisorActionProposal.SetVariableBudgetCap -> s.v38.advisorActionVariableCapDetail
         }
 
     Column(

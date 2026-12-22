@@ -467,6 +467,8 @@ object FinancialAnalytics {
             currentSavedCents = currentSavedCents,
             previousSavedCents = previousSavedCents,
             savedDeltaCents = previousSavedCents?.let { currentSavedCents - it },
+            currentSpentToDateCents = currentTotal,
+            previousSpentToDateCents = previousTotal,
         )
     }
 

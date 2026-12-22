@@ -8,6 +8,7 @@ import com.samluiz.gyst.data.openfinance.DefaultOpenFinanceSyncService
 import com.samluiz.gyst.data.openfinance.PluggyOpenFinanceClient
 import com.samluiz.gyst.data.repository.*
 import com.samluiz.gyst.data.sync.DefaultGoogleSheetsSyncService
+import com.samluiz.gyst.data.sync.EncryptedConfigBackupManager
 import com.samluiz.gyst.domain.openfinance.NoOpOpenFinanceActivityNotifier
 import com.samluiz.gyst.domain.openfinance.OpenFinanceActivityNotifier
 import com.samluiz.gyst.domain.openfinance.OpenFinanceProvider
@@ -173,6 +174,13 @@ private val sharedModule =
             )
         }
         single {
+            EncryptedConfigBackupManager(
+                settingsRepository = get(),
+                providerProfileRepository = get(),
+                secretStore = get(),
+            )
+        }
+        single {
             MainStore(
                 seedDataInitializer = get(),
                 categoryRepository = get(),
@@ -206,6 +214,7 @@ private val sharedModule =
                 openFinanceRepository = get(),
                 plannedExpenseRepository = get(),
                 plannedIncomeRepository = get(),
+                encryptedConfigBackupManager = get(),
                 reminderDispatcher =
                     getOrNull<com.samluiz.gyst.domain.service.FinancialReminderDispatcher>()
                         ?: com.samluiz.gyst.domain.service.UnsupportedFinancialReminderDispatcher(),

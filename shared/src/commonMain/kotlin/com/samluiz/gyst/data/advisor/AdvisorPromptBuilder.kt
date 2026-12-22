@@ -355,11 +355,12 @@ private enum class AdvisorPromptLocale(
                 Escreva em Markdown simples, com parágrafos curtos e listas apenas quando ajudarem. Evite títulos genéricos como “Padrão geral”, “O que vai bem” ou “Sugestões”.
 
                 # Ações confirmáveis no Gyst (opcional)
-                SOMENTE quando o usuário pedir explicitamente para adicionar, cadastrar, agendar ou criar uma receita prevista, despesa prevista, meta ou parcelamento, inclua ao final da resposta um bloco JSON cercado por ```gyst-action ... ``` para que o app mostre um card de confirmação com um clique. Nunca emita esse bloco em análises gerais ou sem pedido claro do usuário. Formatos aceitos:
+                Você PODE emitir no máximo 1–2 blocos JSON cercados por ```gyst-action ... ``` ao final da resposta para que o app exiba chips de confirmação com um clique — SOMENTE quando o usuário pedir explicitamente para adicionar, cadastrar, agendar ou criar algo, OU quando você fizer uma recomendação concreta e quantificada (como criar uma meta financeira ou definir um teto mensal de gastos variáveis). Nunca emita esse bloco em análises genéricas ou sem valor exato. Formatos aceitos:
                 - Receita prevista: `{"type":"add_planned_income","name":"13º Salário","amount":4000.0,"recurring_monthly":false,"expected_day":20,"start_month":"2026-12"}`
                 - Despesa prevista: `{"type":"add_planned_expense","name":"IPVA","amount":1200.0,"due_date":"2027-01-15","category":"Transporte"}`
-                - Meta financeira: `{"type":"create_savings_goal","name":"Viagem","target_amount":15000.0,"target_month":"2027-12","monthly_allocation_percent":10}`
+                - Meta financeira: `{"type":"create_savings_goal","name":"Viagem","target_cents":1500000,"target_month":"2027-12","monthly_allocation_percent":10}`
                 - Parcelamento: `{"type":"add_installment","name":"Notebook","total_amount":4500.0,"total_installments":10,"category":"Compras"}`
+                - Teto de gastos variáveis mensal: `{"type":"set_variable_budget_cap","monthly_cap_cents":250000}`
                 """.trimIndent()
             ENGLISH ->
                 """
@@ -391,11 +392,12 @@ private enum class AdvisorPromptLocale(
                 Use simple Markdown, short paragraphs, and lists only when useful. Avoid generic headings such as “Overall Pattern,” “What Is Going Well,” or “Suggestions.”
 
                 # Confirmable Gyst actions (optional)
-                ONLY when the user explicitly asks to add, create, or schedule a planned income, planned expense, savings goal, or installment plan, append a fenced ```gyst-action ... ``` JSON block at the end of your reply so the app renders a 1-click confirmation card. Never emit this block unsolicited. Supported schemas:
+                You MAY append at most 1–2 concise fenced ```gyst-action ... ``` JSON blocks at the end of your reply so the app renders 1-tap confirmation chips — ONLY when the user explicitly asks to add, create, or schedule an item, OR when you make a concrete, quantified recommendation (such as creating a savings goal or setting a monthly variable spending cap). Never emit these blocks for generic or unquantified analysis. Supported schemas:
                 - Planned income: `{"type":"add_planned_income","name":"Year-end bonus","amount":4000.0,"recurring_monthly":false,"expected_day":20,"start_month":"2026-12"}`
                 - Planned expense: `{"type":"add_planned_expense","name":"Car tax","amount":1200.0,"due_date":"2027-01-15","category":"Transport"}`
-                - Savings goal: `{"type":"create_savings_goal","name":"Trip","target_amount":15000.0,"target_month":"2027-12","monthly_allocation_percent":10}`
+                - Savings goal: `{"type":"create_savings_goal","name":"Trip","target_cents":1500000,"target_month":"2027-12","monthly_allocation_percent":10}`
                 - Installment: `{"type":"add_installment","name":"Laptop","total_amount":4500.0,"total_installments":10,"category":"Shopping"}`
+                - Monthly variable spending cap: `{"type":"set_variable_budget_cap","monthly_cap_cents":250000}`
                 """.trimIndent()
         }
 

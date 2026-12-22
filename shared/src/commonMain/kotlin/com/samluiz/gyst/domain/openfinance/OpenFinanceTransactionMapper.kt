@@ -41,6 +41,8 @@ object OpenFinanceTransactionMapper {
         cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
         creditBills: List<OpenFinanceCreditBill> = emptyList(),
         alreadyImportedTargetIds: Set<String> = emptySet(),
+        existingInstallments: List<InstallmentPlan> = emptyList(),
+        existingPlanMetadata: Map<String, OpenFinanceEntityMetadata> = emptyMap(),
     ): List<OpenFinanceReviewItem> {
         val matcher = MerchantCategoryMatcher(existingExpenses, categories)
         val fallbackCategoryId = BrazilianMerchantBrain.pickSafeFallbackCategoryId(categories)
@@ -103,13 +105,31 @@ object OpenFinanceTransactionMapper {
                         purchaseDate = originalPurchaseDate,
                     )
 
-                val displayDescription = formatDisplayDescription(effectiveTx)
+                val rawDisplayDescription = formatDisplayDescription(effectiveTx)
                 val kind = classifyKind(effectiveTx, isCreditAccount)
+                val matchedInstallmentPlan =
+                    if (kind == StatementRowKind.EXPENSE && isCreditAccount && existingInstallments.isNotEmpty()) {
+                        matchExistingInstallmentPlan(
+                            tx = effectiveTx,
+                            account = account,
+                            existingPlans = existingInstallments,
+                            existingPlanMetadata = existingPlanMetadata,
+                            cycleConfig = cycleConfig,
+                        )
+                    } else {
+                        null
+                    }
+                val displayDescription =
+                    if (matchedInstallmentPlan != null) {
+                        formatInstallmentExpenseTitle(matchedInstallmentPlan.name, effectiveTx)
+                    } else {
+                        rawDisplayDescription
+                    }
                 val invoiceNoise = isInvoicePaymentNoise(effectiveTx, isCreditAccount, hasConnectedCreditCard)
                 val internalTransfer =
                     isInternalBankTransfer(
                         tx = effectiveTx,
-                        displayDescription = displayDescription,
+                        displayDescription = rawDisplayDescription,
                         pairedInternalIds = internalTransferIds,
                         connectedAccounts = connectedAccounts,
                         existingExpenses = existingExpenses,
@@ -128,17 +148,18 @@ object OpenFinanceTransactionMapper {
                     if (isCreditAccount) {
                         PaymentMethod.CREDIT
                     } else {
-                        inferStatementPaymentMethod(displayDescription, isCreditCard = false)
+                        inferStatementPaymentMethod(rawDisplayDescription, isCreditCard = false)
                     }
 
                 val matchedSchedule =
                     if (kind == StatementRowKind.EXPENSE && !duplicate && !invoiceNoise && !internalTransfer) {
                         claimMatchingScheduleItem(
                             tx = effectiveTx,
-                            displayDescription = displayDescription,
+                            displayDescription = rawDisplayDescription,
                             remainingDueSchedules = remainingDueSchedules,
                             commitmentNamesByRefId = commitmentNamesByRefId,
                             cycleConfig = cycleConfig,
+                            preferredRefId = matchedInstallmentPlan?.id,
                         )
                     } else {
                         null
@@ -146,10 +167,10 @@ object OpenFinanceTransactionMapper {
 
                 val categoryId =
                     if (kind == StatementRowKind.EXPENSE) {
-                        val learnedCategoryId = matcher.matchLearnedCategoryId(description = displayDescription)
+                        val learnedCategoryId = matcher.matchLearnedCategoryId(description = rawDisplayDescription)
                         val resolvedCategoryId =
                             BrazilianMerchantBrain.resolveBestCategoryId(
-                                description = "${effectiveTx.descriptionRaw ?: effectiveTx.description} $displayDescription",
+                                description = "${effectiveTx.descriptionRaw ?: effectiveTx.description} $rawDisplayDescription",
                                 merchantName = effectiveTx.merchantName,
                                 businessName = effectiveTx.merchantBusinessName,
                                 counterpartyName = effectiveTx.counterpartyName,
@@ -158,10 +179,11 @@ object OpenFinanceTransactionMapper {
                                 categories = categories,
                                 payeeMcc = effectiveTx.payeeMcc,
                             )
-                        matchedSchedule?.categoryId
+                        matchedInstallmentPlan?.categoryId
+                            ?: matchedSchedule?.categoryId
                             ?: resolvedCategoryId?.takeUnless { it == fallbackCategoryId && learnedCategoryId != null }
                             ?: learnedCategoryId
-                            ?: matcher.matchCategoryId(description = displayDescription)
+                            ?: matcher.matchCategoryId(description = rawDisplayDescription)
                             ?: fallbackCategoryId
                     } else {
                         null
@@ -600,7 +622,23 @@ object OpenFinanceTransactionMapper {
                                         normName.length >= 4 &&
                                         (existingName.contains(normName) || normName.contains(existingName))
                                 )
-                        structuredMatch || purchaseDateMatch || annualFeeMatch || nameMatch
+                        val metaTextMatch =
+                            listOfNotNull(existingMeta?.descriptionRaw, existingMeta?.merchantName)
+                                .map { raw ->
+                                    normalizeTransactionText(
+                                        stripEmbeddedInstallmentSuffix(
+                                            raw = raw,
+                                            installmentNumber = existingMeta?.installmentNumber,
+                                            totalInstallments = existingPlan.totalInstallments,
+                                        ),
+                                    )
+                                }
+                                .any { metaNorm ->
+                                    metaNorm.length >= 4 &&
+                                        normName.length >= 4 &&
+                                        (metaNorm == normName || metaNorm.contains(normName) || normName.contains(metaNorm))
+                                }
+                        structuredMatch || purchaseDateMatch || annualFeeMatch || nameMatch || metaTextMatch
                     }
                 if (alreadyTracked) return@forEach
 
@@ -816,11 +854,16 @@ object OpenFinanceTransactionMapper {
         remainingDueSchedules: MutableList<PaymentScheduleItem>,
         commitmentNamesByRefId: Map<String, String>,
         cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
+        preferredRefId: String? = null,
     ): PaymentScheduleItem? {
         val txCycleMonth = FinancialCycle.cycleMonthForDate(tx.date, cycleConfig)
         val sameMonthDue = remainingDueSchedules.filter { YearMonth.fromDate(it.dueDate) == txCycleMonth }
         if (sameMonthDue.isEmpty()) return null
 
+        val byPreferredRef =
+            preferredRefId?.let { refId ->
+                sameMonthDue.firstOrNull { it.refId == refId }
+            }
         val descTokens = meaningfulTokens(displayDescription)
         val byNameAndAmount =
             sameMonthDue.firstOrNull { schedule ->
@@ -830,13 +873,146 @@ object OpenFinanceTransactionMapper {
                 nameOverlap && abs(schedule.amountCents - tx.amountCents) <= SCHEDULE_AMOUNT_TOLERANCE_CENTS
             }
         val matched =
-            byNameAndAmount ?: sameMonthDue.singleOrNull { schedule ->
-                schedule.amountCents == tx.amountCents
-            }
+            byPreferredRef
+                ?: byNameAndAmount
+                ?: sameMonthDue.singleOrNull { schedule ->
+                    schedule.amountCents == tx.amountCents
+                }
         if (matched != null) {
             remainingDueSchedules.remove(matched)
         }
         return matched
+    }
+
+    /**
+     * Matches an Open Finance credit-card debit [tx] (whose [OpenFinanceTransaction.date] is
+     * already resolved to the bill due date) to an active [InstallmentPlan], preferring structured
+     * Open Finance identity (`installmentGroupKey`, `purchaseDate`, `ANNUAL_FEE`) before falling
+     * back to normalized/canonical text overlap against the plan's name or stored merchant metadata.
+     */
+    fun matchExistingInstallmentPlan(
+        tx: OpenFinanceTransaction,
+        account: OpenFinanceAccount?,
+        existingPlans: List<InstallmentPlan>,
+        existingPlanMetadata: Map<String, OpenFinanceEntityMetadata>,
+        cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
+    ): InstallmentPlan? {
+        if (tx.accountType != OpenFinanceAccountType.CREDIT ||
+            tx.direction != OpenFinanceDirection.DEBIT ||
+            tx.amountCents <= 0L
+        ) {
+            return null
+        }
+        val rawDesc = formatDisplayDescription(tx)
+        val parsed =
+            if (tx.installmentNumber != null && tx.totalInstallments != null) {
+                tx.installmentNumber to tx.totalInstallments
+            } else {
+                parseInstallmentFraction(tx.descriptionRaw ?: rawDesc)
+                    ?: parseInstallmentFraction(rawDesc)
+            } ?: return null
+        val (num, total) = parsed
+        if (total < 2 || num < 1 || num > total) return null
+
+        val txStartMonth = FinancialCycle.cycleMonthForDate(tx.date, cycleConfig).plusMonths(-(num - 1))
+        val txGroupKey =
+            buildInstallmentGroupKey(
+                cardScope = account?.mappedCreditCardId ?: tx.accountId,
+                purchaseDate = tx.purchaseDate,
+                totalInstallments = total,
+                feeType = tx.feeType,
+                startYearMonth = txStartMonth,
+            )
+        val cleanTxDesc = stripEmbeddedInstallmentSuffix(rawDesc, num, total)
+        val normTxDesc = normalizeTransactionText(cleanTxDesc)
+
+        var fallbackMatch: InstallmentPlan? = null
+        existingPlans.forEach { plan ->
+            if (!plan.active || plan.totalInstallments != total) return@forEach
+            val amountTol = maxOf(SCHEDULE_AMOUNT_TOLERANCE_CENTS, (plan.monthlyAmountCents * 2L) / 100L)
+            if (abs(tx.amountCents - plan.monthlyAmountCents) > amountTol) return@forEach
+
+            val planMeta =
+                existingPlanMetadata["${OpenFinanceEntityKind.INSTALLMENT.name}:${plan.id}"]
+                    ?: existingPlanMetadata[plan.id]
+            val sameCard =
+                plan.creditCardId.isNullOrBlank() ||
+                    account?.mappedCreditCardId.isNullOrBlank() ||
+                    plan.creditCardId == account?.mappedCreditCardId
+            val startDelta =
+                abs(
+                    (plan.startYearMonth.year * 12 + plan.startYearMonth.month) -
+                        (txStartMonth.year * 12 + txStartMonth.month),
+                )
+
+            val groupKeyMatch =
+                !txGroupKey.isNullOrBlank() && txGroupKey == planMeta?.installmentGroupKey
+            val purchaseDateMatch =
+                sameCard &&
+                    tx.purchaseDate != null &&
+                    tx.purchaseDate == planMeta?.purchaseDate &&
+                    !tx.feeType.equals("ANNUAL_FEE", ignoreCase = true)
+            val annualFeeMatch =
+                sameCard &&
+                    tx.feeType.equals("ANNUAL_FEE", ignoreCase = true) &&
+                    planMeta?.feeType.equals("ANNUAL_FEE", ignoreCase = true) &&
+                    startDelta <= 1
+            if (groupKeyMatch || purchaseDateMatch || annualFeeMatch) {
+                return plan
+            }
+
+            if (fallbackMatch == null && sameCard && startDelta <= 1 && normTxDesc.length >= 4) {
+                val candidateTexts =
+                    listOfNotNull(
+                        plan.name,
+                        planMeta?.descriptionRaw,
+                        planMeta?.merchantName,
+                    )
+                val textOverlap =
+                    candidateTexts.any { candidate ->
+                        val stripped =
+                            stripEmbeddedInstallmentSuffix(
+                                raw = candidate,
+                                installmentNumber = planMeta?.installmentNumber,
+                                totalInstallments = plan.totalInstallments,
+                            )
+                        val normCandidate = normalizeTransactionText(stripped)
+                        normCandidate.length >= 4 &&
+                            (
+                                normCandidate == normTxDesc ||
+                                    normCandidate.contains(normTxDesc) ||
+                                    normTxDesc.contains(normCandidate)
+                            )
+                    }
+                if (textOverlap) {
+                    fallbackMatch = plan
+                }
+            }
+        }
+        return fallbackMatch
+    }
+
+    /**
+     * Formats an imported installment expense title using the matched [InstallmentPlan.name]
+     * while preserving the installment suffix (` (N/M)`) when present on [tx].
+     */
+    fun formatInstallmentExpenseTitle(
+        planName: String,
+        tx: OpenFinanceTransaction,
+    ): String {
+        val parsed =
+            if (tx.installmentNumber != null && tx.totalInstallments != null) {
+                tx.installmentNumber to tx.totalInstallments
+            } else {
+                parseInstallmentFraction(tx.descriptionRaw ?: tx.description)
+                    ?: parseInstallmentFraction(tx.description)
+            }
+        val num = parsed?.first
+        val total = parsed?.second
+        val base = stripEmbeddedInstallmentSuffix(planName, num, total).ifBlank { planName.trim() }
+        if (num == null || total == null || total <= 1) return base
+        val suffix = "$num/$total"
+        return if (base.contains(suffix)) base else "$base ($suffix)"
     }
 
     internal fun formatDisplayDescription(tx: OpenFinanceTransaction): String {

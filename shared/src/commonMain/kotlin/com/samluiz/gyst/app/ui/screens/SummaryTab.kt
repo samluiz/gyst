@@ -1484,6 +1484,10 @@ private fun MonthComparisonSection(
         s.v38.comparisonValuesHint
             .replace("{current}", formatBrl(comparison.currentBalanceAtPaceCents))
             .replace("{previous}", formatBrl(comparison.previousBalanceAtPaceCents))
+    val spentSubtitle =
+        s.v38.comparisonValuesHint
+            .replace("{current}", formatBrl(comparison.currentSpentToDateCents))
+            .replace("{previous}", formatBrl(comparison.previousSpentToDateCents))
 
     EditorialSection(
         eyebrow = s.monthComparison,
@@ -1505,6 +1509,7 @@ private fun MonthComparisonSection(
                     label = s.expenses,
                     value = formatSigned(comparison.spentDeltaCents),
                     valueColor = spentColor,
+                    subtitle = spentSubtitle,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -1619,11 +1624,14 @@ private fun formatMonthComparisonLiveSummary(
                     "balance $balDelta ($balCurr vs. $balPrev)"
                 },
             )
+            val spentDelta = formatSigned(comparison.spentDeltaCents)
+            val spentCurr = formatBrl(comparison.currentSpentToDateCents)
+            val spentPrev = formatBrl(comparison.previousSpentToDateCents)
             add(
                 if (isPt) {
-                    "despesas ${formatSigned(comparison.spentDeltaCents)}"
+                    "despesas $spentDelta ($spentCurr vs. $spentPrev)"
                 } else {
-                    "expenses ${formatSigned(comparison.spentDeltaCents)}"
+                    "expenses $spentDelta ($spentCurr vs. $spentPrev)"
                 },
             )
             comparison.cardBillsDeltaCents?.let { delta ->

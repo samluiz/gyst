@@ -51,6 +51,11 @@ sealed interface AdvisorActionProposal {
         val totalInstallments: Int,
         val categoryName: String? = null,
     ) : AdvisorActionProposal
+
+    data class SetVariableBudgetCap(
+        override val key: String,
+        val monthlyCapCents: Long,
+    ) : AdvisorActionProposal
 }
 
 data class ParsedAdvisorMessage(
@@ -59,7 +64,7 @@ data class ParsedAdvisorMessage(
     val hasPendingActionBlock: Boolean = false,
 )
 
-private val actionFenceRegex = Regex("""```gyst-action\s*\n([\s\S]*?)```""", RegexOption.IGNORE_CASE)
+private val actionFenceRegex = Regex("""```gyst-action\s+([\s\S]*?)```""", RegexOption.IGNORE_CASE)
 private val openActionFenceRegex = Regex("""```gyst-action[\s\S]*$""", RegexOption.IGNORE_CASE)
 private val actionJson = Json { ignoreUnknownKeys = true }
 
@@ -179,6 +184,14 @@ private fun parseSingleAction(
                 totalAmountCents = totalCents,
                 totalInstallments = count,
                 categoryName = obj.str("category")?.takeIf(String::isNotBlank),
+            )
+        }
+        "set_variable_budget_cap" -> {
+            val monthlyCapCents = obj.moneyCents("monthly_cap_cents", "monthly_cap") ?: return null
+            if (monthlyCapCents <= 0L) return null
+            AdvisorActionProposal.SetVariableBudgetCap(
+                key = key,
+                monthlyCapCents = monthlyCapCents,
             )
         }
         else -> null

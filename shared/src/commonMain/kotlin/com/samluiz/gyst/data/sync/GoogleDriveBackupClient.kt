@@ -65,8 +65,13 @@ class GoogleDriveBackupClient(
         )
     }
 
-    suspend fun findBackupFile(accessToken: String): DriveBackupFile? {
-        val query = "name='$backupFileName' and 'appDataFolder' in parents and trashed=false"
+    suspend fun findBackupFile(accessToken: String): DriveBackupFile? = findFile(accessToken, backupFileName)
+
+    suspend fun findFile(
+        accessToken: String,
+        fileName: String,
+    ): DriveBackupFile? {
+        val query = "name='$fileName' and 'appDataFolder' in parents and trashed=false"
         val response =
             httpClient.get("https://www.googleapis.com/drive/v3/files") {
                 header(HttpHeaders.Authorization, "Bearer $accessToken")
@@ -94,13 +99,28 @@ class GoogleDriveBackupClient(
         accessToken: String,
         content: ByteArray,
     ) {
-        val metadata = """{"name":"$backupFileName","parents":["appDataFolder"]}"""
+        createFile(
+            accessToken = accessToken,
+            fileName = backupFileName,
+            content = content,
+            contentTypeHeader = "application/x-sqlite3",
+        )
+    }
+
+    suspend fun createFile(
+        accessToken: String,
+        fileName: String,
+        content: ByteArray,
+        contentTypeHeader: String = "application/octet-stream",
+    ) {
+        val metadata = """{"name":"$fileName","parents":["appDataFolder"]}"""
         multipartUpload(
             url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
             isCreate = true,
             accessToken = accessToken,
             metadataJson = metadata,
             content = content,
+            contentTypeHeader = contentTypeHeader,
         )
     }
 
@@ -109,13 +129,30 @@ class GoogleDriveBackupClient(
         fileId: String,
         content: ByteArray,
     ) {
-        val metadata = """{"name":"$backupFileName"}"""
+        updateFile(
+            accessToken = accessToken,
+            fileId = fileId,
+            fileName = backupFileName,
+            content = content,
+            contentTypeHeader = "application/x-sqlite3",
+        )
+    }
+
+    suspend fun updateFile(
+        accessToken: String,
+        fileId: String,
+        fileName: String,
+        content: ByteArray,
+        contentTypeHeader: String = "application/octet-stream",
+    ) {
+        val metadata = """{"name":"$fileName"}"""
         multipartUpload(
             url = "https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=multipart",
             isCreate = false,
             accessToken = accessToken,
             metadataJson = metadata,
             content = content,
+            contentTypeHeader = contentTypeHeader,
         )
     }
 
@@ -149,6 +186,7 @@ class GoogleDriveBackupClient(
         accessToken: String,
         metadataJson: String,
         content: ByteArray,
+        contentTypeHeader: String = "application/x-sqlite3",
     ) {
         val boundary = "gyst_boundary_${Random.nextLong().toString().removePrefix("-")}"
         val prefix =
@@ -157,7 +195,7 @@ class GoogleDriveBackupClient(
                 append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
                 append(metadataJson).append("\r\n")
                 append("--").append(boundary).append("\r\n")
-                append("Content-Type: application/x-sqlite3\r\n\r\n")
+                append("Content-Type: ").append(contentTypeHeader).append("\r\n\r\n")
             }.encodeToByteArray()
         val suffix = "\r\n--$boundary--\r\n".encodeToByteArray()
         val payload = ByteArray(prefix.size + content.size + suffix.size)
@@ -190,6 +228,7 @@ class GoogleDriveBackupClient(
 
     companion object {
         const val DEFAULT_BACKUP_FILE_NAME = "gyst-backup.db"
+        const val DEFAULT_SECRETS_BACKUP_FILE_NAME = "gyst-secrets-backup.enc"
     }
 }
 

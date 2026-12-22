@@ -1,5 +1,7 @@
 package com.samluiz.gyst.presentation
 
+import com.samluiz.gyst.data.sync.EncryptedConfigBackupManager
+import com.samluiz.gyst.data.sync.InvalidPassphraseOrCorruptBackupException
 import com.samluiz.gyst.domain.export.LedgerCsvExporter
 import com.samluiz.gyst.domain.importer.MerchantCategoryMatcher
 import com.samluiz.gyst.domain.model.*
@@ -99,6 +101,7 @@ class MainStore(
     private val openFinanceRepository: OpenFinanceRepository? = null,
     private val plannedExpenseRepository: PlannedExpenseRepository? = null,
     private val plannedIncomeRepository: PlannedIncomeRepository? = null,
+    private val encryptedConfigBackupManager: EncryptedConfigBackupManager? = null,
     private val reminderDispatcher: FinancialReminderDispatcher = UnsupportedFinancialReminderDispatcher(),
     private val nowProvider: () -> Instant = { Clock.System.now() },
 ) {
@@ -1095,6 +1098,8 @@ class MainStore(
                     )
                 }
             }
+            is com.samluiz.gyst.domain.service.AdvisorActionProposal.SetVariableBudgetCap ->
+                setVariableBudgetTarget(proposal.monthlyCapCents)
         }
     }
 
@@ -1302,6 +1307,140 @@ class MainStore(
                 overwriteLocal = overwriteLocal,
                 blockingRestoreToken = BLOCKING_RESTORE_TOKEN,
             )
+        }
+    }
+
+    fun setEncryptedConfigBackupEnabled(enabled: Boolean) {
+        scope.launchSafely {
+            encryptedConfigBackupManager?.setEnabled(enabled)
+            _state.update {
+                it.copy(
+                    encryptedConfigBackupEnabled = enabled,
+                    encryptedConfigBackupStatus = null,
+                    encryptedConfigBackupError = null,
+                )
+            }
+        }
+    }
+
+    fun backupEncryptedConfig(
+        passphrase: String,
+        successMessage: String,
+        errorMessage: String,
+    ) {
+        val manager = encryptedConfigBackupManager ?: return
+        scope.launchSafely {
+            _state.update {
+                it.copy(
+                    isEncryptedConfigBackupInProgress = true,
+                    encryptedConfigBackupStatus = null,
+                    encryptedConfigBackupError = null,
+                )
+            }
+            val encryptedResult = runCatching { manager.encryptCurrentConfig(passphrase) }
+            val encryptedBytes =
+                encryptedResult.getOrElse { error ->
+                    _state.update {
+                        it.copy(
+                            isEncryptedConfigBackupInProgress = false,
+                            encryptedConfigBackupError = error.message ?: errorMessage,
+                        )
+                    }
+                    return@launchSafely
+                }
+            val uploadResult =
+                try {
+                    googleAuthSyncService.uploadEncryptedConfig(encryptedBytes)
+                } finally {
+                    encryptedBytes.fill(0)
+                }
+            uploadResult
+                .onSuccess {
+                    manager.setEnabled(true)
+                    _state.update {
+                        it.copy(
+                            encryptedConfigBackupEnabled = true,
+                            isEncryptedConfigBackupInProgress = false,
+                            encryptedConfigBackupStatus = successMessage,
+                            encryptedConfigBackupError = null,
+                        )
+                    }
+                }.onFailure { error ->
+                    _state.update {
+                        it.copy(
+                            isEncryptedConfigBackupInProgress = false,
+                            encryptedConfigBackupError = error.message ?: errorMessage,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun restoreEncryptedConfig(
+        passphrase: String,
+        successMessage: String,
+        wrongPassphraseMessage: String,
+        notFoundMessage: String,
+        errorMessage: String,
+    ) {
+        val manager = encryptedConfigBackupManager ?: return
+        scope.launchSafely {
+            _state.update {
+                it.copy(
+                    isEncryptedConfigBackupInProgress = true,
+                    encryptedConfigBackupStatus = null,
+                    encryptedConfigBackupError = null,
+                )
+            }
+            val downloadResult = googleAuthSyncService.downloadEncryptedConfig()
+            val encryptedBytes =
+                downloadResult.getOrElse { error ->
+                    _state.update {
+                        it.copy(
+                            isEncryptedConfigBackupInProgress = false,
+                            encryptedConfigBackupError = error.message ?: errorMessage,
+                        )
+                    }
+                    return@launchSafely
+                }
+            if (encryptedBytes == null) {
+                _state.update {
+                    it.copy(
+                        isEncryptedConfigBackupInProgress = false,
+                        encryptedConfigBackupError = notFoundMessage,
+                    )
+                }
+                return@launchSafely
+            }
+            try {
+                manager.decryptAndRestore(encryptedBytes, passphrase)
+                openFinanceSyncService?.initialize()
+                advisorService.initialize()
+                refreshInternal(showSkeleton = false)
+                _state.update {
+                    it.copy(
+                        isEncryptedConfigBackupInProgress = false,
+                        encryptedConfigBackupStatus = successMessage,
+                        encryptedConfigBackupError = null,
+                    )
+                }
+            } catch (_: InvalidPassphraseOrCorruptBackupException) {
+                _state.update {
+                    it.copy(
+                        isEncryptedConfigBackupInProgress = false,
+                        encryptedConfigBackupError = wrongPassphraseMessage,
+                    )
+                }
+            } catch (error: Throwable) {
+                _state.update {
+                    it.copy(
+                        isEncryptedConfigBackupInProgress = false,
+                        encryptedConfigBackupError = error.message ?: errorMessage,
+                    )
+                }
+            } finally {
+                encryptedBytes.fill(0)
+            }
         }
     }
 
@@ -2020,6 +2159,7 @@ class MainStore(
             )
         val includeRefundsAsIncome =
             settingsRepository.getString(StoreSavingsActions.KEY_INCLUDE_REFUNDS_AS_INCOME)?.let { it != "false" } ?: true
+        val encryptedConfigBackupEnabled = encryptedConfigBackupManager?.isEnabled() ?: false
         val (cycleStart, cycleEnd) = FinancialCycle.bounds(currentMonth, cycleConfig)
         val reservesAndGoals =
             coroutineScope {
@@ -2635,6 +2775,10 @@ class MainStore(
                 reconciledPlannedIncomes = incomeReconciliation.items,
                 cycleCashFlow = cycleCashFlow,
                 googleSync = googleAuthSyncService.state.value,
+                encryptedConfigBackupEnabled = encryptedConfigBackupEnabled,
+                isEncryptedConfigBackupInProgress = previous.isEncryptedConfigBackupInProgress,
+                encryptedConfigBackupStatus = previous.encryptedConfigBackupStatus,
+                encryptedConfigBackupError = previous.encryptedConfigBackupError,
                 googleSheets = googleSheetsSyncService?.state?.value ?: GoogleSheetsSyncState(),
                 openFinance = openFinanceSnapshot,
                 appUpdate = appUpdateService.state.value,

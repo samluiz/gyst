@@ -3092,6 +3092,252 @@ class OpenFinanceTest {
             assertEquals("Aluguel (Pais)", activeSubs.single().name)
             assertTrue(activeSubs.single().matchKeyword.orEmpty().contains("Renascer", ignoreCase = true))
         }
+
+    @Test
+    fun renamedInstallmentPlanPropagatesFriendlyNameAndCategoryToSyncedChargesAndResyncDoesNotOverwrite() =
+        runTest {
+            val settings = InMemorySettingsRepository()
+            val secretStore = InMemorySecretStore()
+            val ofRepo = InMemoryOpenFinanceRepository()
+            val catRepo =
+                InMemoryCategoryRepository(
+                    listOf(
+                        Category("cat-outros", "Outros", CategoryType.VARIABLE),
+                        Category("cat-compras", "Compras", CategoryType.VARIABLE),
+                        Category("cat-tecnologia", "Tecnologia", CategoryType.VARIABLE),
+                    ),
+                )
+            val cardRepo =
+                InMemoryCreditCardRepository(
+                    listOf(
+                        CreditCard(id = "card-luiza", name = "Luiza Card", closingDay = 25, dueDay = 5, active = true),
+                    ),
+                )
+            val expRepo = InMemoryExpenseRepository()
+            val incRepo = InMemoryIncomeRepository()
+            val subRepo = InMemorySubscriptionRepository()
+            val instRepo = InMemoryInstallmentRepository()
+            val schedRepo = InMemoryScheduleRepository()
+
+            val plan =
+                InstallmentPlan(
+                    id = "inst-celular",
+                    name = "Celular",
+                    totalInstallments = 21,
+                    totalAmountCents = 315_000L,
+                    monthlyAmountCents = 15_000L,
+                    startYearMonth = YearMonth(2026, 2),
+                    endYearMonth = YearMonth(2027, 10),
+                    categoryId = "cat-tecnologia",
+                    active = true,
+                    creditCardId = "card-luiza",
+                )
+            instRepo.upsert(plan)
+            val groupKey =
+                OpenFinanceTransactionMapper.buildInstallmentGroupKey(
+                    cardScope = "card-luiza",
+                    purchaseDate = LocalDate(2026, 1, 10),
+                    totalInstallments = 21,
+                )
+            ofRepo.upsertEntityMetadata(
+                OpenFinanceEntityMetadata(
+                    entityKind = OpenFinanceEntityKind.INSTALLMENT,
+                    entityId = plan.id,
+                    descriptionRaw = "MAGALU*LOJA 03/21",
+                    merchantName = "Magazine Luiza",
+                    cardLastDigits = "1234",
+                    installmentNumber = 3,
+                    totalInstallments = 21,
+                    purchaseDate = LocalDate(2026, 1, 10),
+                    installmentGroupKey = groupKey,
+                    syncedAtIso = "2026-04-01T12:00:00Z",
+                ),
+            )
+
+            val provider =
+                object : OpenFinanceProvider {
+                    override val id: OpenFinanceProviderId = OpenFinanceProviderId.PLUGGY
+
+                    override suspend fun authenticate(
+                        clientId: String,
+                        clientSecret: String,
+                    ): String = "key"
+
+                    override suspend fun fetchItem(
+                        apiKey: String,
+                        itemId: String,
+                    ): OpenFinanceItemInfo = OpenFinanceItemInfo(itemId, "Itaú", "UPDATED")
+
+                    override suspend fun fetchAccounts(
+                        apiKey: String,
+                        item: OpenFinanceItemInfo,
+                    ): List<OpenFinanceAccount> =
+                        listOf(
+                            OpenFinanceAccount(
+                                id = "acc-luiza",
+                                itemId = item.itemId,
+                                institutionName = "Itaú",
+                                name = "Luiza Card",
+                                number = "1234",
+                                type = OpenFinanceAccountType.CREDIT,
+                                creditClosingDay = 25,
+                                creditDueDay = 5,
+                            ),
+                        )
+
+                    override suspend fun fetchTransactions(
+                        apiKey: String,
+                        account: OpenFinanceAccount,
+                        fromDate: LocalDate?,
+                        toDate: LocalDate,
+                    ): List<OpenFinanceTransaction> =
+                        listOf(
+                            OpenFinanceTransaction(
+                                externalId = "tx-magalu-04-21",
+                                accountId = account.id,
+                                itemId = account.itemId,
+                                institutionName = "Itaú",
+                                accountType = OpenFinanceAccountType.CREDIT,
+                                date = LocalDate(2026, 5, 5),
+                                purchaseDate = LocalDate(2026, 1, 10),
+                                description = "MAGALU*LOJA 04/21",
+                                descriptionRaw = "MAGALU*LOJA 04/21",
+                                merchantName = "Magazine Luiza",
+                                amountCents = 15_000L,
+                                direction = OpenFinanceDirection.DEBIT,
+                                installmentNumber = 4,
+                                totalInstallments = 21,
+                                cardLastDigits = "1234",
+                                providerCategory = "Shopping",
+                            ),
+                        )
+                }
+
+            val service =
+                DefaultOpenFinanceSyncService(
+                    provider = provider,
+                    secretStore = secretStore,
+                    settingsRepository = settings,
+                    openFinanceRepository = ofRepo,
+                    categoryRepository = catRepo,
+                    creditCardRepository = cardRepo,
+                    expenseRepository = expRepo,
+                    incomeRepository = incRepo,
+                    scheduleRepository = schedRepo,
+                    subscriptionRepository = subRepo,
+                    installmentRepository = instRepo,
+                    createInstallmentPlanUseCase = CreateInstallmentPlanUseCase(instRepo, schedRepo),
+                    now = { Instant.parse("2026-05-06T12:00:00Z") },
+                )
+            service.saveConfigAndDiscoverAccounts(
+                clientId = "cid",
+                clientSecret = "csec",
+                itemIds = listOf("item-itau"),
+                autoImportWithoutReview = true,
+                liveAutoSyncEnabled = false,
+            )
+
+            assertTrue(service.syncNow(forceRefreshUpstream = false))
+            val importedAfterFirstSync = expRepo.listAll()
+            assertEquals(1, importedAfterFirstSync.size)
+            val exp1 = importedAfterFirstSync.single()
+            assertEquals("Celular (4/21)", exp1.note)
+            assertEquals("cat-tecnologia", exp1.categoryId)
+            assertEquals("card-luiza", exp1.creditCardId)
+            assertEquals(1, instRepo.listActive().size)
+            assertEquals("Celular", instRepo.listActive().single().name)
+            val expMeta = ofRepo.findEntityMetadata(OpenFinanceEntityKind.EXPENSE, exp1.id)
+            assertEquals("MAGALU*LOJA 04/21", expMeta?.descriptionRaw)
+
+            // Re-sync must not overwrite the friendly name/category or create duplicates.
+            assertTrue(service.syncNow(forceRefreshUpstream = false))
+            val importedAfterResync = expRepo.listAll()
+            assertEquals(1, importedAfterResync.size)
+            val exp2 = importedAfterResync.single()
+            assertEquals(exp1.id, exp2.id)
+            assertEquals("Celular (4/21)", exp2.note)
+            assertEquals("cat-tecnologia", exp2.categoryId)
+            assertEquals(1, instRepo.listActive().size)
+        }
+
+    @Test
+    fun renamedInstallmentPlanViaMetadataTextFallbackPropagatesNameWhenPurchaseDateMissing() {
+        val categories =
+            listOf(
+                Category("cat-outros", "Outros", CategoryType.VARIABLE),
+                Category("cat-tecnologia", "Tecnologia", CategoryType.VARIABLE),
+            )
+        val account =
+            OpenFinanceAccount(
+                id = "acc-card",
+                itemId = "item-1",
+                institutionName = "Nubank",
+                name = "Nubank Card",
+                type = OpenFinanceAccountType.CREDIT,
+                mappedCreditCardId = "card-nu",
+                creditClosingDay = 25,
+                creditDueDay = 5,
+            )
+        val plan =
+            InstallmentPlan(
+                id = "inst-nb",
+                name = "Notebook",
+                totalInstallments = 12,
+                totalAmountCents = 480_000L,
+                monthlyAmountCents = 40_000L,
+                startYearMonth = YearMonth(2026, 4),
+                endYearMonth = YearMonth(2027, 3),
+                categoryId = "cat-tecnologia",
+                active = true,
+                creditCardId = "card-nu",
+            )
+        val planMeta =
+            mapOf(
+                "${OpenFinanceEntityKind.INSTALLMENT.name}:${plan.id}" to
+                    OpenFinanceEntityMetadata(
+                        entityKind = OpenFinanceEntityKind.INSTALLMENT,
+                        entityId = plan.id,
+                        descriptionRaw = "LOJA XYZ 01/12",
+                        installmentNumber = 1,
+                        totalInstallments = 12,
+                    ),
+            )
+        val tx =
+            OpenFinanceTransaction(
+                externalId = "tx-xyz-02-12",
+                accountId = account.id,
+                itemId = account.itemId,
+                institutionName = account.institutionName,
+                accountType = OpenFinanceAccountType.CREDIT,
+                date = LocalDate(2026, 5, 5),
+                description = "LOJA XYZ 02/12",
+                descriptionRaw = "LOJA XYZ 02/12",
+                amountCents = 40_000L,
+                direction = OpenFinanceDirection.DEBIT,
+                installmentNumber = 2,
+                totalInstallments = 12,
+            )
+
+        val items =
+            OpenFinanceTransactionMapper.buildReviewItems(
+                transactions = listOf(tx),
+                accountsById = mapOf(account.id to account),
+                alreadyImportedExternalIds = emptySet(),
+                existingExpenses = emptyList(),
+                existingIncomes = emptyList(),
+                categories = categories,
+                hasConnectedCreditCard = true,
+                today = LocalDate(2026, 5, 6),
+                existingInstallments = listOf(plan),
+                existingPlanMetadata = planMeta,
+            )
+
+        assertEquals(1, items.size)
+        val item = items.single()
+        assertEquals("Notebook (2/12)", item.transaction.description)
+        assertEquals("LOJA XYZ 02/12", item.transaction.descriptionRaw)
+        assertEquals("cat-tecnologia", item.categoryId)
+    }
 }
 
 private class FakeOpenFinanceProvider : OpenFinanceProvider {

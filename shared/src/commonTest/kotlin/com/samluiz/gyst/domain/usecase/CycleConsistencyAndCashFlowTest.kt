@@ -282,6 +282,12 @@ class CycleConsistencyAndCashFlowTest {
                 previousSavedCents = 2_200_000L,
             )
 
+        assertEquals(900_000L, compWithHistory.currentSpentToDateCents)
+        assertEquals(800_000L, compWithHistory.previousSpentToDateCents)
+        assertEquals(
+            compWithHistory.currentSpentToDateCents - compWithHistory.previousSpentToDateCents,
+            compWithHistory.spentDeltaCents,
+        )
         assertEquals(100_000L, compWithHistory.spentDeltaCents)
         assertEquals(485_632L, compWithHistory.currentBalanceAtPaceCents)
         assertEquals(450_000L, compWithHistory.previousBalanceAtPaceCents)

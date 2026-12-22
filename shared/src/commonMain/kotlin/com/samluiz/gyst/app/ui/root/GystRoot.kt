@@ -581,6 +581,23 @@ fun GystRoot() {
                                                         onSignOutGoogle = store::signOutGoogle,
                                                         onSyncGoogleDrive = store::syncGoogleDrive,
                                                         onRestoreGoogleDrive = store::restoreFromGoogleDrive,
+                                                        onSetEncryptedConfigBackupEnabled = store::setEncryptedConfigBackupEnabled,
+                                                        onBackupEncryptedConfig = { passphrase ->
+                                                            store.backupEncryptedConfig(
+                                                                passphrase = passphrase,
+                                                                successMessage = s.encryptedConfigBackup.backupSuccess,
+                                                                errorMessage = s.encryptedConfigBackup.errorGeneric,
+                                                            )
+                                                        },
+                                                        onRestoreEncryptedConfig = { passphrase ->
+                                                            store.restoreEncryptedConfig(
+                                                                passphrase = passphrase,
+                                                                successMessage = s.encryptedConfigBackup.restoreSuccess,
+                                                                wrongPassphraseMessage = s.encryptedConfigBackup.wrongPassphrase,
+                                                                notFoundMessage = s.encryptedConfigBackup.notFound,
+                                                                errorMessage = s.encryptedConfigBackup.errorGeneric,
+                                                            )
+                                                        },
                                                         onSyncGoogleSheets = {
                                                             store.syncGoogleSheets(
                                                                 languageCode = s.languageCode,

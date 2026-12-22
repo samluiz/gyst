@@ -281,9 +281,11 @@ internal fun AdvisorPlanningContent(
                         onRetryMessage = { onRetryMessage(it, s.languageCode) },
                         onCancelResponse = onCancelResponse,
                         appliedActionKeys = appliedActionKeys,
-                        onApplyAction = { proposal ->
-                            appliedActionKeys = appliedActionKeys + proposal.key
-                            onApplyAction(proposal)
+                        onApplyAction = { actionKey, proposal ->
+                            if (actionKey !in appliedActionKeys) {
+                                appliedActionKeys = appliedActionKeys + actionKey
+                                onApplyAction(proposal)
+                            }
                         },
                         modifier = Modifier.fillMaxHeight().widthIn(max = 820.dp).fillMaxWidth(),
                     )
@@ -361,9 +363,11 @@ internal fun AdvisorPlanningContent(
                 onRetryMessage = { onRetryMessage(it, s.languageCode) },
                 onCancelResponse = onCancelResponse,
                 appliedActionKeys = appliedActionKeys,
-                onApplyAction = { proposal ->
-                    appliedActionKeys = appliedActionKeys + proposal.key
-                    onApplyAction(proposal)
+                onApplyAction = { actionKey, proposal ->
+                    if (actionKey !in appliedActionKeys) {
+                        appliedActionKeys = appliedActionKeys + actionKey
+                        onApplyAction(proposal)
+                    }
                 },
             )
         }
@@ -435,7 +439,7 @@ private fun AdvisorConversationContent(
     onRetryMessage: (String) -> Unit,
     onCancelResponse: () -> Unit,
     appliedActionKeys: Set<String>,
-    onApplyAction: (AdvisorActionProposal) -> Unit,
+    onApplyAction: (String, AdvisorActionProposal) -> Unit,
     pendingAttachments: List<AdvisorAttachment> = emptyList(),
     canAttachFiles: Boolean = false,
     onPickAttachment: () -> Unit = {},
@@ -1389,7 +1393,7 @@ private fun AdvisorMessageBubble(
     canRegenerate: Boolean,
     onRetry: () -> Unit,
     appliedActionKeys: Set<String>,
-    onApplyAction: (AdvisorActionProposal) -> Unit,
+    onApplyAction: (String, AdvisorActionProposal) -> Unit,
     showRetryForFailure: Boolean = true,
 ) {
     val advisor = message.role == AdvisorRole.ADVISOR
@@ -1468,11 +1472,12 @@ private fun AdvisorMessageBubble(
                     )
                 }
                 parsed.actions.forEach { proposal ->
+                    val actionKey = "${message.id}:${proposal.key}"
                     AdvisorActionProposalCard(
                         s = s,
                         proposal = proposal,
-                        applied = proposal.key in appliedActionKeys,
-                        onApply = { onApplyAction(proposal) },
+                        applied = actionKey in appliedActionKeys,
+                        onApply = { onApplyAction(actionKey, proposal) },
                     )
                 }
             } else if (message.content.isNotBlank()) {

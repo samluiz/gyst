@@ -66,6 +66,12 @@ interface GoogleAuthSyncService {
     suspend fun restoreFromCloud(overwriteLocal: Boolean = true)
 
     suspend fun getAccessToken(interactive: Boolean = false): String? = null
+
+    suspend fun uploadEncryptedConfig(content: ByteArray): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Encrypted config backup is unavailable on this platform."))
+
+    suspend fun downloadEncryptedConfig(): Result<ByteArray?> =
+        Result.failure(UnsupportedOperationException("Encrypted config backup is unavailable on this platform."))
 }
 
 class NoOpGoogleAuthSyncService : GoogleAuthSyncService {

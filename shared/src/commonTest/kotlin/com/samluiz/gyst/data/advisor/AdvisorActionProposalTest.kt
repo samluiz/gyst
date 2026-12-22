@@ -93,6 +93,53 @@ class AdvisorActionProposalTest {
     }
 
     @Test
+    fun parsesVariableBudgetCapWithExactLongCentsAndDecimalFallback() {
+        val raw =
+            """
+            Recomendo limitar seus gastos variáveis para ganhar folga.
+
+            ```gyst-action
+            {"type":"set_variable_budget_cap","monthly_cap_cents":9999999999}
+            ```
+
+            ```gyst-action {"type":"set_variable_budget_cap","monthly_cap":2500.75}```
+            """.trimIndent()
+
+        val parsed = parseAdvisorMessage(raw, fallbackMonth = YearMonth(2026, 12))
+        assertFalse(parsed.hasPendingActionBlock)
+        assertFalse(parsed.markdownContent.contains("gyst-action"))
+        assertEquals(2, parsed.actions.size)
+
+        val exactCap = assertIs<AdvisorActionProposal.SetVariableBudgetCap>(parsed.actions[0])
+        assertEquals(9_999_999_999L, exactCap.monthlyCapCents)
+
+        val fallbackCap = assertIs<AdvisorActionProposal.SetVariableBudgetCap>(parsed.actions[1])
+        assertEquals(250_075L, fallbackCap.monthlyCapCents)
+    }
+
+    @Test
+    fun rejectsInvalidVariableBudgetCapProposals() {
+        val raw =
+            """
+            ```gyst-action
+            {"type":"set_variable_budget_cap","monthly_cap_cents":0}
+            ```
+
+            ```gyst-action
+            {"type":"set_variable_budget_cap","monthly_cap_cents":-500}
+            ```
+
+            ```gyst-action
+            {"type":"set_variable_budget_cap"}
+            ```
+            """.trimIndent()
+
+        val parsed = parseAdvisorMessage(raw, fallbackMonth = YearMonth(2026, 12))
+        assertTrue(parsed.actions.isEmpty())
+        assertEquals("", parsed.markdownContent)
+    }
+
+    @Test
     fun derivesCleanAutoConversationTitle() {
         assertEquals(
             "Posso parcelar um notebook de R$ 4.500?",

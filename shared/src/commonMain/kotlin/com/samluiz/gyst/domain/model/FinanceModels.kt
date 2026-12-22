@@ -263,4 +263,6 @@ data class MonthComparison(
     val currentSavedCents: Long = 0L,
     val previousSavedCents: Long? = null,
     val savedDeltaCents: Long? = null,
+    val currentSpentToDateCents: Long = 0L,
+    val previousSpentToDateCents: Long = 0L,
 )
