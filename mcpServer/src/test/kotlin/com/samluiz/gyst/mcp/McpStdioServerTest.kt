@@ -250,4 +250,142 @@ class McpStdioServerTest {
                 Files.deleteIfExists(dbPath)
             }
         }
+
+    @Test
+    fun parityToolsListPendingBillsGoalsCapMarkPaidAndSubscriptions() =
+        runBlocking {
+            val dbPath = createSeededTempDb()
+            try {
+                val server = McpStdioServer(GystMcpBackend.openFile(dbPath, readOnly = false))
+
+                // 1. Verify all 5 new tools are advertised
+                val listReply = server.handleMessage("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""")!!
+                val toolNames =
+                    json.parseToJsonElement(listReply).jsonObject["result"]!!.jsonObject["tools"]!!.jsonArray
+                        .map { it.jsonObject["name"]!!.jsonPrimitive.content }
+                listOf(
+                    "list_pending_bills",
+                    "create_savings_goal",
+                    "set_variable_budget_cap",
+                    "mark_bill_paid",
+                    "manage_subscription",
+                ).forEach { expected ->
+                    assertTrue(expected in toolNames, "Expected MCP tool $expected to be listed")
+                }
+
+                // 2. Create a planned expense so there is a DUE schedule item
+                val planReply =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add_planned_expense","arguments":{"name":"Internet Fibra","amountCents":12990,"dueDate":"2026-12-15","categoryName":"Moradia"}}}""",
+                    )!!
+                assertFalse(json.parseToJsonElement(planReply).jsonObject["result"]!!.jsonObject["isError"]!!.jsonPrimitive.boolean)
+
+                // 3. list_pending_bills returns it
+                val pendingReply =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_pending_bills","arguments":{"month":"2026-12"}}}""",
+                    )!!
+                val pendingPayload =
+                    json.parseToJsonElement(
+                        json.parseToJsonElement(pendingReply).jsonObject["result"]!!.jsonObject["content"]!!.jsonArray[0]
+                            .jsonObject["text"]!!.jsonPrimitive.content,
+                    ).jsonObject
+                assertEquals(1L, pendingPayload["count"]!!.jsonPrimitive.long)
+                assertEquals(12_990L, pendingPayload["totalCents"]!!.jsonPrimitive.long)
+                val schedId =
+                    pendingPayload["pendingBills"]!!.jsonArray[0].jsonObject["scheduleItemId"]!!.jsonPrimitive.content
+
+                // 4. mark_bill_paid dry-run does not settle, real call settles
+                val markDry =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"mark_bill_paid","arguments":{"scheduleItemId":"$schedId","dryRun":true}}}""",
+                    )!!
+                assertTrue(markDry.contains("dry_run"))
+
+                val markReal =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"mark_bill_paid","arguments":{"scheduleItemId":"$schedId"}}}""",
+                    )!!
+                assertFalse(json.parseToJsonElement(markReal).jsonObject["result"]!!.jsonObject["isError"]!!.jsonPrimitive.boolean)
+                assertTrue(markReal.contains("paid"))
+
+                val pendingAfter =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"list_pending_bills","arguments":{"month":"2026-12"}}}""",
+                    )!!
+                val pendingAfterPayload =
+                    json.parseToJsonElement(
+                        json.parseToJsonElement(pendingAfter).jsonObject["result"]!!.jsonObject["content"]!!.jsonArray[0]
+                            .jsonObject["text"]!!.jsonPrimitive.content,
+                    ).jsonObject
+                assertEquals(0L, pendingAfterPayload["count"]!!.jsonPrimitive.long)
+
+                // 5. create_savings_goal
+                val goalReply =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"create_savings_goal","arguments":{"name":"Reserva","targetCents":3000000,"category":"EMERGENCY","monthlyAllocationPercentBps":1500,"targetMonth":"2027-12"}}}""",
+                    )!!
+                assertFalse(json.parseToJsonElement(goalReply).jsonObject["result"]!!.jsonObject["isError"]!!.jsonPrimitive.boolean)
+                assertTrue(goalReply.contains("created"))
+
+                // 6. set_variable_budget_cap set + clear
+                val capSet =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"set_variable_budget_cap","arguments":{"monthlyCapCents":250000}}}""",
+                    )!!
+                assertTrue(capSet.contains("updated"))
+                val capClear =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"set_variable_budget_cap","arguments":{"monthlyCapCents":0}}}""",
+                    )!!
+                assertTrue(capClear.contains("cleared"))
+
+                // 7. manage_subscription: create -> update -> deactivate
+                val subCreate =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"manage_subscription","arguments":{"action":"create","name":"Spotify","amountCents":2190,"billingDay":5,"categoryName":"Alimentação"}}}""",
+                    )!!
+                val subCreatePayload =
+                    json.parseToJsonElement(
+                        json.parseToJsonElement(subCreate).jsonObject["result"]!!.jsonObject["content"]!!.jsonArray[0]
+                            .jsonObject["text"]!!.jsonPrimitive.content,
+                    ).jsonObject
+                val subId = subCreatePayload["id"]!!.jsonPrimitive.content
+
+                val subUpdate =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"manage_subscription","arguments":{"action":"update","id":"$subId","amountCents":2490}}}""",
+                    )!!
+                assertTrue(subUpdate.contains("2490"))
+
+                val subDeactivate =
+                    server.handleMessage(
+                        """{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"manage_subscription","arguments":{"action":"deactivate","id":"$subId"}}}""",
+                    )!!
+                assertTrue(subDeactivate.contains("deactivated"))
+
+                val subsAfter =
+                    server.handleMessage("""{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"list_subscriptions"}}""")!!
+                val subsAfterPayload =
+                    json.parseToJsonElement(
+                        json.parseToJsonElement(subsAfter).jsonObject["result"]!!.jsonObject["content"]!!.jsonArray[0]
+                            .jsonObject["text"]!!.jsonPrimitive.content,
+                    ).jsonObject
+                assertEquals(0L, subsAfterPayload["count"]!!.jsonPrimitive.long)
+
+                // 8. Read-only mode hides new write tools but keeps list_pending_bills
+                val roServer = McpStdioServer(GystMcpBackend.openFile(dbPath, readOnly = true))
+                val roList = roServer.handleMessage("""{"jsonrpc":"2.0","id":14,"method":"tools/list"}""")!!
+                val roToolNames =
+                    json.parseToJsonElement(roList).jsonObject["result"]!!.jsonObject["tools"]!!.jsonArray
+                        .map { it.jsonObject["name"]!!.jsonPrimitive.content }
+                assertTrue("list_pending_bills" in roToolNames)
+                assertFalse("create_savings_goal" in roToolNames)
+                assertFalse("set_variable_budget_cap" in roToolNames)
+                assertFalse("mark_bill_paid" in roToolNames)
+                assertFalse("manage_subscription" in roToolNames)
+            } finally {
+                Files.deleteIfExists(dbPath)
+            }
+        }
 }

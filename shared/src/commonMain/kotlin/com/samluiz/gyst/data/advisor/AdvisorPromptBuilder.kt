@@ -368,6 +368,10 @@ private enum class AdvisorPromptLocale(
                 - Meta financeira: `{"type":"create_savings_goal","name":"Viagem","target_cents":1500000,"target_month":"2027-12","monthly_allocation_percent":10}`
                 - Parcelamento: `{"type":"add_installment","name":"Notebook","total_amount":4500.0,"total_installments":10,"category":"Compras"}`
                 - Teto de gastos variáveis mensal: `{"type":"set_variable_budget_cap","monthly_cap_cents":250000}`
+                - Mover receita antecipada para outro ciclo: `{"type":"move_income_to_cycle","income_description":"Salário","target_month":"2027-01"}`
+                - Recategorizar estabelecimento (e opcionalmente salvar regra): `{"type":"recategorize_merchant","merchant_keyword":"iFood","category_name":"Alimentação","save_rule":true}`
+                - Marcar fatura de cartão como paga: `{"type":"mark_bill_paid","card_name":"Nubank","amount_cents":125000}` (`amount_cents` opcional)
+                - Atualizar valor de assinatura: `{"type":"update_subscription_amount","subscription_name":"Netflix","new_amount_cents":5990}`
                 """.trimIndent()
             ENGLISH ->
                 """
@@ -405,6 +409,10 @@ private enum class AdvisorPromptLocale(
                 - Savings goal: `{"type":"create_savings_goal","name":"Trip","target_cents":1500000,"target_month":"2027-12","monthly_allocation_percent":10}`
                 - Installment: `{"type":"add_installment","name":"Laptop","total_amount":4500.0,"total_installments":10,"category":"Shopping"}`
                 - Monthly variable spending cap: `{"type":"set_variable_budget_cap","monthly_cap_cents":250000}`
+                - Move early paycheck to another cycle: `{"type":"move_income_to_cycle","income_description":"Salary","target_month":"2027-01"}`
+                - Recategorize merchant (and optionally save rule): `{"type":"recategorize_merchant","merchant_keyword":"Uber","category_name":"Transport","save_rule":true}`
+                - Mark credit card bill paid: `{"type":"mark_bill_paid","card_name":"Nubank","amount_cents":125000}` (`amount_cents` optional)
+                - Update subscription amount: `{"type":"update_subscription_amount","subscription_name":"Netflix","new_amount_cents":5990}`
                 """.trimIndent()
         }
 
