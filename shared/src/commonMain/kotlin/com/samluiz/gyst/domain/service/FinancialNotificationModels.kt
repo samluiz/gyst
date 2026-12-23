@@ -8,6 +8,8 @@ enum class FinancialNotificationCategory {
     WEEKLY_DIGEST,
     CYCLE_TURNOVER,
     PLANNED_INCOME,
+    SUBSCRIPTION_PRICE_HIKE,
+    DUPLICATE_CHARGE,
 }
 
 data class NotificationPreferences(

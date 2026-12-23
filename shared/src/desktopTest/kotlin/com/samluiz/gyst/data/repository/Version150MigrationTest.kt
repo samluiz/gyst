@@ -89,7 +89,7 @@ class Version150MigrationTest {
 
     private fun verifyMigratedDatabase(databaseUrl: String) {
         openDriver(databaseUrl).use { driver ->
-            assertEquals(21L, GystDatabase.Schema.version)
+            assertEquals(22L, GystDatabase.Schema.version)
             assertEquals(GystDatabase.Schema.version, scalar(driver, "PRAGMA user_version"))
 
             val database = GystDatabase(driver)
@@ -104,6 +104,23 @@ class Version150MigrationTest {
             assertTrue("savings_reserve" in tables, "Missing v3.1.0 savings_reserve table")
             assertTrue("open_finance_entity_metadata" in tables, "Missing v3.2.0 open_finance_entity_metadata table")
             assertTrue("planned_expense" in tables, "Missing v3.10.0 planned_expense table")
+            assertTrue("merchant_rule" in tables, "Missing v22 merchant_rule table")
+            assertTrue("net_worth_snapshot" in tables, "Missing v22 net_worth_snapshot table")
+
+            val reserveColumns =
+                driver.executeQuery(
+                    identifier = null,
+                    sql = "PRAGMA table_info(savings_reserve)",
+                    mapper = { cursor ->
+                        QueryResult.Value(
+                            buildSet {
+                                while (cursor.next().value) add(cursor.getString(1).orEmpty())
+                            },
+                        )
+                    },
+                    parameters = 0,
+                ).value
+            assertTrue("owner_label" in reserveColumns, "Missing v22 savings_reserve.owner_label column")
 
             val indexes = installedObjects(driver, "index")
             assertTrue(indexes.containsAll(V8_INDEXES), "Missing v1.5.0 indexes: ${V8_INDEXES - indexes}")
@@ -122,6 +139,10 @@ class Version150MigrationTest {
             assertTrue(
                 "idx_planned_expense_credit_card" in indexes,
                 "Missing v3.11.0 idx_planned_expense_credit_card index",
+            )
+            assertTrue(
+                "idx_merchant_rule_active" in indexes,
+                "Missing v22 idx_merchant_rule_active index",
             )
 
             assertNewForeignKeysCascadesAndUniqueness(driver)

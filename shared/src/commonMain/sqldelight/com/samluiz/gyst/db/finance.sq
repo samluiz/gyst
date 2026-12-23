@@ -419,6 +419,7 @@ CREATE TABLE savings_reserve (
     external_id TEXT UNIQUE,
     linked_goal_id TEXT REFERENCES savings_goal(id) ON DELETE SET NULL,
     note TEXT,
+    owner_label TEXT,
     updated_at TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 1
 );
@@ -1674,14 +1675,15 @@ SET name = ?,
     external_id = ?,
     linked_goal_id = ?,
     note = ?,
+    owner_label = ?,
     updated_at = ?,
     active = ?
 WHERE id = ?;
 
 INSERT OR IGNORE INTO savings_reserve(
-    id, name, kind, source, balance_cents, institution_name, external_id, linked_goal_id, note, updated_at, active
+    id, name, kind, source, balance_cents, institution_name, external_id, linked_goal_id, note, owner_label, updated_at, active
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 }
 
 deleteSavingsReserve:
@@ -1753,3 +1755,57 @@ DELETE FROM open_finance_entity_metadata;
 
 deleteOpenFinanceEntityMetadataByKinds:
 DELETE FROM open_finance_entity_metadata WHERE entity_kind IN ('EXPENSE', 'INCOME');
+
+CREATE TABLE IF NOT EXISTS merchant_rule (
+    id TEXT NOT NULL PRIMARY KEY,
+    keyword TEXT NOT NULL,
+    category_id TEXT NOT NULL,
+    custom_label TEXT,
+    ignore_transaction INTEGER NOT NULL DEFAULT 0 CHECK(ignore_transaction IN (0, 1)),
+    owner_label TEXT,
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (category_id) REFERENCES category(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_merchant_rule_active ON merchant_rule(active);
+
+selectAllMerchantRules:
+SELECT * FROM merchant_rule ORDER BY active DESC, LENGTH(keyword) DESC, created_at DESC;
+
+selectActiveMerchantRules:
+SELECT * FROM merchant_rule WHERE active = 1 ORDER BY LENGTH(keyword) DESC, created_at DESC;
+
+upsertMerchantRule:
+INSERT OR REPLACE INTO merchant_rule(
+    id, keyword, category_id, custom_label, ignore_transaction, owner_label, active, created_at
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteMerchantRule:
+DELETE FROM merchant_rule WHERE id = ?;
+
+CREATE TABLE IF NOT EXISTS net_worth_snapshot (
+    year_month TEXT NOT NULL PRIMARY KEY,
+    total_reserves_cents INTEGER NOT NULL DEFAULT 0,
+    total_bank_balance_cents INTEGER NOT NULL DEFAULT 0,
+    remaining_installments_cents INTEGER NOT NULL DEFAULT 0,
+    net_worth_cents INTEGER NOT NULL DEFAULT 0,
+    captured_at TEXT NOT NULL
+);
+
+selectAllNetWorthSnapshots:
+SELECT * FROM net_worth_snapshot ORDER BY year_month ASC;
+
+selectNetWorthSnapshotByYearMonth:
+SELECT * FROM net_worth_snapshot WHERE year_month = ? LIMIT 1;
+
+upsertNetWorthSnapshot:
+INSERT OR REPLACE INTO net_worth_snapshot(
+    year_month, total_reserves_cents, total_bank_balance_cents,
+    remaining_installments_cents, net_worth_cents, captured_at
+)
+VALUES (?, ?, ?, ?, ?, ?);
+
+deleteNetWorthSnapshot:
+DELETE FROM net_worth_snapshot WHERE year_month = ?;

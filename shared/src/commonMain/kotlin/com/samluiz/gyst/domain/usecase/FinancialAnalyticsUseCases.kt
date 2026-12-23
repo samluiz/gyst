@@ -3,13 +3,16 @@ package com.samluiz.gyst.domain.usecase
 import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.CategoryType
 import com.samluiz.gyst.domain.model.CreditCard
+import com.samluiz.gyst.domain.model.DuplicateChargeAlert
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.IncomeKind
 import com.samluiz.gyst.domain.model.InstallmentPlan
+import com.samluiz.gyst.domain.model.InstallmentPrepaymentComparison
 import com.samluiz.gyst.domain.model.MonthComparison
+import com.samluiz.gyst.domain.model.NetWorthSnapshot
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.PaymentScheduleItem
 import com.samluiz.gyst.domain.model.PlannedExpense
@@ -21,6 +24,7 @@ import com.samluiz.gyst.domain.model.ScheduleKind
 import com.samluiz.gyst.domain.model.ScheduleStatus
 import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.SubscriptionBillingMode
+import com.samluiz.gyst.domain.model.SubscriptionPriceHikeAlert
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.model.normalizeTransactionText
@@ -38,6 +42,9 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
 import kotlinx.datetime.plus
 import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.roundToLong
+import kotlin.time.Instant
 
 data class CategoryDrift(
     val categoryId: String,
@@ -261,6 +268,33 @@ data class GoalProgressSummary(
  * pace-adjusted drift & cycle comparisons, open credit card bills, installment & recurring-bill
  * detection, variable spend baselines, and financial goal progress.
  */
+data class HouseholdOwnerSummary(
+    val ownerLabel: String,
+    val bankBalanceCents: Long,
+    val openCardBillsCents: Long,
+    val reservesCents: Long,
+    val accountCount: Int,
+    val cardCount: Int,
+    val reserveCount: Int,
+) {
+    val totalAssetsCents: Long
+        get() = bankBalanceCents + reservesCents
+}
+
+data class HouseholdOwnerBreakdown(
+    val owners: List<HouseholdOwnerSummary>,
+    val totalBankBalanceCents: Long,
+    val totalOpenCardBillsCents: Long,
+    val totalReservesCents: Long,
+)
+
+data class HouseholdFilteredView(
+    val selectedOwner: String?,
+    val bankAccounts: List<BankAccountBalanceSummary>,
+    val openCardBills: List<OpenCardBillSummary>,
+    val reserves: List<SavingsReserve>,
+)
+
 data class CycleSpendBreakdown(
     val contractedCents: Long,
     val discretionaryCents: Long,
@@ -2088,9 +2122,323 @@ object FinancialAnalytics {
             )
     }
 
+    /**
+     * Detects active subscriptions whose latest matched charge exceeded [Subscription.amountCents]
+     * by at least 5% AND at least R$ 5,00 (`500L` cents).
+     */
+    fun detectSubscriptionPriceHikes(
+        subscriptions: List<Subscription>,
+        expenses: List<Expense>,
+    ): List<SubscriptionPriceHikeAlert> {
+        if (subscriptions.isEmpty() || expenses.isEmpty()) return emptyList()
+        return subscriptions
+            .asSequence()
+            .filter { it.active && it.amountCents > 0L }
+            .mapNotNull { sub ->
+                val keywords =
+                    buildList {
+                        sub.matchKeyword?.trim()?.takeIf(String::isNotBlank)?.let(::add)
+                        add(sub.name)
+                    }.map { normalizeTransactionText(it) }.filter(String::isNotBlank).distinct()
+                val canonicalSub = MerchantCleaner.canonicalMerchantKey(sub.name)
+                val latestMatch =
+                    expenses
+                        .filter { exp ->
+                            if (exp.amountCents <= 0L) return@filter false
+                            val desc = exp.displayDescription().orEmpty()
+                            val rawText = normalizeTransactionText(desc)
+                            val merchantText = normalizeTransactionText(exp.merchant.orEmpty())
+                            val noteText = normalizeTransactionText(exp.note.orEmpty())
+                            val canonicalExp = MerchantCleaner.canonicalMerchantKey(desc)
+                            val keywordHit =
+                                keywords.any { kw ->
+                                    kw.length >= 3 &&
+                                        (rawText.contains(kw) || merchantText.contains(kw) || noteText.contains(kw))
+                                }
+                            val canonicalHit =
+                                canonicalSub.length >= 4 && canonicalExp.isNotBlank() && canonicalSub == canonicalExp
+                            keywordHit || canonicalHit
+                        }
+                        .maxWithOrNull(compareBy<Expense> { it.occurredAt }.thenBy { it.createdAt })
+                        ?: return@mapNotNull null
+
+                val deltaCents = latestMatch.amountCents - sub.amountCents
+                val meetsMinAmount = deltaCents >= SUBSCRIPTION_HIKE_MIN_DELTA_CENTS
+                val meetsMinPercent = deltaCents * 100L >= sub.amountCents * SUBSCRIPTION_HIKE_MIN_PERCENT.toLong()
+                if (!meetsMinAmount || !meetsMinPercent) return@mapNotNull null
+
+                val deltaPercent = ((deltaCents * 100L) / sub.amountCents).toInt()
+                SubscriptionPriceHikeAlert(
+                    subscriptionId = sub.id,
+                    subscriptionName = sub.name,
+                    previousCents = sub.amountCents,
+                    currentCents = latestMatch.amountCents,
+                    deltaCents = deltaCents,
+                    deltaPercent = deltaPercent,
+                    expenseDate = latestMatch.occurredAt,
+                )
+            }
+            .sortedWith(
+                compareByDescending<SubscriptionPriceHikeAlert> { it.deltaPercent }
+                    .thenByDescending { it.deltaCents },
+            )
+            .toList()
+    }
+
+    /**
+     * Detects potential duplicate charges sharing the same normalized merchant/description and
+     * exact positive amount within 48 hours (`<= 2` days), excluding installments (e.g. `1/10` vs `2/10`).
+     */
+    fun detectDuplicateCharges(expenses: List<Expense>): List<DuplicateChargeAlert> {
+        if (expenses.size < 2) return emptyList()
+        val nonInstallment =
+            expenses.filter { exp ->
+                val desc = exp.displayDescription().orEmpty()
+                exp.amountCents > 0L &&
+                    !hasInstallmentMarker(desc) &&
+                    !hasInstallmentMarker(exp.note.orEmpty())
+            }
+        val grouped =
+            nonInstallment.groupBy { exp ->
+                val normDesc =
+                    normalizeTransactionText(
+                        exp.merchant?.takeIf(String::isNotBlank) ?: exp.displayDescription().orEmpty(),
+                    )
+                normDesc to exp.amountCents
+            }
+        val alerts = mutableListOf<DuplicateChargeAlert>()
+        grouped.forEach { (key, group) ->
+            if (key.first.isBlank() || group.size < 2) return@forEach
+            val sorted = group.sortedWith(compareBy<Expense> { it.occurredAt }.thenBy { it.createdAt }.thenBy { it.id })
+            for (i in 0 until sorted.lastIndex) {
+                val first = sorted[i]
+                val second = sorted[i + 1]
+                val daysApart = abs((second.occurredAt.toEpochDays() - first.occurredAt.toEpochDays()).toInt())
+                if (daysApart <= DUPLICATE_CHARGE_MAX_DAYS_APART) {
+                    alerts +=
+                        DuplicateChargeAlert(
+                            expenseIdA = first.id,
+                            expenseIdB = second.id,
+                            description = first.displayDescription().orEmpty(),
+                            amountCents = first.amountCents,
+                            dateA = first.occurredAt,
+                            dateB = second.occurredAt,
+                            daysApart = daysApart,
+                        )
+                }
+            }
+        }
+        return alerts.sortedWith(
+            compareByDescending<DuplicateChargeAlert> { it.dateB }
+                .thenByDescending { it.amountCents },
+        )
+    }
+
+    /**
+     * Groups connected bank accounts, open credit card bills, and active reserves by `ownerLabel`,
+     * assigning unlabeled records to [defaultOwnerLabel] (e.g. `"Principal"`).
+     */
+    fun computeHouseholdOwnerBreakdown(
+        bankAccounts: List<BankAccountBalanceSummary>,
+        openCardBills: List<OpenCardBillSummary>,
+        reserves: List<SavingsReserve>,
+        defaultOwnerLabel: String = DEFAULT_HOUSEHOLD_OWNER,
+    ): HouseholdOwnerBreakdown {
+        val activeReserves = reserves.filter { it.active }
+        val resolveOwner: (String?) -> String = { raw ->
+            raw?.trim()?.takeIf(String::isNotBlank) ?: defaultOwnerLabel
+        }
+        val accountsByOwner = bankAccounts.groupBy { resolveOwner(it.ownerLabel) }
+        val cardsByOwner = openCardBills.groupBy { resolveOwner(it.ownerLabel) }
+        val reservesByOwner = activeReserves.groupBy { resolveOwner(it.ownerLabel) }
+        val allOwners = (accountsByOwner.keys + cardsByOwner.keys + reservesByOwner.keys).toSet()
+
+        val summaries =
+            allOwners
+                .map { owner ->
+                    val accs = accountsByOwner[owner].orEmpty()
+                    val cards = cardsByOwner[owner].orEmpty()
+                    val res = reservesByOwner[owner].orEmpty()
+                    HouseholdOwnerSummary(
+                        ownerLabel = owner,
+                        bankBalanceCents = accs.sumOf { it.balanceCents },
+                        openCardBillsCents = cards.sumOf { it.displayAmountCents },
+                        reservesCents = res.sumOf { it.balanceCents },
+                        accountCount = accs.size,
+                        cardCount = cards.size,
+                        reserveCount = res.size,
+                    )
+                }
+                .sortedWith(
+                    compareByDescending<HouseholdOwnerSummary> { it.ownerLabel.equals(defaultOwnerLabel, ignoreCase = true) }
+                        .thenByDescending { it.totalAssetsCents }
+                        .thenBy { it.ownerLabel.lowercase() },
+                )
+
+        return HouseholdOwnerBreakdown(
+            owners = summaries,
+            totalBankBalanceCents = bankAccounts.sumOf { it.balanceCents },
+            totalOpenCardBillsCents = openCardBills.sumOf { it.displayAmountCents },
+            totalReservesCents = activeReserves.sumOf { it.balanceCents },
+        )
+    }
+
+    /**
+     * Filters bank accounts, open card bills, and active reserves by [ownerLabel].
+     * Passing `null`, blank, `"Todos"`, or `"All"` returns the full household view unfiltered.
+     */
+    fun filterByOwner(
+        ownerLabel: String?,
+        bankAccounts: List<BankAccountBalanceSummary>,
+        openCardBills: List<OpenCardBillSummary>,
+        reserves: List<SavingsReserve>,
+        defaultOwnerLabel: String = DEFAULT_HOUSEHOLD_OWNER,
+    ): HouseholdFilteredView {
+        val activeReserves = reserves.filter { it.active }
+        val trimmed = ownerLabel?.trim()
+        if (trimmed.isNullOrBlank() ||
+            trimmed.equals("Todos", ignoreCase = true) ||
+            trimmed.equals("All", ignoreCase = true)
+        ) {
+            return HouseholdFilteredView(
+                selectedOwner = null,
+                bankAccounts = bankAccounts,
+                openCardBills = openCardBills,
+                reserves = activeReserves,
+            )
+        }
+        val matches: (String?) -> Boolean = { raw ->
+            val resolved = raw?.trim()?.takeIf(String::isNotBlank) ?: defaultOwnerLabel
+            resolved.equals(trimmed, ignoreCase = true)
+        }
+        return HouseholdFilteredView(
+            selectedOwner = trimmed,
+            bankAccounts = bankAccounts.filter { matches(it.ownerLabel) },
+            openCardBills = openCardBills.filter { matches(it.ownerLabel) },
+            reserves = activeReserves.filter { matches(it.ownerLabel) },
+        )
+    }
+
+    /**
+     * Computes a [NetWorthSnapshot] for [yearMonth]:
+     * `netWorth = totalReserves + totalBankBalance - remainingInstallments`.
+     */
+    fun computeNetWorthSnapshot(
+        yearMonth: YearMonth,
+        reserves: List<SavingsReserve>,
+        bankAccounts: List<BankAccountBalanceSummary>,
+        installments: List<InstallmentPlan>,
+        capturedAt: Instant,
+    ): NetWorthSnapshot {
+        val totalReservesCents = reserves.filter { it.active }.sumOf { it.balanceCents }
+        val totalBankBalanceCents = bankAccounts.sumOf { it.balanceCents }
+        val remainingInstallmentsCents =
+            installments
+                .filter { it.active && yearMonth <= it.endYearMonth && it.monthlyAmountCents > 0L }
+                .sumOf { plan ->
+                    val effectiveStart = if (yearMonth > plan.startYearMonth) yearMonth else plan.startYearMonth
+                    val remainingMonths =
+                        ((plan.endYearMonth.year - effectiveStart.year) * 12 +
+                            (plan.endYearMonth.month - effectiveStart.month) + 1)
+                            .coerceIn(0, plan.totalInstallments)
+                    remainingMonths.toLong() * plan.monthlyAmountCents
+                }
+        val netWorthCents = totalReservesCents + totalBankBalanceCents - remainingInstallmentsCents
+        return NetWorthSnapshot(
+            yearMonth = yearMonth,
+            totalReservesCents = totalReservesCents,
+            totalBankBalanceCents = totalBankBalanceCents,
+            remainingInstallmentsCents = remainingInstallmentsCents,
+            netWorthCents = netWorthCents,
+            capturedAt = capturedAt,
+        )
+    }
+
+    /**
+     * Compares prepaying [remainingInstallments] of [monthlyAmountCents] at [annualDiscountRateBps]
+     * vs keeping the prepayment cash invested at net CDI (`annualCdiRateBps * netCdiFactorBps / 10000`)
+     * while withdrawing [monthlyAmountCents] every month.
+     *
+     * All returned amounts are strictly in [Long] cents.
+     */
+    fun simulateInstallmentPrepayment(
+        monthlyAmountCents: Long,
+        remainingInstallments: Int,
+        annualDiscountRateBps: Int,
+        annualCdiRateBps: Int = DEFAULT_ANNUAL_CDI_BPS,
+        netCdiFactorBps: Int = DEFAULT_NET_CDI_FACTOR_BPS,
+    ): InstallmentPrepaymentComparison {
+        if (monthlyAmountCents <= 0L || remainingInstallments <= 0) {
+            return InstallmentPrepaymentComparison(
+                nominalRemainingCents = 0L,
+                prepaymentCostCents = 0L,
+                discountSavedCents = 0L,
+                cdiYieldIfInvestedCents = 0L,
+                netAdvantagePrepayCents = 0L,
+                recommendPrepay = false,
+            )
+        }
+        val nominalRemainingCents = monthlyAmountCents * remainingInstallments.toLong()
+        val annualDiscountRate = annualDiscountRateBps.coerceAtLeast(0).toDouble() / 10_000.0
+        val monthlyDiscountRate = (1.0 + annualDiscountRate).pow(1.0 / 12.0) - 1.0
+
+        var pv = 0.0
+        for (k in 1..remainingInstallments) {
+            pv += monthlyAmountCents.toDouble() / (1.0 + monthlyDiscountRate).pow(k.toDouble())
+        }
+        val prepaymentCostCents = pv.roundToLong().coerceIn(0L, nominalRemainingCents)
+        val discountSavedCents = (nominalRemainingCents - prepaymentCostCents).coerceAtLeast(0L)
+
+        val effectiveAnnualNetCdi =
+            (annualCdiRateBps.coerceAtLeast(0).toDouble() / 10_000.0) *
+                (netCdiFactorBps.coerceIn(0, 10_000).toDouble() / 10_000.0)
+        val monthlyNetCdiRate = (1.0 + effectiveAnnualNetCdi).pow(1.0 / 12.0) - 1.0
+
+        var investedBalance = prepaymentCostCents.toDouble()
+        var totalNetYield = 0.0
+        for (m in 1..remainingInstallments) {
+            val monthYield = investedBalance * monthlyNetCdiRate
+            totalNetYield += monthYield
+            investedBalance += monthYield - monthlyAmountCents.toDouble()
+        }
+        val cdiYieldIfInvestedCents = totalNetYield.roundToLong().coerceAtLeast(0L)
+        val netAdvantagePrepayCents = discountSavedCents - cdiYieldIfInvestedCents
+        return InstallmentPrepaymentComparison(
+            nominalRemainingCents = nominalRemainingCents,
+            prepaymentCostCents = prepaymentCostCents,
+            discountSavedCents = discountSavedCents,
+            cdiYieldIfInvestedCents = cdiYieldIfInvestedCents,
+            netAdvantagePrepayCents = netAdvantagePrepayCents,
+            recommendPrepay = netAdvantagePrepayCents > 0L,
+        )
+    }
+
+    private fun hasInstallmentMarker(text: String): Boolean {
+        if (text.isBlank()) return false
+        val slash = INSTALLMENT_REGEX.find(text)
+        if (slash != null) {
+            val n = (slash.groupValues[1].ifBlank { slash.groupValues[3] }).toIntOrNull()
+            val d = (slash.groupValues[2].ifBlank { slash.groupValues[4] }).toIntOrNull()
+            if (n != null && d != null && d in 2..48 && n in 1..d) return true
+        }
+        val de = INSTALLMENT_DE_REGEX.find(text)
+        if (de != null) {
+            val n = de.groupValues[1].toIntOrNull()
+            val d = de.groupValues[2].toIntOrNull()
+            if (n != null && d != null && d in 2..48 && n in 1..d) return true
+        }
+        return false
+    }
+
     private const val MIN_PACE_DRIFT_DAYS = 3
     private const val BILL_PAYMENT_WINDOW_DAYS = 10
     private const val MIN_RECURRING_BILL_CENTS = 1_500L
+    private const val SUBSCRIPTION_HIKE_MIN_DELTA_CENTS = 500L
+    private const val SUBSCRIPTION_HIKE_MIN_PERCENT = 5
+    private const val DUPLICATE_CHARGE_MAX_DAYS_APART = 2
+    private const val DEFAULT_HOUSEHOLD_OWNER = "Principal"
+    private const val DEFAULT_ANNUAL_CDI_BPS = 1050
+    private const val DEFAULT_NET_CDI_FACTOR_BPS = 8250
     private val GENERIC_NON_RECURRING_DESCRIPTIONS =
         setOf("pix", "transferencia", "pagamento", "compra", "debito", "saque", "uber", "ifood", "mercado")
 }

@@ -10,6 +10,7 @@ import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.InstallmentPlan
+import com.samluiz.gyst.domain.model.MerchantRule
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.PaymentScheduleItem
 import com.samluiz.gyst.domain.model.RecurrenceType
@@ -43,6 +44,7 @@ object OpenFinanceTransactionMapper {
         alreadyImportedTargetIds: Set<String> = emptySet(),
         existingInstallments: List<InstallmentPlan> = emptyList(),
         existingPlanMetadata: Map<String, OpenFinanceEntityMetadata> = emptyMap(),
+        merchantRules: List<MerchantRule> = emptyList(),
     ): List<OpenFinanceReviewItem> {
         val matcher = MerchantCategoryMatcher(existingExpenses, categories)
         val fallbackCategoryId = BrazilianMerchantBrain.pickSafeFallbackCategoryId(categories)
@@ -106,6 +108,23 @@ object OpenFinanceTransactionMapper {
                     )
 
                 val rawDisplayDescription = formatDisplayDescription(effectiveTx)
+                val matchedRule =
+                    if (merchantRules.isNotEmpty()) {
+                        MerchantRuleEngine.applyRulesToCandidates(
+                            candidates =
+                                listOf(
+                                    effectiveTx.descriptionRaw,
+                                    effectiveTx.description,
+                                    rawDisplayDescription,
+                                    effectiveTx.merchantName,
+                                    effectiveTx.merchantBusinessName,
+                                    effectiveTx.counterpartyName,
+                                ),
+                            rules = merchantRules,
+                        )
+                    } else {
+                        null
+                    }
                 val kind = classifyKind(effectiveTx, isCreditAccount)
                 val matchedInstallmentPlan =
                     if (kind == StatementRowKind.EXPENSE && isCreditAccount && existingInstallments.isNotEmpty()) {
@@ -119,12 +138,18 @@ object OpenFinanceTransactionMapper {
                     } else {
                         null
                     }
-                val displayDescription =
+                val baseDisplayDescription =
                     if (matchedInstallmentPlan != null) {
                         formatInstallmentExpenseTitle(matchedInstallmentPlan.name, effectiveTx)
                     } else {
                         rawDisplayDescription
                     }
+                val displayDescription =
+                    matchedRule?.customLabel
+                        ?.trim()
+                        ?.takeIf(String::isNotBlank)
+                        ?: baseDisplayDescription
+                val ignoredByRule = matchedRule?.ignoreTransaction == true
                 val invoiceNoise = isInvoicePaymentNoise(effectiveTx, isCreditAccount, hasConnectedCreditCard)
                 val internalTransfer =
                     isInternalBankTransfer(
@@ -152,7 +177,7 @@ object OpenFinanceTransactionMapper {
                     }
 
                 val matchedSchedule =
-                    if (kind == StatementRowKind.EXPENSE && !duplicate && !invoiceNoise && !internalTransfer) {
+                    if (kind == StatementRowKind.EXPENSE && !duplicate && !invoiceNoise && !internalTransfer && !ignoredByRule) {
                         claimMatchingScheduleItem(
                             tx = effectiveTx,
                             displayDescription = rawDisplayDescription,
@@ -165,26 +190,34 @@ object OpenFinanceTransactionMapper {
                         null
                     }
 
+                val ruleCategoryId =
+                    matchedRule?.categoryId?.takeIf { ruleCat ->
+                        ruleCat.isNotBlank() && (categories.isEmpty() || categories.any { it.id == ruleCat })
+                    }
                 val categoryId =
                     if (kind == StatementRowKind.EXPENSE) {
-                        val learnedCategoryId = matcher.matchLearnedCategoryId(description = rawDisplayDescription)
-                        val resolvedCategoryId =
-                            BrazilianMerchantBrain.resolveBestCategoryId(
-                                description = "${effectiveTx.descriptionRaw ?: effectiveTx.description} $rawDisplayDescription",
-                                merchantName = effectiveTx.merchantName,
-                                businessName = effectiveTx.merchantBusinessName,
-                                counterpartyName = effectiveTx.counterpartyName,
-                                cnae = effectiveTx.merchantCnae,
-                                providerCategory = effectiveTx.providerCategory,
-                                categories = categories,
-                                payeeMcc = effectiveTx.payeeMcc,
-                            )
-                        matchedInstallmentPlan?.categoryId
-                            ?: matchedSchedule?.categoryId
-                            ?: resolvedCategoryId?.takeUnless { it == fallbackCategoryId && learnedCategoryId != null }
-                            ?: learnedCategoryId
-                            ?: matcher.matchCategoryId(description = rawDisplayDescription)
-                            ?: fallbackCategoryId
+                        if (ruleCategoryId != null) {
+                            ruleCategoryId
+                        } else {
+                            val learnedCategoryId = matcher.matchLearnedCategoryId(description = rawDisplayDescription)
+                            val resolvedCategoryId =
+                                BrazilianMerchantBrain.resolveBestCategoryId(
+                                    description = "${effectiveTx.descriptionRaw ?: effectiveTx.description} $rawDisplayDescription",
+                                    merchantName = effectiveTx.merchantName,
+                                    businessName = effectiveTx.merchantBusinessName,
+                                    counterpartyName = effectiveTx.counterpartyName,
+                                    cnae = effectiveTx.merchantCnae,
+                                    providerCategory = effectiveTx.providerCategory,
+                                    categories = categories,
+                                    payeeMcc = effectiveTx.payeeMcc,
+                                )
+                            matchedInstallmentPlan?.categoryId
+                                ?: matchedSchedule?.categoryId
+                                ?: resolvedCategoryId?.takeUnless { it == fallbackCategoryId && learnedCategoryId != null }
+                                ?: learnedCategoryId
+                                ?: matcher.matchCategoryId(description = rawDisplayDescription)
+                                ?: fallbackCategoryId
+                        }
                     } else {
                         null
                     }
@@ -197,7 +230,7 @@ object OpenFinanceTransactionMapper {
 
                 OpenFinanceReviewItem(
                     transaction = effectiveTx.copy(description = displayDescription),
-                    selected = !duplicate && !invoiceNoise && !internalTransfer,
+                    selected = !duplicate && !invoiceNoise && !internalTransfer && !ignoredByRule,
                     kind = kind,
                     categoryId = categoryId,
                     paymentMethod = paymentMethod,

@@ -31,6 +31,7 @@ data class SavingsReserve(
     val externalId: String? = null,
     val linkedGoalId: String? = null,
     val note: String? = null,
+    val ownerLabel: String? = null,
     val updatedAt: Instant,
     val active: Boolean = true,
 )

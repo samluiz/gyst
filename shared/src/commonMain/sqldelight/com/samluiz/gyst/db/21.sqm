@@ -1,0 +1,24 @@
+CREATE TABLE IF NOT EXISTS merchant_rule (
+    id TEXT NOT NULL PRIMARY KEY,
+    keyword TEXT NOT NULL,
+    category_id TEXT NOT NULL,
+    custom_label TEXT,
+    ignore_transaction INTEGER NOT NULL DEFAULT 0 CHECK(ignore_transaction IN (0, 1)),
+    owner_label TEXT,
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (category_id) REFERENCES category(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_merchant_rule_active ON merchant_rule(active);
+
+CREATE TABLE IF NOT EXISTS net_worth_snapshot (
+    year_month TEXT NOT NULL PRIMARY KEY,
+    total_reserves_cents INTEGER NOT NULL DEFAULT 0,
+    total_bank_balance_cents INTEGER NOT NULL DEFAULT 0,
+    remaining_installments_cents INTEGER NOT NULL DEFAULT 0,
+    net_worth_cents INTEGER NOT NULL DEFAULT 0,
+    captured_at TEXT NOT NULL
+);
+
+ALTER TABLE savings_reserve ADD COLUMN owner_label TEXT;
