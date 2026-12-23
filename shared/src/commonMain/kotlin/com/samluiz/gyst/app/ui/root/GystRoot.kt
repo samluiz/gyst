@@ -58,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -124,6 +125,7 @@ fun GystRoot() {
     var despesasSectionIndex by rememberSaveable { mutableStateOf(0) }
     var pendingExpensesCardFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var sidebarCollapsed by rememberSaveable { mutableStateOf(false) }
+    val quickAddDialogs = remember { ExpenseDialogState() }
     val density = LocalDensity.current
     val isKeyboardVisible = WindowInsets.ime.getBottom(density) > 0
 
@@ -133,6 +135,12 @@ fun GystRoot() {
             color = MaterialTheme.colorScheme.background,
         ) {
             LaunchedEffect(Unit) { store.bootstrap() }
+            LaunchedEffect(navigation.pendingQuickAdd) {
+                if (navigation.pendingQuickAdd) {
+                    quickAddDialogs.showAddExpenseDialog = true
+                    navigator.consumePendingQuickAdd()
+                }
+            }
             LaunchedEffect(navigation.pendingTransactionDetail, state.cycleConfig) {
                 val pending = navigation.pendingTransactionDetail ?: return@LaunchedEffect
                 pending.occurredAt?.let { date ->
@@ -657,6 +665,26 @@ fun GystRoot() {
                             }
                         }
                     }
+                }
+
+                if (quickAddDialogs.showAddExpenseDialog || quickAddDialogs.showAddCreditCardDialog) {
+                    ExpenseDialogs(
+                        s = s,
+                        state = state,
+                        dialogs = quickAddDialogs,
+                        onAddExpense = store::addExpense,
+                        onAddIncomeEntry = store::addIncomeEntry,
+                        onUpdateIncomeEntry = store::updateIncomeEntry,
+                        onAddCreditCard = store::addCreditCard,
+                        onAddCategory = store::addCategory,
+                        onUpdateCategory = store::updateCategoryName,
+                        onDeleteCategory = store::deleteCategory,
+                        onAddSubscription = store::addSubscription,
+                        onAddInstallment = store::addInstallment,
+                        onUpdateExpense = store::updateExpense,
+                        onUpdateSubscription = store::updateSubscription,
+                        onUpdateInstallment = store::updateInstallment,
+                    )
                 }
 
                 state.blockingMessage?.let { message ->

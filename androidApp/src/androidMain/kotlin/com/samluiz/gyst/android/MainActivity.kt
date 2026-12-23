@@ -14,6 +14,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.samluiz.gyst.android.detection.TransactionSuggestionDeepLink
 import com.samluiz.gyst.android.openfinance.OpenFinanceActivityDeepLink
+import com.samluiz.gyst.android.widget.GystWidgetSnapshotStore
 import com.samluiz.gyst.app.GystRoot
 import com.samluiz.gyst.app.GystThemePreset
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
@@ -93,6 +94,25 @@ class MainActivity : ComponentActivity() {
                     runCatching { automaticDetectionService?.refresh() }
                 }
         }
+        lifecycleScope.launch {
+            mainStore.state
+                .map { state ->
+                    Triple(
+                        state.summary?.remainingTotalCents,
+                        state.upcomingDues.size,
+                        state.cycleConfig,
+                    )
+                }
+                .distinctUntilChanged()
+                .collect {
+                    runCatching {
+                        val state = mainStore.state.value
+                        if (state.summary != null) {
+                            GystWidgetSnapshotStore.updateFromState(applicationContext, state)
+                        }
+                    }
+                }
+        }
         runCatching {
             com.samluiz.gyst.android.notifications.FinancialReminderWorker.schedulePeriodicChecks(applicationContext)
         }
@@ -138,6 +158,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleLaunchIntent(intent: Intent?) {
+        if (intent == null) return
+        if (parseBooleanExtra(intent, EXTRA_OPEN_QUICK_ADD)) {
+            intent.removeExtra(EXTRA_OPEN_QUICK_ADD)
+            appNavigator.openQuickAdd()
+        }
+        if (parseBooleanExtra(intent, EXTRA_OPEN_ADVISOR)) {
+            intent.removeExtra(EXTRA_OPEN_ADVISOR)
+            appNavigator.openAdvisor()
+        }
         TransactionSuggestionDeepLink.parse(intent)?.let(appNavigator::reviewSuggestion)
         OpenFinanceActivityDeepLink.parse(intent)?.let { link ->
             appNavigator.openTransactionDetail(
@@ -156,5 +185,17 @@ class MainActivity : ComponentActivity() {
                 }
             appNavigator.selectTab(tab)
         }
+    }
+
+    private fun parseBooleanExtra(
+        intent: Intent,
+        key: String,
+    ): Boolean =
+        intent.getBooleanExtra(key, false) ||
+            intent.getStringExtra(key)?.equals("true", ignoreCase = true) == true
+
+    companion object {
+        const val EXTRA_OPEN_QUICK_ADD = "com.samluiz.gyst.extra.OPEN_QUICK_ADD"
+        const val EXTRA_OPEN_ADVISOR = "com.samluiz.gyst.extra.OPEN_ADVISOR"
     }
 }

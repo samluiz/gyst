@@ -31,4 +31,17 @@
     <string name="open_finance_notif_balance_up_body">+%1$s • Saldo atual: %2$s</string>
     <string name="open_finance_notif_batch_title">%1$d novas movimentações no Open Finance</string>
     <string name="open_finance_notif_batch_more">+%1$d mais</string>
+    <string name="widget_brand_badge">GYST</string>
+    <string name="widget_daily_budget_name">Livre por dia</string>
+    <string name="widget_daily_budget_description">Mostra quanto você pode gastar por dia, o progresso do ciclo e a próxima conta a vencer.</string>
+    <string name="widget_daily_safe_spend_label">Livre por dia</string>
+    <string name="widget_empty_value">R$ --</string>
+    <string name="widget_no_pending_bills">Nenhuma conta pendente</string>
+    <string name="widget_next_due_format">Próxima: %1$s • %2$s (%3$s)</string>
+    <string name="widget_open_to_sync">Abra o Gyst para carregar seu ciclo</string>
+    <string name="shortcut_new_expense_short">Nova despesa</string>
+    <string name="shortcut_new_expense_long">Registrar uma nova despesa</string>
+    <string name="shortcut_advisor_short">Consultor IA</string>
+    <string name="shortcut_advisor_long">Abrir o consultor financeiro IA</string>
+    <string name="tile_quick_add_label">Nova despesa</string>
 </resources>
