@@ -32,8 +32,8 @@ class AdvisorConversationUiTest {
             assertTrue(s.v38.heroBalanceProjected.isNotBlank())
             assertTrue(s.v38.heroBalanceActual.isNotBlank())
             assertTrue(s.v38.onboardingWelcomeTitle.isNotBlank())
-            assertTrue(s.v38.pluggyGuideStep1Body.contains("meu.pluggy.ai"))
-            assertTrue(s.v38.pluggyGuideStep2Body.contains("dashboard.pluggy.ai"))
+            assertTrue(s.v38.pluggyGuideStep1Body.contains("passport.pluggy.ai"))
+            assertTrue(s.v38.pluggyGuideStep2Body.contains("Pluggy Passport"))
         }
     }
 }
