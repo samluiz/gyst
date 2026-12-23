@@ -36,9 +36,9 @@ class CycleClosingReportBuilderTest {
                 remainingTotalCents = 300_000L,
                 perCategory =
                     listOf(
-                        CategorySummary("cat-home", 300_000L, 300_000L, 0L),
-                        CategorySummary("cat-food", 200_000L, 210_000L, -10_000L),
-                        CategorySummary("cat-fun", 100_000L, 90_000L, 10_000L),
+                        CategorySummary("cat-home", 300_000L, 300_000L, 0L, 100.0),
+                        CategorySummary("cat-food", 200_000L, 210_000L, -10_000L, 105.0),
+                        CategorySummary("cat-fun", 100_000L, 90_000L, 10_000L, 90.0),
                     ),
             )
         val previousSummary =
@@ -51,9 +51,9 @@ class CycleClosingReportBuilderTest {
                 remainingTotalCents = 360_000L,
                 perCategory =
                     listOf(
-                        CategorySummary("cat-home", 300_000L, 300_000L, 0L),
-                        CategorySummary("cat-food", 200_000L, 150_000L, 50_000L),
-                        CategorySummary("cat-fun", 100_000L, 90_000L, 10_000L),
+                        CategorySummary("cat-home", 300_000L, 300_000L, 0L, 100.0),
+                        CategorySummary("cat-food", 200_000L, 150_000L, 50_000L, 75.0),
+                        CategorySummary("cat-fun", 100_000L, 90_000L, 10_000L, 90.0),
                     ),
             )
         val installments =

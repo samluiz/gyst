@@ -8,6 +8,7 @@ import com.samluiz.gyst.domain.model.MonthlySummary
 import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.YearMonth
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.number
 import kotlin.math.absoluteValue
 
 /**
@@ -156,7 +157,7 @@ object CycleClosingReportBuilder {
 }
 
 private fun formatShortDate(date: LocalDate): String =
-    "${date.day.toString().padStart(2, '0')}/${date.month.toString().padStart(2, '0')}"
+    "${date.day.toString().padStart(2, '0')}/${date.month.number.toString().padStart(2, '0')}"
 
 private fun formatBpsPercent(
     bps: Int,

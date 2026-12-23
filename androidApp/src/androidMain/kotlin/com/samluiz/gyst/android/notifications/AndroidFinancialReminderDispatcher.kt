@@ -164,6 +164,8 @@ class AndroidFinancialReminderDispatcher(
             FinancialNotificationCategory.PACE_AND_CAP,
             FinancialNotificationCategory.WEEKLY_DIGEST,
             FinancialNotificationCategory.CYCLE_TURNOVER,
+            FinancialNotificationCategory.SUBSCRIPTION_PRICE_HIKE,
+            FinancialNotificationCategory.DUPLICATE_CHARGE,
             -> CHANNEL_CYCLE_INSIGHTS
         }
 

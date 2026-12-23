@@ -23,8 +23,12 @@ class CoreFinanceRepositoriesTest {
         runTest {
             val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
             GystDatabase.Schema.create(driver)
-            val database = GystDatabase(driver)
-            val holder = DatabaseHolder(database)
+            val holder =
+                DatabaseHolder(
+                    object : SqlDriverFactory {
+                        override fun createDriver() = driver
+                    },
+                )
 
             val categoryRepo = SqlCategoryRepository(holder)
             categoryRepo.upsert(Category("cat-work", "Trabalho", CategoryType.VARIABLE))

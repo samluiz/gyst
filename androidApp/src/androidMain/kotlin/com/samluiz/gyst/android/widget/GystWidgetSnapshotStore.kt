@@ -161,6 +161,17 @@ object GystWidgetSnapshotStore {
             state.upcomingDues
                 .filter { it.status == ScheduleStatus.DUE }
                 .minByOrNull { it.dueDate }
+        val nextDueTitle =
+            nextDue?.let { item ->
+                when (item.kind) {
+                    com.samluiz.gyst.domain.model.ScheduleKind.SUBSCRIPTION ->
+                        state.subscriptions.firstOrNull { it.id == item.refId }?.name
+                    com.samluiz.gyst.domain.model.ScheduleKind.INSTALLMENT ->
+                        state.installments.firstOrNull { it.id == item.refId }?.name
+                    com.samluiz.gyst.domain.model.ScheduleKind.PLANNED ->
+                        state.plannedExpenses.firstOrNull { it.id == item.refId }?.name
+                }
+            }?.trim()?.takeIf(String::isNotBlank)
         return GystWidgetSnapshot(
             hasData = true,
             dailySafeSpendCents = dailySafeSpendCents,
@@ -169,7 +180,7 @@ object GystWidgetSnapshotStore {
             cycleProgressPercent = progressPercent,
             elapsedDays = elapsedDays,
             totalDays = safeTotalDays,
-            nextDueTitle = nextDue?.title?.trim()?.takeIf(String::isNotBlank),
+            nextDueTitle = nextDueTitle,
             nextDueAmountCents = nextDue?.amountCents,
             nextDueDateLabel = nextDue?.dueDate?.let(::formatShortDate),
             updatedAtEpochMillis = nowEpochMillis,

@@ -100,6 +100,7 @@ class CoreFinanceUpgradesTest {
             OpenFinanceTransaction(
                 externalId = "tx-1",
                 accountId = "acc-nu",
+                itemId = "item-1",
                 institutionName = "Nubank",
                 accountType = OpenFinanceAccountType.CREDIT,
                 date = LocalDate(2026, 12, 3),
@@ -111,6 +112,7 @@ class CoreFinanceUpgradesTest {
             OpenFinanceTransaction(
                 externalId = "tx-2",
                 accountId = "acc-nu",
+                itemId = "item-1",
                 institutionName = "Nubank",
                 accountType = OpenFinanceAccountType.CREDIT,
                 date = LocalDate(2026, 12, 4),
@@ -165,13 +167,13 @@ class CoreFinanceUpgradesTest {
         val subs =
             listOf(
                 // Netflix: R$ 40,00 -> R$ 45,90 (+R$ 5,90 / +14%) => FLAG
-                Subscription("sub-nf", "Netflix", 4_000L, 10, "cat-sub", YearMonth(2026, 1), active = true),
+                Subscription("sub-nf", "Netflix", 4_000L, 10, "cat-sub", active = true, startYearMonth = YearMonth(2026, 1)),
                 // Small plan: R$ 10,00 -> R$ 14,00 (+R$ 4,00 / +40%) => DO NOT FLAG (< R$ 5,00)
-                Subscription("sub-sm", "Cloud Mini", 1_000L, 10, "cat-sub", YearMonth(2026, 1), active = true),
+                Subscription("sub-sm", "Cloud Mini", 1_000L, 10, "cat-sub", active = true, startYearMonth = YearMonth(2026, 1)),
                 // Expensive plan: R$ 200,00 -> R$ 208,00 (+R$ 8,00 / +4%) => DO NOT FLAG (< 5%)
-                Subscription("sub-big", "Academia VIP", 20_000L, 10, "cat-sub", YearMonth(2026, 1), active = true),
+                Subscription("sub-big", "Academia VIP", 20_000L, 10, "cat-sub", active = true, startYearMonth = YearMonth(2026, 1)),
                 // Inactive: R$ 50,00 -> R$ 70,00 => DO NOT FLAG
-                Subscription("sub-off", "Spotify Old", 5_000L, 10, "cat-sub", YearMonth(2026, 1), active = false),
+                Subscription("sub-off", "Spotify Old", 5_000L, 10, "cat-sub", active = false, startYearMonth = YearMonth(2026, 1)),
             )
         val expenses =
             listOf(
@@ -217,7 +219,7 @@ class CoreFinanceUpgradesTest {
 
     @Test
     fun reminderEvaluatorEmitsPriceHikeAndDuplicateChargeAlerts() {
-        val sub = Subscription("sub-nf", "Netflix", 4_000L, 10, "cat-sub", YearMonth(2026, 1), active = true)
+        val sub = Subscription("sub-nf", "Netflix", 4_000L, 10, "cat-sub", active = true, startYearMonth = YearMonth(2026, 1))
         val expenses =
             listOf(
                 expense("e-nf", LocalDate(2026, 12, 10), 5_590L, "Netflix"),
