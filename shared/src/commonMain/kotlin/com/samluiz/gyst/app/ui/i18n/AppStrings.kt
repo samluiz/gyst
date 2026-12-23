@@ -1964,7 +1964,7 @@ private val ptBr =
                 themeMatchaSage = "Matcha Sage",
                 themeNordicEspresso = "Nordic Espresso",
                 themeOledPitch = "OLED Pitch",
-                burnPaceTitle = "Ritmo de gastos do mês",
+                burnPaceTitle = "Ritmo de gastos do ciclo",
                 burnActual = "Real acumulado",
                 burnIdeal = "Meta até hoje",
                 burnAverage = "Média 3M",
@@ -2137,7 +2137,7 @@ private val ptBr =
                 reclassifyDone = "{count} lançamentos limpos e reclassificados.",
                 predictedRecurringBadge = "Previsto ~dia {day}",
                 autoReconciledBadge = "Automático",
-                monthlyBillsTitle = "Faturas do mês",
+                monthlyBillsTitle = "Faturas do ciclo",
                 monthlyBillsTotal = "Total nos cartões",
                 monthlyBillsCardCount = "{count} cartões",
                 nextCycleBillsPreviewTitle = "Próxima fatura ({month})",
@@ -2407,7 +2407,7 @@ private val ptBr =
                 balanceTip =
                     "Toque em \"+ Nova receita\" para cadastrar receitas fixas (como salário) ou pontuais (como 13º) " +
                         "e gerenciar tudo na aba Receitas.",
-                paceTitle = "Ritmo de gastos do mês",
+                paceTitle = "Ritmo de gastos do ciclo",
                 paceSummary =
                     "Compara o quanto você já gastou até hoje com a velocidade ideal para o dinheiro durar até o fim do ciclo.",
                 paceActualBullet = "Real acumulado: soma dos seus gastos dia a dia desde o início do ciclo até hoje.",
@@ -2416,7 +2416,7 @@ private val ptBr =
                 paceTip =
                     "Se uma conta grande (como aluguel) caiu hoje, o ritmo sobe momentaneamente — " +
                         "observe se a linha volta para baixo da meta nos dias seguintes.",
-                billsTitle = "Faturas do mês e Radar de limite",
+                billsTitle = "Faturas do ciclo e Radar de limite",
                 billsSummary =
                     "Agrupa suas compras no crédito no mês em que a fatura realmente vence, " +
                         "para o planejamento bater com o dia do pagamento.",
@@ -3120,7 +3120,7 @@ private val enUs =
                 themeMatchaSage = "Matcha Sage",
                 themeNordicEspresso = "Nordic Espresso",
                 themeOledPitch = "OLED Pitch",
-                burnPaceTitle = "Monthly burn pace",
+                burnPaceTitle = "Cycle burn pace",
                 burnActual = "Actual cumulative",
                 burnIdeal = "Target to date",
                 burnAverage = "3M avg",
@@ -3291,7 +3291,7 @@ private val enUs =
                 reclassifyDone = "{count} transactions cleaned and reclassified.",
                 predictedRecurringBadge = "Expected ~day {day}",
                 autoReconciledBadge = "Auto",
-                monthlyBillsTitle = "Monthly card bills",
+                monthlyBillsTitle = "Cycle card bills",
                 monthlyBillsTotal = "Total across cards",
                 monthlyBillsCardCount = "{count} cards",
                 nextCycleBillsPreviewTitle = "Next cycle bills ({month})",
@@ -3559,7 +3559,7 @@ private val enUs =
                 balanceTip =
                     "Tap \"+ New income\" to add fixed monthly incomes (like salary) or one-time ones (like bonuses), " +
                         "and manage them in the Incomes tab.",
-                paceTitle = "Monthly spending pace",
+                paceTitle = "Cycle spending pace",
                 paceSummary =
                     "Compares how much you have spent so far against the steady daily pace needed to last the full cycle.",
                 paceActualBullet = "Actual cumulative: your running total of expenses day by day from cycle start until today.",
@@ -3568,7 +3568,7 @@ private val enUs =
                 paceTip =
                     "A big bill (like rent) creates a temporary jump — " +
                         "watch whether the line settles back below target over the next few days.",
-                billsTitle = "Monthly card bills & Limit radar",
+                billsTitle = "Cycle card bills & Limit radar",
                 billsSummary =
                     "Places credit card purchases in the cycle when the statement is actually due, " +
                         "keeping cash flow aligned with payday.",
