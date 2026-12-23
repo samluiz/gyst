@@ -1,7 +1,19 @@
 package com.samluiz.gyst.desktop
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
@@ -23,7 +35,11 @@ import com.samluiz.gyst.domain.service.ImageSourceService
 import com.samluiz.gyst.domain.service.LedgerExportService
 import com.samluiz.gyst.domain.service.UnsupportedAutomaticTransactionDetectionService
 import com.samluiz.gyst.logging.AppLogger
+import com.samluiz.gyst.presentation.AppNavigator
+import com.samluiz.gyst.presentation.MainStore
+import com.samluiz.gyst.presentation.MainTab
 import org.jetbrains.compose.resources.decodeToImageBitmap
+import org.koin.core.context.GlobalContext
 import org.koin.dsl.module
 import java.nio.file.Files
 import java.nio.file.Path
@@ -78,13 +94,73 @@ fun main() {
                 BitmapPainter(bytes.decodeToImageBitmap())
             }
         val windowState = rememberWindowState(width = 1280.dp, height = 840.dp)
+        val navigator = remember { GlobalContext.get().get<AppNavigator>() }
+        val store = remember { GlobalContext.get().get<MainStore>() }
+        var isCommandPaletteOpen by remember { mutableStateOf(false) }
+
         Window(
             onCloseRequest = ::exitApplication,
             title = "Gyst",
             icon = appIcon,
             state = windowState,
+            onPreviewKeyEvent = { event ->
+                if (event.type != KeyEventType.KeyDown) return@Window false
+                val mod = event.isCtrlPressed || event.isMetaPressed
+                when {
+                    mod && event.key == Key.K -> {
+                        isCommandPaletteOpen = !isCommandPaletteOpen
+                        true
+                    }
+                    event.key == Key.Escape && isCommandPaletteOpen -> {
+                        isCommandPaletteOpen = false
+                        true
+                    }
+                    mod && event.key == Key.One -> {
+                        isCommandPaletteOpen = false
+                        navigator.selectTab(MainTab.SUMMARY)
+                        true
+                    }
+                    mod && event.key == Key.Two -> {
+                        isCommandPaletteOpen = false
+                        navigator.selectTab(MainTab.EXPENSES)
+                        true
+                    }
+                    mod && event.key == Key.Three -> {
+                        isCommandPaletteOpen = false
+                        navigator.selectTab(MainTab.PLANNING)
+                        true
+                    }
+                    mod && event.key == Key.Four -> {
+                        isCommandPaletteOpen = false
+                        navigator.selectTab(MainTab.PROFILE)
+                        true
+                    }
+                    mod && event.key == Key.N -> {
+                        isCommandPaletteOpen = false
+                        navigator.selectTab(MainTab.EXPENSES)
+                        true
+                    }
+                    else -> false
+                }
+            },
         ) {
-            GystRoot()
+            Box(modifier = Modifier.fillMaxSize()) {
+                GystRoot()
+                if (isCommandPaletteOpen) {
+                    val commands =
+                        remember(navigator, store) {
+                            buildDesktopCommandItems(
+                                navigator = navigator,
+                                store = store,
+                                onDismiss = { isCommandPaletteOpen = false },
+                            )
+                        }
+                    DesktopCommandPaletteOverlay(
+                        commands = commands,
+                        onDismiss = { isCommandPaletteOpen = false },
+                    )
+                }
+            }
         }
     }
 }
