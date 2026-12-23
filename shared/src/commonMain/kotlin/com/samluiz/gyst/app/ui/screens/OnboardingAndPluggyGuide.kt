@@ -61,8 +61,7 @@ import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.openfinance.LedgerMode
 
 private const val ONBOARDING_TOTAL_STEPS = 4
-private const val URL_MEU_PLUGGY = "https://meu.pluggy.ai"
-private const val URL_DASHBOARD_PLUGGY = "https://dashboard.pluggy.ai"
+private const val URL_PLUGGY_PASSPORT = "https://passport.pluggy.ai"
 
 @Composable
 internal fun OnboardingScreen(
@@ -663,29 +662,21 @@ internal fun PluggyConnectionGuideDialog(
                 body = g.pluggyGuideStep1Body,
                 tip = null,
                 actionLabel = g.pluggyGuideStep1Action,
-                onAction = { runCatching { uriHandler.openUri(URL_MEU_PLUGGY) } },
+                onAction = { runCatching { uriHandler.openUri(URL_PLUGGY_PASSPORT) } },
             )
             PluggyGuideStepCard(
                 stepNumber = 2,
                 title = g.pluggyGuideStep2Title,
                 body = g.pluggyGuideStep2Body,
                 tip = g.pluggyGuideStep2Tip,
-                actionLabel = g.pluggyGuideStep2Action,
-                onAction = { runCatching { uriHandler.openUri(URL_DASHBOARD_PLUGGY) } },
+                actionLabel = null,
+                onAction = null,
             )
             PluggyGuideStepCard(
                 stepNumber = 3,
                 title = g.pluggyGuideStep3Title,
                 body = g.pluggyGuideStep3Body,
                 tip = g.pluggyGuideStep3Tip,
-                actionLabel = null,
-                onAction = null,
-            )
-            PluggyGuideStepCard(
-                stepNumber = 4,
-                title = g.pluggyGuideStep4Title,
-                body = g.pluggyGuideStep4Body,
-                tip = g.pluggyGuideStep4Tip,
                 actionLabel = null,
                 onAction = null,
             )

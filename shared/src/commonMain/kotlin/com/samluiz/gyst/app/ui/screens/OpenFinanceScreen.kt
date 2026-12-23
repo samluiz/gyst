@@ -428,7 +428,7 @@ internal fun OpenFinanceScreen(
                                     compact = true,
                                     subtle = true,
                                     squared = true,
-                                    onClick = { runCatching { uriHandler.openUri("https://meu.pluggy.ai") } },
+                                    onClick = { runCatching { uriHandler.openUri("https://passport.pluggy.ai") } },
                                 )
                             }
                         },

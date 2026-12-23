@@ -280,6 +280,27 @@ class CycleOverrideAndBillPaymentRegressionTest {
         assertEquals(2_057_83L, summaries.single().paidAmountCents)
     }
 
+    @Test
+    fun parseOpenFinanceItemIdsExtractsUuidsFromPassportUrlsAndText() {
+        val pasted =
+            """
+            Nubank: https://passport.pluggy.ai/items/123e4567-e89b-12d3-a456-426614174000
+            Itau -> 987fcdeb-51a2-43d1-9012-123456789abc (duplicado 123E4567-E89B-12D3-A456-426614174000)
+            """.trimIndent()
+        val parsed = com.samluiz.gyst.domain.openfinance.parseOpenFinanceItemIds(pasted)
+        assertEquals(
+            listOf(
+                "123e4567-e89b-12d3-a456-426614174000",
+                "987fcdeb-51a2-43d1-9012-123456789abc",
+            ),
+            parsed,
+        )
+        assertEquals(
+            listOf("item-1", "item-2"),
+            com.samluiz.gyst.domain.openfinance.parseOpenFinanceItemIds("item-1, item-2\nitem-1"),
+        )
+    }
+
     private class InMemoryCycleIncomeRepo(initial: List<IncomeEntry>) : IncomeRepository {
         private val items = initial.associateBy { it.id }.toMutableMap()
         override suspend fun upsert(entry: IncomeEntry) { items[entry.id] = entry }

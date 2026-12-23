@@ -1515,9 +1515,15 @@ internal fun parseExactJsonDecimalToCents(raw: String): Long? {
 }
 
 /** Parses one-per-line or comma/semicolon-separated Pluggy Item IDs cleanly. */
-fun parseOpenFinanceItemIds(raw: String): List<String> =
-    raw
+private val UUID_REGEX =
+    Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+fun parseOpenFinanceItemIds(raw: String): List<String> {
+    val uuids = UUID_REGEX.findAll(raw).map { it.value.lowercase() }.distinct().toList()
+    if (uuids.isNotEmpty()) return uuids
+    return raw
         .split('\n', '\r', ',', ';', ' ')
         .map(String::trim)
         .filter(String::isNotBlank)
         .distinct()
+}

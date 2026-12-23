@@ -1953,7 +1953,7 @@ private val ptBr =
                 errorNotConfigured = "Informe o Client ID e o Client Secret da Pluggy.",
                 errorInvalidCredentials = "Client ID ou Client Secret inválidos na Pluggy.",
                 errorNoItems = "Adicione pelo menos um Item ID de conexão bancária.",
-                errorConsentExpired = "Consentimento expirado em um dos bancos. Renove em meu.pluggy.ai.",
+                errorConsentExpired = "Consentimento expirado em um dos bancos. Renove em passport.pluggy.ai.",
                 errorGeneric = "Não foi possível sincronizar o Open Finance. Tente novamente.",
             ),
         v3 =
@@ -2229,30 +2229,30 @@ private val ptBr =
                 onboardingCtaStartApp = "Entrar no Gyst",
                 onboardingReviewFromProfile = "Rever guia de boas-vindas",
                 onboardingReviewFromProfileHint = "Reveja a configuração inicial de ciclo e fontes de dados.",
-                pluggyGuideButton = "Como conectar com o Pluggy",
-                pluggyGuideTitle = "Guia • Meu Pluggy",
+                pluggyGuideButton = "Como conectar (Pluggy Passport)",
+                pluggyGuideTitle = "Guia • Pluggy Passport",
                 pluggyGuideSubtitle =
-                    "Conecte suas próprias contas bancárias do Open Finance Brasil gratuitamente usando sua chave pessoal (BYOK).",
+                    "Conecte suas contas bancárias do Open Finance Brasil gratuitamente em 3 passos usando o Pluggy Passport — sem precisar de conta de desenvolvedor.",
                 pluggyGuideFreeBadge = "100% gratuito para contas próprias",
-                pluggyGuideStep1Title = "1. Conecte seus bancos no Meu Pluggy",
+                pluggyGuideStep1Title = "1. Conecte seus bancos no Pluggy Passport",
                 pluggyGuideStep1Body =
-                    "Crie uma conta gratuita em meu.pluggy.ai, clique em \"Conectar Minha Conta\", escolha seus bancos " +
-                        "(Nubank, Itaú, Caixa, Mercado Pago, etc.) e conclua a autorização oficial do Open Finance até o saldo aparecer.",
-                pluggyGuideStep1Action = "Abrir meu.pluggy.ai",
-                pluggyGuideStep2Title = "2. Crie sua aplicação no Dashboard Pluggy",
+                    "Acesse passport.pluggy.ai (com Google, Microsoft, GitHub ou e-mail), valide seu CPF e conecte seus bancos " +
+                        "(Nubank, Itaú, Caixa, Mercado Pago, etc.) pelo Open Finance oficial.",
+                pluggyGuideStep1Action = "Abrir passport.pluggy.ai",
+                pluggyGuideStep2Title = "2. Ative o Acesso via API no próprio Passport",
                 pluggyGuideStep2Body =
-                    "Entre em dashboard.pluggy.ai usando o mesmo e-mail. Vá em Customização → Conectores e ative o conector " +
-                        "\"Meu Pluggy\". Depois, em Aplicações, crie uma aplicação e copie o Client ID e o Client Secret.",
+                    "No menu do Pluggy Passport, abra \"Acesso via API\" para as suas conexões e copie o Client ID, " +
+                        "o Client Secret e os Item IDs de cada banco conectado.",
                 pluggyGuideStep2Tip =
-                    "Ignore o aviso de trial de 15 dias: para uso pessoal com o conector Meu Pluggy, o acesso continua gratuito. " +
+                    "Tudo acontece no próprio passport.pluggy.ai — você não precisa criar aplicação no painel corporativo. " +
                         "Salve o Client Secret assim que aparecer.",
-                pluggyGuideStep2Action = "Abrir dashboard.pluggy.ai",
-                pluggyGuideStep3Title = "3. Copie os Item IDs das suas conexões",
+                pluggyGuideStep2Action = "Abrir passport.pluggy.ai",
+                pluggyGuideStep3Title = "3. Cole no Gyst e ative a sincronização",
                 pluggyGuideStep3Body =
-                    "Dentro da sua aplicação no Dashboard, abra a aba Demo, clique em \"Conectar Conta\" e selecione o conector " +
-                        "\"Meu Pluggy\" para vincular os bancos do Passo 1. Na lista de Itens Conectados, copie o itemId de cada conta.",
+                    "Cole o Client ID, o Client Secret e os Item ID(s) na tela abaixo e toque em \"Salvar e conectar\". " +
+                        "Pode colar um por linha (ou até o link/texto com o ID — o Gyst extrai automaticamente).",
                 pluggyGuideStep3Tip =
-                    "Tem vários bancos ou contas conjuntas? Cole um Item ID por linha no Gyst — transferências entre suas contas " +
+                    "Ative \"Importação automática\" e \"Sincronização em segundo plano\". Transferências entre suas próprias contas " +
                         "são filtradas automaticamente.",
                 pluggyGuideStep4Title = "4. Cole no Gyst e ative a sincronização",
                 pluggyGuideStep4Body =
@@ -3109,7 +3109,7 @@ private val enUs =
                 errorNotConfigured = "Enter your Pluggy Client ID and Client Secret.",
                 errorInvalidCredentials = "Invalid Pluggy Client ID or Client Secret.",
                 errorNoItems = "Add at least one bank connection Item ID.",
-                errorConsentExpired = "Bank consent expired. Renew it at meu.pluggy.ai.",
+                errorConsentExpired = "Bank consent expired. Renew it at passport.pluggy.ai.",
                 errorGeneric = "Could not sync Open Finance. Please try again.",
             ),
         v3 =
@@ -3383,31 +3383,31 @@ private val enUs =
                 onboardingCtaStartApp = "Enter Gyst",
                 onboardingReviewFromProfile = "Review welcome guide",
                 onboardingReviewFromProfileHint = "Revisit initial cycle and data source setup.",
-                pluggyGuideButton = "How to connect with Pluggy",
-                pluggyGuideTitle = "Meu Pluggy Guide",
+                pluggyGuideButton = "How to connect (Pluggy Passport)",
+                pluggyGuideTitle = "Pluggy Passport Guide",
                 pluggyGuideSubtitle =
-                    "Connect your own Brazilian Open Finance accounts for free using personal API credentials (BYOK).",
+                    "Connect your Brazilian Open Finance accounts for free in 3 simple steps with Pluggy Passport — no developer dashboard needed.",
                 pluggyGuideFreeBadge = "Free for your own accounts",
-                pluggyGuideStep1Title = "1. Connect your banks in Meu Pluggy",
+                pluggyGuideStep1Title = "1. Connect your banks in Pluggy Passport",
                 pluggyGuideStep1Body =
-                    "Create a free account at meu.pluggy.ai, click \"Connect My Account\", choose your banks " +
-                        "(Nubank, Itaú, Caixa, Mercado Pago, etc.), and finish the official Open Finance consent until balances load.",
-                pluggyGuideStep1Action = "Open meu.pluggy.ai",
-                pluggyGuideStep2Title = "2. Create an app in Pluggy Dashboard",
+                    "Open passport.pluggy.ai (sign in with Google, Microsoft, GitHub, or email), verify your CPF, and link your banks " +
+                        "(Nubank, Itaú, Caixa, Mercado Pago, etc.) via official Open Finance.",
+                pluggyGuideStep1Action = "Open passport.pluggy.ai",
+                pluggyGuideStep2Title = "2. Enable API Access inside Passport",
                 pluggyGuideStep2Body =
-                    "Sign in to dashboard.pluggy.ai with the same email. Open Customization → Connectors and enable the " +
-                        "\"Meu Pluggy\" connector. Then go to Applications, create an app, and copy Client ID and Client Secret.",
+                    "In Pluggy Passport, open \"API Access\" for your linked accounts and copy your Client ID, " +
+                        "Client Secret, and each bank's Item ID.",
                 pluggyGuideStep2Tip =
-                    "Ignore the 15-day trial banner: personal use via the Meu Pluggy connector stays free. " +
+                    "Everything stays inside passport.pluggy.ai — no corporate dashboard setup required. " +
                         "Save your Client Secret immediately when generated.",
-                pluggyGuideStep2Action = "Open dashboard.pluggy.ai",
-                pluggyGuideStep3Title = "3. Copy your Item IDs",
+                pluggyGuideStep2Action = "Open passport.pluggy.ai",
+                pluggyGuideStep3Title = "3. Paste into Gyst and enable sync",
                 pluggyGuideStep3Body =
-                    "Inside your Dashboard app, open the Demo tab, click \"Connect Account\", pick the \"Meu Pluggy\" connector " +
-                        "to link the banks from Step 1, and copy each connection's itemId from Connected Items.",
+                    "Paste Client ID, Client Secret, and Item ID(s) below and tap \"Save & connect\". " +
+                        "You can paste one per line (or even full text/URLs containing the ID — Gyst extracts UUIDs automatically).",
                 pluggyGuideStep3Tip =
-                    "Multiple banks or joint household accounts? Paste one Item ID per line — " +
-                        "internal transfers are filtered automatically.",
+                    "Turn on \"Auto-import\" and \"Background sync\". Transfers between your own accounts " +
+                        "are filtered out automatically.",
                 pluggyGuideStep4Title = "4. Paste into Gyst and enable sync",
                 pluggyGuideStep4Body =
                     "Paste Client ID, Client Secret, and Item ID(s) on the Pluggy BYOK screen, tap \"Save & connect\", " +

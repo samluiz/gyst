@@ -7,7 +7,7 @@ O Gyst é um aplicativo gratuito, de código aberto e 100% offline-first de fina
 
 ## Key Capabilities
 - **Real Payday Cycles:** Custom cycle start day or Brazilian penultimate business day (`penultimate_business_day`), matching bills and inflows to the cycle that pays for them.
-- **Open Finance (BYOK) & Offline Import:** Automatic bank and credit card sync via Pluggy using the user's own credentials, plus offline CSV/OFX statement import with deduplication.
+- **Open Finance (Pluggy Passport) & Offline Import:** Free automatic bank and credit card sync via Pluggy Passport (https://passport.pluggy.ai) using the user's own personal credentials, plus offline CSV/OFX statement import with deduplication.
 - **Credit Card Statement Lifecycle:** Clear separation between paid, closed, open, and upcoming next-cycle preview statements, alongside real credit limit usage and installment tracking.
 - **12-Month Cash-Flow Forecast:** Shows exact installment relief months, outlier-resistant variable baselines, and a mid-month replanning simulator.
 - **AI Advisor & Native MCP Server:** Built-in BYOK AI advisor (Gemini, Claude, OpenAI, Grok, DeepSeek, local/custom) with 1-tap goal/budget actions, plus a standalone Model Context Protocol (MCP) server (Stdio & Streamable HTTP) for Claude Desktop, Gemini CLI, and Cursor.
