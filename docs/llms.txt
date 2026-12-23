@@ -1,0 +1,22 @@
+# Gyst
+
+> Offline-first, free personal finance app for Android, Windows, and Linux — built around real payday cycles, Open Finance (BYOK), 12-month cash-flow forecasting, an AI financial advisor, and a native MCP server.
+
+## Summary (PT-BR)
+O Gyst é um aplicativo gratuito, de código aberto e 100% offline-first de finanças pessoais para Android (Google Play e APK), Windows (MSI) e Linux (AppImage). Diferente de apps presos ao dia 1º do mês e a assinaturas mensais na nuvem, o Gyst organiza receitas, faturas de cartão, parcelas e metas pelo ciclo real do seu salário (como dia personalizado ou penúltimo dia útil), mantém o banco SQLite no seu dispositivo e oferece backup criptografado opcional no seu próprio Google Drive.
+
+## Key Capabilities
+- **Real Payday Cycles:** Custom cycle start day or Brazilian penultimate business day (`penultimate_business_day`), matching bills and inflows to the cycle that pays for them.
+- **Open Finance (BYOK) & Offline Import:** Automatic bank and credit card sync via Pluggy using the user's own credentials, plus offline CSV/OFX statement import with deduplication.
+- **Credit Card Statement Lifecycle:** Clear separation between paid, closed, open, and upcoming next-cycle preview statements, alongside real credit limit usage and installment tracking.
+- **12-Month Cash-Flow Forecast:** Shows exact installment relief months, outlier-resistant variable baselines, and a mid-month replanning simulator.
+- **AI Advisor & Native MCP Server:** Built-in BYOK AI advisor (Gemini, Claude, OpenAI, Grok, DeepSeek, local/custom) with 1-tap goal/budget actions, plus a standalone Model Context Protocol (MCP) server (Stdio & Streamable HTTP) for Claude Desktop, Gemini CLI, and Cursor.
+- **Privacy & Pricing:** 100% free (R$ 0 / $0), zero ads, zero paywalls, local SQLite storage, optional encrypted Google Drive sync.
+
+## Official Links
+- Website: https://gyst.samluiz.com/
+- Google Play (Android): https://play.google.com/store/apps/details?id=com.samluiz.gyst
+- Releases (APK, Windows MSI, Linux AppImage, MCP Server): https://github.com/samluiz/gyst/releases/latest
+- Source Code: https://github.com/samluiz/gyst
+- Privacy Policy: https://gyst.samluiz.com/legal/privacy-policy.html
+- Terms of Service: https://gyst.samluiz.com/legal/terms-of-service.html

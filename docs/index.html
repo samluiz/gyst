@@ -3,14 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Gyst — Finanças para todos. Sem mensalidade.</title>
-  <meta name="description" content="Finanças pessoais offline-first para Android, Windows e Linux. Ciclo real do seu salário, Open Finance automático, previsão de 12 meses, Consultor IA e servidor MCP nativo — grátis e sem anúncios." />
+  <title>Gyst — App de Finanças Pessoais Grátis, Offline-First e Open Finance</title>
+  <meta name="description" content="App de finanças pessoais grátis, offline-first e sem anúncios para Android, Windows e Linux. Ciclo real do salário, Open Finance automático, previsão de 12 meses, Consultor IA e servidor MCP." />
   <meta name="robots" content="index,follow,max-image-preview:large" />
   <meta name="author" content="Sam Luiz" />
-  <meta name="keywords" content="finanças pessoais, app finanças grátis, offline-first, open finance, previsão fluxo de caixa, ciclo de salário, Android, Linux, Windows, MCP" />
+  <meta name="keywords" content="app de finanças pessoais grátis, finanças pessoais offline-first, open finance, controle de faturas, ciclo de salário, previsão fluxo de caixa, alternativa mobills organizze visor, Android, Linux, Windows, MCP" />
   <link rel="canonical" href="https://gyst.samluiz.com/" />
   <link rel="alternate" hreflang="pt-BR" href="https://gyst.samluiz.com/" />
-  <link rel="alternate" hreflang="en" href="https://gyst.samluiz.com/" />
   <link rel="alternate" hreflang="x-default" href="https://gyst.samluiz.com/" />
 
   <meta property="og:type" content="website" />
@@ -59,6 +58,55 @@
     "sameAs": [
       "https://play.google.com/store/apps/details?id=com.samluiz.gyst",
       "https://github.com/samluiz/gyst"
+    ]
+  }
+  </script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "O Gyst é realmente gratuito ou tem assinatura escondida?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "O Gyst é 100% gratuito e de código aberto — sem mensalidade, sem anúncios e sem paywall para liberar recursos como Open Finance, previsão de 12 meses ou sincronização."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Como funciona o Open Finance no Gyst? Meus dados ficam seguros?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "O Gyst é offline-first: seu banco SQLite fica apenas no seu aparelho. A conexão via Open Finance usa o modelo BYOK (suas próprias credenciais na Pluggy), sem nenhum servidor intermediário da nossa parte guardando seu extrato."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Posso configurar o mês começando no dia do salário e não no dia 1º?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Sim. Você pode definir o dia fixo do pagamento ou o penúltimo dia útil. O Gyst alinha automaticamente receitas, faturas e compromissos nesse ciclo real e mostra quanto sobra livre por dia."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "O Gyst funciona no celular e no computador com sincronização?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Sim. Ele roda nativamente no Android (Google Play e APK), Windows (MSI) e Linux (AppImage), com backup e sincronização criptografada opcional usando o seu próprio Google Drive."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Como funciona o Consultor IA e o servidor MCP nativo?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Você pode conversar com o Consultor dentro do app usando sua própria chave de API (Gemini, Claude, OpenAI ou modelos locais) ou rodar o servidor MCP nativo do Gyst para conectar Claude Desktop, Gemini CLI ou Cursor direto ao seu banco local."
+        }
+      }
     ]
   }
   </script>
@@ -647,6 +695,50 @@
       color: var(--ink);
     }
 
+    /* FAQ */
+    .faq-list {
+      margin-top: 34px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-width: 820px;
+    }
+    .faq-item {
+      background: var(--bg-card);
+      border: 1px solid var(--hairline);
+      border-radius: 18px;
+      padding: 20px 24px;
+      box-shadow: var(--shadow-sm);
+    }
+    .faq-item summary {
+      list-style: none;
+      cursor: pointer;
+      font-size: 16.5px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .faq-item summary::-webkit-details-marker { display: none; }
+    .faq-item summary::after {
+      content: "+";
+      font-family: var(--mono);
+      font-size: 18px;
+      color: var(--emerald);
+      flex-shrink: 0;
+      transition: transform 0.2s var(--ease);
+    }
+    .faq-item[open] summary::after {
+      content: "−";
+    }
+    .faq-item p {
+      margin: 12px 0 0;
+      font-size: 15px;
+      color: var(--ink-muted);
+      line-height: 1.62;
+    }
+
     /* Footer */
     footer {
       border-top: 1px solid var(--hairline);
@@ -696,7 +788,7 @@
   <header>
     <div class="container nav">
       <a href="#" class="brand">
-        <img src="./assets/brand/gyst-icon-512.png" alt="Gyst" />
+        <img src="./assets/brand/gyst-icon-512.png" alt="Gyst" width="34" height="34" />
         <span>GYST</span>
       </a>
       <nav class="nav-links" aria-label="Navegação">
@@ -750,12 +842,18 @@
           </div>
           <div class="phone phone-front">
             <div class="phone-screen">
-              <img src="./assets/screenshots/mobile_summary_light.png" alt="Resumo do Gyst no tema claro Paper Editorial" />
+              <picture>
+                <source type="image/webp" srcset="./assets/screenshots/mobile_summary_light.webp" />
+                <img src="./assets/screenshots/mobile_summary_light.png" alt="Resumo do Gyst no tema claro Paper Editorial" width="824" height="1660" fetchpriority="high" decoding="async" />
+              </picture>
             </div>
           </div>
           <div class="phone phone-back">
             <div class="phone-screen">
-              <img src="./assets/screenshots/mobile_expenses_dark.png" alt="Faturas e despesas do Gyst no tema escuro Obsidian Brass" />
+              <picture>
+                <source type="image/webp" srcset="./assets/screenshots/mobile_expenses_dark.webp" />
+                <img src="./assets/screenshots/mobile_expenses_dark.png" alt="Faturas e despesas do Gyst no tema escuro Obsidian Brass" width="824" height="1660" decoding="async" />
+              </picture>
             </div>
           </div>
           <div class="float-badge fb-bot">
@@ -814,7 +912,10 @@
               <p data-i18n="b3_p">Visualize parcelas acabando mês a mês, eventos de alívio e simule compras ou cortes sem encostar nos seus dados reais.</p>
             </div>
             <div class="shot-frame">
-              <img src="./assets/screenshots/mobile_planning_dark.png" alt="Planejamento de 12 meses real do Gyst" />
+              <picture>
+                <source type="image/webp" srcset="./assets/screenshots/mobile_planning_dark.webp" />
+                <img src="./assets/screenshots/mobile_planning_dark.png" alt="Planejamento de 12 meses real do Gyst" width="824" height="1100" loading="lazy" decoding="async" />
+              </picture>
             </div>
           </article>
 
@@ -867,6 +968,36 @@
               <li><span class="check-dot">✓</span><span data-i18n="cmp_g4">Código aberto, Open Finance BYOK, Consultor IA e servidor MCP nativo</span></li>
             </ul>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="faq">
+      <div class="container">
+        <div class="section-eyebrow" data-i18n="faq_eyebrow">Perguntas frequentes</div>
+        <h2 data-i18n="faq_title">Tudo claro antes de baixar.</h2>
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary data-i18n="faq_q1">O Gyst é realmente gratuito ou tem assinatura escondida?</summary>
+            <p data-i18n="faq_a1">100% gratuito e de código aberto — sem mensalidade, sem anúncios e sem paywall para liberar Open Finance, previsão de 12 meses ou sincronização entre dispositivos.</p>
+          </details>
+          <details class="faq-item">
+            <summary data-i18n="faq_q2">Como funciona o Open Finance no Gyst? Meus dados ficam seguros?</summary>
+            <p data-i18n="faq_a2">O Gyst é offline-first: seu banco SQLite fica apenas no seu aparelho. O Open Finance funciona no modelo BYOK (suas próprias credenciais na Pluggy), sem nenhum servidor nosso guardando ou vendendo seu extrato.</p>
+          </details>
+          <details class="faq-item">
+            <summary data-i18n="faq_q3">Consigo configurar o mês começando no dia do salário (e não dia 1º)?</summary>
+            <p data-i18n="faq_a3">Sim. Você escolhe um dia fixo de pagamento ou o penúltimo dia útil. O Gyst alinha receitas, faturas e contas nesse ciclo real — e ainda permite mover um salário adiantado de ciclo em 1 toque.</p>
+          </details>
+          <details class="faq-item">
+            <summary data-i18n="faq_q4">Funciona no Android, Windows e Linux com sincronização?</summary>
+            <p data-i18n="faq_a4">Sim. Baixe na Google Play (ou APK) no Android e use o instalador MSI no Windows ou AppImage no Linux, sincronizando tudo via backup criptografado opcional no seu próprio Google Drive.</p>
+          </details>
+          <details class="faq-item">
+            <summary data-i18n="faq_q5">Como usar o Consultor IA e o servidor MCP nativo?</summary>
+            <p data-i18n="faq_a5">Use sua própria chave (Gemini, Claude, OpenAI ou modelos locais) no Consultor integrado para criar metas e tetos em 1 toque, ou conecte o servidor MCP do Gyst direto ao Claude Desktop, Gemini CLI e Cursor.</p>
+          </details>
         </div>
       </div>
     </section>
@@ -992,6 +1123,18 @@
         dl_linux_btn: "Baixar AppImage",
         dl_mcp: "Conecte Claude Desktop, Gemini CLI ou Cursor direto ao seu banco local.",
         dl_mcp_btn: "Baixar ZIP",
+        faq_eyebrow: "Perguntas frequentes",
+        faq_title: "Tudo claro antes de baixar.",
+        faq_q1: "O Gyst é realmente gratuito ou tem assinatura escondida?",
+        faq_a1: "100% gratuito e de código aberto — sem mensalidade, sem anúncios e sem paywall para liberar Open Finance, previsão de 12 meses ou sincronização entre dispositivos.",
+        faq_q2: "Como funciona o Open Finance no Gyst? Meus dados ficam seguros?",
+        faq_a2: "O Gyst é offline-first: seu banco SQLite fica apenas no seu aparelho. O Open Finance funciona no modelo BYOK (suas próprias credenciais na Pluggy), sem nenhum servidor nosso guardando ou vendendo seu extrato.",
+        faq_q3: "Consigo configurar o mês começando no dia do salário (e não dia 1º)?",
+        faq_a3: "Sim. Você escolhe um dia fixo de pagamento ou o penúltimo dia útil. O Gyst alinha receitas, faturas e contas nesse ciclo real — e ainda permite mover um salário adiantado de ciclo em 1 toque.",
+        faq_q4: "Funciona no Android, Windows e Linux com sincronização?",
+        faq_a4: "Sim. Baixe na Google Play (ou APK) no Android e use o instalador MSI no Windows ou AppImage no Linux, sincronizando tudo via backup criptografado opcional no seu próprio Google Drive.",
+        faq_q5: "Como usar o Consultor IA e o servidor MCP nativo?",
+        faq_a5: "Use sua própria chave (Gemini, Claude, OpenAI ou modelos locais) no Consultor integrado para criar metas e tetos em 1 toque, ou conecte o servidor MCP do Gyst direto ao Claude Desktop, Gemini CLI e Cursor.",
         foot_privacy: "Política de Privacidade",
         foot_terms: "Termos de Uso",
         foot_releases: "Releases"
@@ -1046,6 +1189,18 @@
         dl_linux_btn: "Download AppImage",
         dl_mcp: "Connect Claude Desktop, Gemini CLI, or Cursor straight to your local database.",
         dl_mcp_btn: "Download ZIP",
+        faq_eyebrow: "FAQ",
+        faq_title: "Everything clear before you download.",
+        faq_q1: "Is Gyst really free, or is there a hidden subscription?",
+        faq_a1: "100% free and open source — no monthly fees, no ads, and no paywalls for Open Finance, 12-month forecasting, or multi-device sync.",
+        faq_q2: "How does Open Finance work, and where is my data stored?",
+        faq_a2: "Gyst is offline-first: your SQLite ledger stays on your device. Open Finance runs BYOK (using your own Pluggy credentials) with zero middleman servers storing your bank statements.",
+        faq_q3: "Can I start my financial month on payday instead of the 1st?",
+        faq_a3: "Yes. Set a custom payday or penultimate business day. Gyst aligns income, card statements, and bills to your real cycle — and even lets you reassign an early paycheck to the next cycle in 1 tap.",
+        faq_q4: "Does it sync across Android, Windows, and Linux?",
+        faq_a4: "Yes. Install from Google Play (or direct APK) on Android and use the native MSI on Windows or AppImage on Linux, with optional encrypted sync through your own Google Drive.",
+        faq_q5: "How do the AI Advisor and native MCP server work?",
+        faq_a5: "Bring your own key (Gemini, Claude, OpenAI, or local models) inside the app for 1-tap goal and budget actions, or run Gyst's native MCP server with Claude Desktop, Gemini CLI, and Cursor.",
         foot_privacy: "Privacy Policy",
         foot_terms: "Terms of Service",
         foot_releases: "Releases"
