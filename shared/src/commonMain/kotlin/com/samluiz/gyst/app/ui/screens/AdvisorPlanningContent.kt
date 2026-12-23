@@ -78,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.samluiz.gyst.domain.model.AdvisorConversation
 import com.samluiz.gyst.domain.model.ConversationMessageStatus
 import com.samluiz.gyst.domain.model.ProviderProfile
@@ -1178,30 +1179,86 @@ private fun AdvisorConfigDialog(
     AppDialog(s.advisorSetupTitle, onClose, s.close, onDismissRequest = onClose, maxWidth = 480.dp) {
         Text(s.advisorSetupBody, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(s.advisorProvider, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            AdvisorProviderPreset.entries.forEach { preset ->
-                AppToggleChip(
-                    selected = selectedPresetId == preset.id,
-                    onClick = {
-                        selectedPresetId = preset.id
-                        userEditedModel = false
-                        preset.config?.let {
-                            baseUrl = it.baseUrl
-                            model = it.model
-                            apiFormat = it.apiFormat
-                            providerId = it.providerId
-                            profileId = it.profileId
-                            capabilities = it.capabilities
-                            showAdvanced = false
-                        } ?: run {
-                            providerId = "custom"
-                            profileId = "custom-default"
-                            capabilities = setOf(AiCapability.TEXT_GENERATION)
-                            showAdvanced = true
+        val providerRows = remember { AdvisorProviderPreset.entries.chunked(3) }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            providerRows.forEach { rowPresets ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    rowPresets.forEach { preset ->
+                        val selected = selectedPresetId == preset.id
+                        val label =
+                            if (preset.id == AdvisorProviderPresetId.CUSTOM) {
+                                s.advisorCustomProvider
+                            } else {
+                                preset.displayName
+                            }
+                        Box(
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (selected) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                        },
+                                    )
+                                    .border(
+                                        width = if (selected) 1.2.dp else 1.dp,
+                                        color =
+                                            if (selected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                            },
+                                        shape = RoundedCornerShape(8.dp),
+                                    )
+                                    .clickable {
+                                        selectedPresetId = preset.id
+                                        userEditedModel = false
+                                        preset.config?.let {
+                                            baseUrl = it.baseUrl
+                                            model = it.model
+                                            apiFormat = it.apiFormat
+                                            providerId = it.providerId
+                                            profileId = it.profileId
+                                            capabilities = it.capabilities
+                                            showAdvanced = false
+                                        } ?: run {
+                                            providerId = "custom"
+                                            profileId = "custom-default"
+                                            capabilities = setOf(AiCapability.TEXT_GENERATION)
+                                            showAdvanced = true
+                                        }
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, letterSpacing = 0.sp),
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color =
+                                    if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                    },
-                    text = if (preset.id == AdvisorProviderPresetId.CUSTOM) s.advisorCustomProvider else preset.displayName,
-                )
+                    }
+                    repeat(3 - rowPresets.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
             }
         }
         Text(

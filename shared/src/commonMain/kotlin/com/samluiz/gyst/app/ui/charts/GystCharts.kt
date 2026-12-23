@@ -616,6 +616,7 @@ internal fun CommitmentStepDownChart(
 ) {
     if (points.isEmpty()) return
     val palette = LocalGystPalette.current
+    val neutralBarColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
     val maxVal = remember(points) { points.maxOf { it.commitmentsCents }.coerceAtLeast(100L) }
     var reveal by remember(points) { mutableStateOf(false) }
     LaunchedEffect(points) { reveal = true }
@@ -638,9 +639,9 @@ internal fun CommitmentStepDownChart(
             points.forEachIndexed { idx, point ->
                 val centerX = idx * slotW + slotW / 2f
                 val h = ((point.commitmentsCents.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f)) * plotH * progress
-                val color = if (point.freedDeltaCents > 0L) palette.positive else palette.chartCommitments
+                val color = if (point.freedDeltaCents > 0L) palette.positive else neutralBarColor
                 drawRoundRect(
-                    color = color.copy(alpha = 0.85f),
+                    color = color,
                     topLeft = Offset(centerX - barW / 2f, topPad + plotH - h),
                     size = Size(barW, h),
                     cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),

@@ -2,6 +2,7 @@ package com.samluiz.gyst.app
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,7 +18,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
@@ -25,7 +28,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.TableChart
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -105,6 +107,7 @@ internal fun ProfileTab(
     var showGoogleActions by remember { mutableStateOf(false) }
     var showEncryptedBackupDialog by remember { mutableStateOf(false) }
     var showEncryptedRestoreDialog by remember { mutableStateOf(false) }
+    var advancedExpanded by remember { mutableStateOf(false) }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
         item {
@@ -167,13 +170,34 @@ internal fun ProfileTab(
                 )
             }
         }
+        // Group 1: Essencial
         item {
-            PanelCard(title = s.language, icon = Icons.Default.Settings) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AppToggleChip(selected = state.language == "system", onClick = { onSetLanguage("system") }, text = s.system)
-                    AppToggleChip(selected = state.language == "pt", onClick = { onSetLanguage("pt") }, text = "PT")
-                    AppToggleChip(selected = state.language == "en", onClick = { onSetLanguage("en") }, text = "EN")
+            ProfileSectionEyebrow(label = s.v38.profileGroupEssential)
+        }
+        item {
+            PanelCard(title = s.theme, icon = Icons.Default.Settings) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = s.language,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AppToggleChip(selected = state.language == "system", onClick = { onSetLanguage("system") }, text = s.system)
+                        AppToggleChip(selected = state.language == "pt", onClick = { onSetLanguage("pt") }, text = "PT")
+                        AppToggleChip(selected = state.language == "en", onClick = { onSetLanguage("en") }, text = "EN")
+                    }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                ThemeSwatchGrid(
+                    selectedThemeId = state.themeMode,
+                    onSelectTheme = onSetTheme,
+                    labelForPreset = { preset -> themePresetLabel(preset, s) },
+                )
             }
         }
         item {
@@ -184,27 +208,9 @@ internal fun ProfileTab(
                 onSelectCycle = onSetFinancialCycle,
             )
         }
+        // Group 2: Conexões & Backup
         item {
-            PanelCard(title = s.v38.includeRefundsTitle, icon = Icons.Default.Refresh) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = s.v38.includeRefundsHint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Switch(
-                        checked = state.includeRefundsAsIncome,
-                        onCheckedChange = onSetIncludeRefundsAsIncome,
-                        colors = appSwitchColors(),
-                        modifier = Modifier.scale(0.85f),
-                    )
-                }
-            }
+            ProfileSectionEyebrow(label = s.v38.profileGroupConnections)
         }
         item {
             OpenFinanceCard(
@@ -218,7 +224,28 @@ internal fun ProfileTab(
                 onSetLiveSync = onSetOpenFinanceLiveSync,
             )
         }
-        if (state.notificationsSupported) {
+        if (google.isAvailable && google.isSignedIn) {
+            item {
+                EncryptedConfigBackupCard(
+                    s = s,
+                    state = state,
+                    onSetEnabled = onSetEncryptedConfigBackupEnabled,
+                    onOpenBackupDialog = { showEncryptedBackupDialog = true },
+                    onOpenRestoreDialog = { showEncryptedRestoreDialog = true },
+                )
+            }
+        }
+        if (google.isAvailable) {
+            item {
+                GoogleSheetsCard(
+                    s = s,
+                    state = state,
+                    onSyncGoogleSheets = onSyncGoogleSheets,
+                    onSetAutoSync = onSetGoogleSheetsAutoSync,
+                )
+            }
+        }
+        if (state.notificationsSupported || automaticDetectionState.isSupported) {
             item {
                 val prefs = state.notificationPreferences
                 val enabledCount =
@@ -241,27 +268,6 @@ internal fun ProfileTab(
                 PanelCard(
                     title = s.v38.notificationsCardTitle,
                     icon = Icons.Default.Notifications,
-                ) {
-                    Text(
-                        text = summaryLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    CompactPrimaryButton(
-                        text = s.v38.notificationsConfigureAction,
-                        compact = true,
-                        subtle = true,
-                        squared = true,
-                        onClick = { showNotificationsDialog = true },
-                    )
-                }
-            }
-        }
-        if (automaticDetectionState.isSupported && state.ledgerMode == LedgerMode.MANUAL) {
-            item {
-                PanelCard(
-                    title = s.automaticDetection.entryTitle,
-                    icon = Icons.Default.Notifications,
                     headerTrailing = {
                         if (automaticDetectionState.pendingSuggestions.isNotEmpty()) {
                             Text(
@@ -275,279 +281,291 @@ internal fun ProfileTab(
                         }
                     },
                 ) {
-                    Text(
-                        s.automaticDetection.entryHint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    if (state.notificationsSupported) {
+                        Text(
+                            text = summaryLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         CompactPrimaryButton(
-                            text = s.automaticDetection.settingsTitle,
+                            text = s.v38.notificationsConfigureAction,
                             compact = true,
                             subtle = true,
-                            onClick = onOpenAutomaticDetectionSettings,
+                            squared = true,
+                            onClick = { showNotificationsDialog = true },
                         )
-                        if (automaticDetectionState.pendingSuggestions.isNotEmpty()) {
+                    }
+                    if (automaticDetectionState.isSupported) {
+                        if (state.notificationsSupported) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                        }
+                        Text(
+                            text = s.automaticDetection.entryHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             CompactPrimaryButton(
-                                text = s.automaticDetection.reviewSuggestion,
+                                text = s.automaticDetection.settingsTitle,
                                 compact = true,
-                                onClick = onOpenPendingSuggestions,
+                                subtle = true,
+                                squared = true,
+                                onClick = onOpenAutomaticDetectionSettings,
                             )
+                            if (automaticDetectionState.pendingSuggestions.isNotEmpty()) {
+                                CompactPrimaryButton(
+                                    text = s.automaticDetection.reviewSuggestion,
+                                    compact = true,
+                                    squared = true,
+                                    onClick = onOpenPendingSuggestions,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-        if (google.isAvailable) {
-            item {
-                GoogleSheetsCard(
-                    s = s,
-                    state = state,
-                    onSyncGoogleSheets = onSyncGoogleSheets,
-                    onSetAutoSync = onSetGoogleSheetsAutoSync,
-                )
-            }
-        }
-        if (google.isAvailable && google.isSignedIn) {
-            item {
-                EncryptedConfigBackupCard(
-                    s = s,
-                    state = state,
-                    onSetEnabled = onSetEncryptedConfigBackupEnabled,
-                    onOpenBackupDialog = { showEncryptedBackupDialog = true },
-                    onOpenRestoreDialog = { showEncryptedRestoreDialog = true },
-                )
-            }
-        }
+        // Group 3: Avançado (collapsible accordion, collapsed by default)
         item {
-            PanelCard(title = s.replan.exportCsvTitle, icon = Icons.Default.Download) {
-                Text(
-                    s.replan.exportCsvHint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                CompactPrimaryButton(
-                    text = s.replan.exportCsvAction,
-                    compact = true,
-                    subtle = true,
-                    squared = true,
-                    onClick = onExportCsv,
-                )
-            }
-        }
-        item {
-            PanelCard(title = s.replan.aiShortcutTitle, icon = Icons.Default.AutoAwesome) {
-                Text(
-                    s.replan.aiShortcutHint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                CompactPrimaryButton(
-                    text = s.replan.aiShortcutAction,
-                    compact = true,
-                    subtle = true,
-                    squared = true,
-                    onClick = onOpenAdvisor,
-                )
-            }
-        }
-        item {
-            PanelCard(title = s.theme, icon = Icons.Default.Settings) {
-                ThemeSwatchGrid(
-                    selectedThemeId = state.themeMode,
-                    onSelectTheme = onSetTheme,
-                    labelForPreset = { preset -> themePresetLabel(preset, s) },
-                )
-            }
-        }
-        item {
-            PanelCard(title = s.v38.onboardingReviewFromProfile, icon = Icons.Default.Info) {
-                Text(
-                    s.v38.onboardingReviewFromProfileHint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                CompactPrimaryButton(
-                    text = s.v38.onboardingReviewFromProfile,
-                    compact = true,
-                    subtle = true,
-                    squared = true,
-                    onClick = onReopenOnboarding,
-                )
-            }
-        }
-        item {
-            PanelCard(title = s.mcp.cardTitle, icon = Icons.Default.AutoAwesome) {
-                Text(
-                    s.mcp.cardSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                CompactPrimaryButton(
-                    text = s.mcp.openGuideButton,
-                    compact = true,
-                    subtle = true,
-                    squared = true,
-                    onClick = { showMcpGuide = true },
-                )
-            }
-        }
-        item {
-            val legalUriHandler = LocalUriHandler.current
-            val legalLang = if (s.languageCode.equals("pt", ignoreCase = true)) "pt" else "en"
-            PanelCard(title = s.v38.legalTitle, icon = Icons.Default.Info) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CompactPrimaryButton(
-                        text = s.v38.privacyPolicy,
+            PanelCard(
+                title = s.v38.profileGroupAdvanced,
+                icon = Icons.Default.Settings,
+                headerTrailing = {
+                    IconCompactButton(
+                        onClick = { advancedExpanded = !advancedExpanded },
+                        icon = if (advancedExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = s.v38.profileGroupAdvanced,
                         compact = true,
                         subtle = true,
-                        squared = true,
-                        onClick = {
-                            runCatching {
-                                legalUriHandler.openUri("https://gyst.samluiz.com/legal/privacy-policy.html?lang=$legalLang")
-                            }
-                        },
                     )
-                    CompactPrimaryButton(
-                        text = s.v38.termsOfService,
-                        compact = true,
-                        subtle = true,
-                        squared = true,
-                        onClick = {
-                            runCatching {
-                                legalUriHandler.openUri("https://gyst.samluiz.com/legal/terms-of-service.html?lang=$legalLang")
-                            }
-                        },
-                    )
-                }
-            }
-        }
-        item {
-            PanelCard(title = s.appVersion, icon = Icons.Default.Info) {
-                val update = state.appUpdate
-                val updateStatus = appUpdateStatusVisual(update, s)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                },
+            ) {
+                Text(
+                    text = s.v38.profileGroupAdvancedHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { advancedExpanded = !advancedExpanded }
+                            .padding(vertical = 2.dp),
+                )
+                AnimatedVisibility(visible = advancedExpanded) {
+                    val legalUriHandler = LocalUriHandler.current
+                    val legalLang = if (s.languageCode.equals("pt", ignoreCase = true)) "pt" else "en"
+                    val update = state.appUpdate
+                    val updateStatus = appUpdateStatusVisual(update, s)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                "v${BuildInfo.VERSION_NAME}",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            val secondaryLine =
-                                when {
-                                    update.isChecking -> s.updateStatusChecking
-                                    update.isDownloading ->
-                                        update.downloadProgressPercent?.let { "${s.updateDownloading}: $it%" }
-                                            ?: s.updateDownloading
-                                    update.isUpdateAvailable && update.latestVersion != null ->
-                                        "${s.latestVersion}: v${update.latestVersion}"
-                                    else -> updateStatus.label
-                                }
-                            Text(
-                                secondaryLine,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                        // Refund income toggle
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (update.isChecking) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = s.v38.includeRefundsTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
-                            } else {
+                                Text(
+                                    text = s.v38.includeRefundsHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = state.includeRefundsAsIncome,
+                                onCheckedChange = onSetIncludeRefundsAsIncome,
+                                colors = appSwitchColors(),
+                                modifier = Modifier.scale(0.85f),
+                            )
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                        // Advisor, MCP, Export & Onboarding actions
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CompactPrimaryButton(
+                                text = s.replan.aiShortcutAction,
+                                compact = true,
+                                subtle = true,
+                                squared = true,
+                                onClick = onOpenAdvisor,
+                            )
+                            CompactPrimaryButton(
+                                text = s.mcp.openGuideButton,
+                                compact = true,
+                                subtle = true,
+                                squared = true,
+                                onClick = { showMcpGuide = true },
+                            )
+                            CompactPrimaryButton(
+                                text = s.replan.exportCsvAction,
+                                compact = true,
+                                subtle = true,
+                                squared = true,
+                                onClick = onExportCsv,
+                            )
+                            CompactPrimaryButton(
+                                text = s.v38.onboardingReviewFromProfile,
+                                compact = true,
+                                subtle = true,
+                                squared = true,
+                                onClick = onReopenOnboarding,
+                            )
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                        // Legal links
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CompactPrimaryButton(
+                                text = s.v38.privacyPolicy,
+                                compact = true,
+                                subtle = true,
+                                squared = true,
+                                onClick = {
+                                    runCatching {
+                                        legalUriHandler.openUri("https://gyst.samluiz.com/legal/privacy-policy.html?lang=$legalLang")
+                                    }
+                                },
+                            )
+                            CompactPrimaryButton(
+                                text = s.v38.termsOfService,
+                                compact = true,
+                                subtle = true,
+                                squared = true,
+                                onClick = {
+                                    runCatching {
+                                        legalUriHandler.openUri("https://gyst.samluiz.com/legal/terms-of-service.html?lang=$legalLang")
+                                    }
+                                },
+                            )
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                        // App version & updates
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "${s.appVersion}: v${BuildInfo.VERSION_NAME}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                val secondaryLine =
+                                    when {
+                                        update.isChecking -> s.updateStatusChecking
+                                        update.isDownloading ->
+                                            update.downloadProgressPercent?.let { "${s.updateDownloading}: $it%" }
+                                                ?: s.updateDownloading
+                                        update.isUpdateAvailable && update.latestVersion != null ->
+                                            "${s.latestVersion}: v${update.latestVersion}"
+                                        else -> updateStatus.label
+                                    }
+                                Text(
+                                    secondaryLine,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (update.isChecking) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    IconCompactButton(
+                                        onClick = onCheckForUpdates,
+                                        icon = Icons.Default.Refresh,
+                                        contentDescription = s.checkUpdates,
+                                        enabled = update.isAvailable,
+                                        compact = true,
+                                        subtle = true,
+                                    )
+                                }
                                 IconCompactButton(
-                                    onClick = onCheckForUpdates,
-                                    icon = Icons.Default.Refresh,
-                                    contentDescription = s.checkUpdates,
-                                    enabled = update.isAvailable,
+                                    onClick = { showLicenses = true },
+                                    icon = Icons.Default.Info,
+                                    contentDescription = s.viewLicenses,
                                     compact = true,
                                     subtle = true,
                                 )
                             }
-                            IconCompactButton(
-                                onClick = { showLicenses = true },
-                                icon = Icons.Default.Info,
-                                contentDescription = s.viewLicenses,
+                        }
+                        if (update.lastError != null) {
+                            Text(
+                                update.lastError.ifBlank { s.updateCheckFailed },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (update.requiresInstallPermission) {
+                            Text(
+                                s.updateInstallPermission,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (update.isUpdateAvailable && update.downloadUrl != null) {
+                            CompactPrimaryButton(
+                                text =
+                                    when {
+                                        update.isDownloading -> s.updateDownloading
+                                        update.isUpdateDownloaded -> s.updateInstall
+                                        else -> s.updateNow
+                                    },
+                                enabled = !update.isDownloading,
+                                loading = update.isDownloading,
                                 compact = true,
+                                squared = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = onStartUpdate,
+                            )
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.error.copy(alpha = 0.25f))
+                        // Danger zone / Reset
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                s.resetLocalDataDescription,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.9f),
+                            )
+                            CompactPrimaryButton(
+                                text = s.resetLocalData,
+                                compact = true,
+                                squared = true,
                                 subtle = true,
+                                danger = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { showResetConfirm = true },
                             )
                         }
                     }
-                    if (update.lastError != null) {
-                        Text(
-                            update.lastError.ifBlank { s.updateCheckFailed },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (update.requiresInstallPermission) {
-                        Text(
-                            s.updateInstallPermission,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (update.isUpdateAvailable && update.downloadUrl != null) {
-                        CompactPrimaryButton(
-                            text =
-                                when {
-                                    update.isDownloading -> s.updateDownloading
-                                    update.isUpdateDownloaded -> s.updateInstall
-                                    else -> s.updateNow
-                                },
-                            enabled = !update.isDownloading,
-                            loading = update.isDownloading,
-                            compact = true,
-                            squared = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = onStartUpdate,
-                        )
-                    }
                 }
-            }
-        }
-        item {
-            PanelCard(
-                title = s.dangerZone,
-                icon = Icons.Default.Warning,
-                accentColor = MaterialTheme.colorScheme.error,
-                borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.45f),
-            ) {
-                Text(
-                    s.resetLocalDataDescription,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.95f),
-                )
-                CompactPrimaryButton(
-                    text = s.resetLocalData,
-                    compact = true,
-                    squared = true,
-                    subtle = true,
-                    danger = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { showResetConfirm = true },
-                )
             }
         }
     }
@@ -904,6 +922,17 @@ private fun GoogleSheetsCard(
 }
 
 @Composable
+private fun ProfileSectionEyebrow(label: String) {
+    Text(
+        text = label.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+    )
+}
+
+@Composable
 private fun FinancialCycleCard(
     s: AppStrings,
     currentMonth: com.samluiz.gyst.domain.model.YearMonth,
@@ -914,6 +943,16 @@ private fun FinancialCycleCard(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var customDayText by remember(cycleConfig.customDay) { mutableStateOf(cycleConfig.customDay.toString()) }
+    val primaryModes =
+        remember {
+            setOf(
+                BudgetCycleMode.CALENDAR_MONTH,
+                BudgetCycleMode.LAST_BUSINESS_DAY,
+                BudgetCycleMode.PENULTIMATE_BUSINESS_DAY,
+                BudgetCycleMode.FIFTH_BUSINESS_DAY,
+            )
+        }
+    var showOtherDays by remember(cycleConfig.mode) { mutableStateOf(cycleConfig.mode !in primaryModes) }
     val parsedDay = customDayText.toIntOrNull()
     val isValidDay = parsedDay != null && parsedDay in 1..31
     val isDirtyDay = isValidDay && (cycleConfig.mode != BudgetCycleMode.CUSTOM_DAY || parsedDay != cycleConfig.customDay)
@@ -953,79 +992,110 @@ private fun FinancialCycleCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            val presets =
+            val primaryPresets =
                 listOf(
                     BudgetCycleMode.CALENDAR_MONTH to c.cycleCalendarMonth,
-                    BudgetCycleMode.PENULTIMATE_BUSINESS_DAY to c.cyclePenultimateBusinessDay,
                     BudgetCycleMode.LAST_BUSINESS_DAY to c.cycleLastBusinessDay,
-                    BudgetCycleMode.LAST_CALENDAR_DAY to c.cycleLastCalendarDay,
+                    BudgetCycleMode.PENULTIMATE_BUSINESS_DAY to c.cyclePenultimateBusinessDay,
                     BudgetCycleMode.FIFTH_BUSINESS_DAY to c.cycleFifthBusinessDay,
-                    BudgetCycleMode.DAY_25_BUSINESS to c.cycleDay25,
-                    BudgetCycleMode.DAY_20_BUSINESS to c.cycleDay20,
-                    BudgetCycleMode.DAY_15_BUSINESS to c.cycleDay15,
-                    BudgetCycleMode.DAY_10_BUSINESS to c.cycleDay10,
-                    BudgetCycleMode.DAY_5_BUSINESS to c.cycleDay5,
-                    BudgetCycleMode.CUSTOM_DAY to c.cycleCustomDay,
                 )
-            presets.forEach { (mode, label) ->
+            primaryPresets.forEach { (mode, label) ->
                 AppToggleChip(
                     selected = cycleConfig.mode == mode,
                     onClick = {
                         focusManager.clearFocus()
                         keyboardController?.hide()
+                        showOtherDays = false
                         val day = parsedDay?.coerceIn(1, 31) ?: cycleConfig.customDay
-                        val confirmation =
-                            if (mode == BudgetCycleMode.CUSTOM_DAY) {
-                                c.cycleCustomDaySavedToast.replace("{day}", day.toString())
-                            } else {
-                                c.cycleSavedToast.replace("{cycle}", label)
-                            }
-                        onSelectCycle(mode, day, confirmation)
+                        onSelectCycle(mode, day, c.cycleSavedToast.replace("{cycle}", label))
                     },
                     text = label,
                 )
             }
+            AppToggleChip(
+                selected = showOtherDays || cycleConfig.mode !in primaryModes,
+                onClick = { showOtherDays = !showOtherDays },
+                text = s.v38.cycleOtherDayTrigger,
+            )
         }
-        AnimatedVisibility(visible = cycleConfig.mode == BudgetCycleMode.CUSTOM_DAY) {
+        AnimatedVisibility(visible = showOtherDays) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = c.cycleCustomDayLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    CompactInput(
-                        value = customDayText,
-                        onValueChange = { customDayText = it.filter(Char::isDigit).take(2) },
-                        label = "",
-                        isError = customDayText.isNotBlank() && !isValidDay,
-                        keyboardType = KeyboardType.Number,
-                        imeAction = ImeAction.Done,
-                        onImeAction = saveCustomDay,
-                        modifier = Modifier.weight(1f),
-                    )
-                    CompactPrimaryButton(
-                        text = s.save,
-                        compact = true,
-                        squared = true,
-                        subtle = !isDirtyDay && isValidDay,
-                        enabled = isValidDay,
-                        onClick = saveCustomDay,
-                    )
+                    val secondaryPresets =
+                        listOf(
+                            BudgetCycleMode.LAST_CALENDAR_DAY to c.cycleLastCalendarDay,
+                            BudgetCycleMode.DAY_25_BUSINESS to c.cycleDay25,
+                            BudgetCycleMode.DAY_20_BUSINESS to c.cycleDay20,
+                            BudgetCycleMode.DAY_15_BUSINESS to c.cycleDay15,
+                            BudgetCycleMode.DAY_10_BUSINESS to c.cycleDay10,
+                            BudgetCycleMode.DAY_5_BUSINESS to c.cycleDay5,
+                            BudgetCycleMode.CUSTOM_DAY to c.cycleCustomDay,
+                        )
+                    secondaryPresets.forEach { (mode, label) ->
+                        AppToggleChip(
+                            selected = cycleConfig.mode == mode,
+                            onClick = {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                val day = parsedDay?.coerceIn(1, 31) ?: cycleConfig.customDay
+                                val confirmation =
+                                    if (mode == BudgetCycleMode.CUSTOM_DAY) {
+                                        c.cycleCustomDaySavedToast.replace("{day}", day.toString())
+                                    } else {
+                                        c.cycleSavedToast.replace("{cycle}", label)
+                                    }
+                                onSelectCycle(mode, day, confirmation)
+                            },
+                            text = label,
+                        )
+                    }
                 }
-                if (customDayText.isNotBlank() && !isValidDay) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Text(
-                        text = c.cycleCustomDayRangeError,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
+                        text = c.cycleCustomDayLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CompactInput(
+                            value = customDayText,
+                            onValueChange = { customDayText = it.filter(Char::isDigit).take(2) },
+                            label = "",
+                            isError = customDayText.isNotBlank() && !isValidDay,
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done,
+                            onImeAction = saveCustomDay,
+                            modifier = Modifier.weight(1f),
+                        )
+                        CompactPrimaryButton(
+                            text = s.save,
+                            compact = true,
+                            squared = true,
+                            subtle = !isDirtyDay && isValidDay,
+                            enabled = isValidDay,
+                            onClick = saveCustomDay,
+                        )
+                    }
+                    if (customDayText.isNotBlank() && !isValidDay) {
+                        Text(
+                            text = c.cycleCustomDayRangeError,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
             }
         }

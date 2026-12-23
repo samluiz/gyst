@@ -1134,33 +1134,56 @@ private fun ExpensesSectionList(
         }
 
         if (activeCategoryIds.size > 1 || selectedCategoryFilter != null || activeCardIds.isNotEmpty() || selectedCardFilter != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                AppToggleChip(
-                    selected = selectedCategoryFilter == null && selectedCardFilter == null,
-                    onClick = {
-                        onSelectCategoryFilter(null)
-                        onSelectCardFilter(null)
-                    },
-                    text = s.ledger.allCategories,
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(end = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    AppToggleChip(
+                        selected = selectedCategoryFilter == null && selectedCardFilter == null,
+                        onClick = {
+                            onSelectCategoryFilter(null)
+                            onSelectCardFilter(null)
+                        },
+                        text = s.ledger.allCategories,
+                    )
+                    creditCards.filter { it.id in activeCardIds || it.id == selectedCardFilter }.forEach { card ->
+                        AppToggleChip(
+                            selected = selectedCardFilter == card.id,
+                            onClick = { onSelectCardFilter(if (selectedCardFilter == card.id) null else card.id) },
+                            text = card.name,
+                        )
+                    }
+                    activeCategoryIds.forEach { categoryId ->
+                        val name = categoryById[categoryId]?.name ?: return@forEach
+                        AppToggleChip(
+                            selected = selectedCategoryFilter == categoryId,
+                            onClick = { onSelectCategoryFilter(if (selectedCategoryFilter == categoryId) null else categoryId) },
+                            text = name,
+                        )
+                    }
+                }
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.CenterEnd)
+                            .width(28.dp)
+                            .height(34.dp)
+                            .background(
+                                brush =
+                                    androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                        colors =
+                                            listOf(
+                                                Color.Transparent,
+                                                MaterialTheme.colorScheme.background,
+                                            ),
+                                    ),
+                            ),
                 )
-                creditCards.filter { it.id in activeCardIds || it.id == selectedCardFilter }.forEach { card ->
-                    AppToggleChip(
-                        selected = selectedCardFilter == card.id,
-                        onClick = { onSelectCardFilter(if (selectedCardFilter == card.id) null else card.id) },
-                        text = card.name,
-                    )
-                }
-                activeCategoryIds.forEach { categoryId ->
-                    val name = categoryById[categoryId]?.name ?: return@forEach
-                    AppToggleChip(
-                        selected = selectedCategoryFilter == categoryId,
-                        onClick = { onSelectCategoryFilter(if (selectedCategoryFilter == categoryId) null else categoryId) },
-                        text = name,
-                    )
-                }
             }
         }
 
@@ -1692,7 +1715,65 @@ private fun InstallmentsSectionList(
 ) {
     val palette = LocalGystPalette.current
     val items = visibleInstallments.take(visibleCount)
+    val totalRemainingDebtCents =
+        remember(visibleInstallments, currentMonth) {
+            visibleInstallments.sumOf { item ->
+                val remainingMonths =
+                    ((item.endYearMonth.year - currentMonth.year) * 12 + (item.endYearMonth.month - currentMonth.month) + 1)
+                        .coerceAtLeast(0)
+                item.monthlyAmountCents * remainingMonths.toLong()
+            }
+        }
+    val nextReliefMilestone =
+        remember(visibleInstallments, currentMonth) {
+            visibleInstallments
+                .map { it.endYearMonth.plusMonths(1) to it.monthlyAmountCents }
+                .filter { (reliefMonth, _) -> reliefMonth > currentMonth }
+                .groupBy({ it.first }, { it.second })
+                .mapValues { it.value.sum() }
+                .minByOrNull { it.key }
+        }
     LazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
+        if (visibleInstallments.isNotEmpty()) {
+            item(key = "installments-summary-header") {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
+                            .border(1.dp, palette.hairline, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text =
+                                s.v38.installmentsRemainingDebt.replace(
+                                    "{amount}",
+                                    formatBrl(totalRemainingDebtCents),
+                                ),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        val reliefText =
+                            nextReliefMilestone?.let { (month, freedCents) ->
+                                s.v38.installmentsNextRelief
+                                    .replace("{month}", formatYearMonthHuman(month, s.languageCode))
+                                    .replace("{amount}", formatBrl(freedCents))
+                            } ?: s.v38.installmentsNoUpcomingRelief
+                        Text(
+                            text = reliefText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (nextReliefMilestone != null) palette.positive else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
         if (items.isEmpty()) {
             item { EmptyListPlaceholder(s.noRecords) }
         } else {
@@ -2206,7 +2287,13 @@ internal fun NextCycleCardBillsPreviewRow(
     val palette = LocalGystPalette.current
     val monthLabel = formatYearMonthHuman(preview.cycleMonth, s.languageCode)
     val title = s.v32.nextCycleBillsPreviewTitle.replace("{month}", monthLabel)
-    val meta = s.v32.nextCycleBillsPreviewMeta.replace("{count}", preview.activeCardsCount.toString())
+    val metaTemplate =
+        if (preview.activeCardsCount == 1) {
+            s.v32.nextCycleBillsPreviewMetaSingular
+        } else {
+            s.v32.nextCycleBillsPreviewMeta
+        }
+    val meta = metaTemplate.replace("{count}", preview.activeCardsCount.toString())
     Row(
         modifier =
             Modifier

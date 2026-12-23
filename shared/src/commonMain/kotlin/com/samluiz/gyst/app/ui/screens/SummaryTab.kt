@@ -1,5 +1,6 @@
 package com.samluiz.gyst.app
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +27,8 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -840,19 +843,35 @@ private fun OpenFinanceCockpitRailCard(
             ofState.items.filter { it.itemId !in representedItemIds }
         }
 
+    var expanded by remember { mutableStateOf(false) }
+
     PanelCard(
         title = of.summaryBannerTitle,
         icon = Icons.Default.AccountBalance,
         headerTrailing = {
             if (ofState.config.isConfigured) {
-                IconCompactButton(
-                    icon = Icons.Default.Sync,
-                    contentDescription = of.syncNow,
-                    compact = true,
-                    subtle = true,
-                    enabled = !ofState.isSyncing && !ofState.isConnecting,
-                    onClick = onSyncNow,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (bankBalances.isNotEmpty()) {
+                        IconCompactButton(
+                            icon = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (expanded) s.v38.bankBalancesHideDetails else s.v38.bankBalancesShowDetails,
+                            compact = true,
+                            subtle = true,
+                            onClick = { expanded = !expanded },
+                        )
+                    }
+                    IconCompactButton(
+                        icon = Icons.Default.Sync,
+                        contentDescription = of.syncNow,
+                        compact = true,
+                        subtle = true,
+                        enabled = !ofState.isSyncing && !ofState.isConnecting,
+                        onClick = onSyncNow,
+                    )
+                }
             } else {
                 CompactPrimaryButton(
                     text = of.summaryBannerSetup,
@@ -865,17 +884,54 @@ private fun OpenFinanceCockpitRailCard(
     ) {
         if (ofState.config.isConfigured) {
             if (bankBalanceCents != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = of.summaryBannerBalance,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = formatBrl(bankBalanceCents),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = if (bankBalanceCents < 0L) palette.negative else palette.positive,
-                    )
+                val countLabel =
+                    if (bankBalances.size == 1) {
+                        s.v38.bankBalancesAccountSingular.replace("{count}", "1")
+                    } else {
+                        s.v38.bankBalancesAccountsPlural.replace("{count}", bankBalances.size.toString())
+                    }
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { expanded = !expanded }
+                            .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = formatBrl(bankBalanceCents),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (bankBalanceCents < 0L) palette.negative else palette.positive,
+                        )
+                        Text(
+                            text = countLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        bankBalances.take(4).forEach { acc ->
+                            BankBrandBadge(
+                                brandId = acc.brandId,
+                                institutionName = acc.displayLabel,
+                                size = 20.dp,
+                            )
+                        }
+                        if (bankBalances.size > 4) {
+                            Text(
+                                text = "+${bankBalances.size - 4}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
                 val positiveAccounts = bankBalances.filter { it.balanceCents > 0L }
                 if (positiveAccounts.size >= 2) {
@@ -883,7 +939,7 @@ private fun OpenFinanceCockpitRailCard(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .height(5.dp)
+                                .height(4.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -903,13 +959,25 @@ private fun OpenFinanceCockpitRailCard(
                         }
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    bankBalances.forEach { account ->
-                        BankAccountBalanceRow(s = s, account = account)
+                AnimatedVisibility(visible = expanded) {
+                    Column(
+                        modifier = Modifier.padding(top = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        bankBalances.forEach { account ->
+                            BankAccountBalanceRow(s = s, account = account)
+                        }
+                        ofState.lastSyncedAtIso?.let { iso ->
+                            Text(
+                                text = "${of.lastSynced}: ${formatInstantHuman(iso, s.languageCode)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
-            if (otherItems.isNotEmpty()) {
+            if (otherItems.isNotEmpty() && expanded) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -918,13 +986,6 @@ private fun OpenFinanceCockpitRailCard(
                         BankHealthPill(s = s, item = item)
                     }
                 }
-            }
-            ofState.lastSyncedAtIso?.let { iso ->
-                Text(
-                    text = "${of.lastSynced}: ${formatInstantHuman(iso, s.languageCode)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         } else {
             Text(
