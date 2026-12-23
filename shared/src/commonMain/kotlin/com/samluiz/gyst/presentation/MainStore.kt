@@ -1102,6 +1102,87 @@ class MainStore(
             }
             is com.samluiz.gyst.domain.service.AdvisorActionProposal.SetVariableBudgetCap ->
                 setVariableBudgetTarget(proposal.monthlyCapCents)
+            is com.samluiz.gyst.domain.service.AdvisorActionProposal.MoveIncomeToCycle -> {
+                val target =
+                    _state.value.incomes.firstOrNull {
+                        it.description.equals(proposal.incomeDescription, ignoreCase = true)
+                    } ?: _state.value.incomes.firstOrNull {
+                        it.description.contains(proposal.incomeDescription, ignoreCase = true)
+                    }
+                if (target != null) {
+                    updateIncomeEntry(
+                        incomeId = target.id,
+                        description = target.description,
+                        amountCents = target.amountCents,
+                        receivedAt = target.receivedAt,
+                        kind = target.kind,
+                        cycleYearMonth = proposal.targetMonth,
+                    )
+                }
+            }
+            is com.samluiz.gyst.domain.service.AdvisorActionProposal.RecategorizeMerchant -> {
+                val categories = _state.value.categories
+                val matchedCatId =
+                    categories.firstOrNull { it.name.equals(proposal.categoryName, ignoreCase = true) }?.id
+                        ?: categories.firstOrNull { it.name.contains(proposal.categoryName, ignoreCase = true) }?.id
+                val normalized = normalizeTransactionText(proposal.merchantKeyword)
+                if (matchedCatId != null && normalized.isNotBlank()) {
+                    scope.launchSafely {
+                        expenseRepository.updateCategoryForNormalizedMerchant(
+                            normalizedMerchant = normalized,
+                            categoryId = matchedCatId,
+                        )
+                        refreshInternal(showSkeleton = false)
+                    }
+                }
+            }
+            is com.samluiz.gyst.domain.service.AdvisorActionProposal.MarkBillPaid -> {
+                val snapshot = _state.value
+                val cardsById = snapshot.creditCards.associateBy { it.id }
+                val matchedCard =
+                    snapshot.creditCards.firstOrNull { it.name.equals(proposal.cardName, ignoreCase = true) }
+                        ?: snapshot.creditCards.firstOrNull { it.name.contains(proposal.cardName, ignoreCase = true) }
+                val dueSchedule =
+                    snapshot.selectedMonthSchedules.firstOrNull { item ->
+                        if (item.status != ScheduleStatus.DUE) return@firstOrNull false
+                        val cardId =
+                            when (item.kind) {
+                                ScheduleKind.SUBSCRIPTION -> snapshot.subscriptions.firstOrNull { it.id == item.refId }?.creditCardId
+                                ScheduleKind.INSTALLMENT -> snapshot.installments.firstOrNull { it.id == item.refId }?.creditCardId
+                                ScheduleKind.PLANNED -> snapshot.plannedExpenses.firstOrNull { it.id == item.refId }?.creditCardId
+                            }
+                        if (matchedCard != null && cardId == matchedCard.id) {
+                            true
+                        } else {
+                            val cardName = cardId?.let { cardsById[it]?.name }.orEmpty()
+                            cardName.contains(proposal.cardName, ignoreCase = true)
+                        }
+                    }
+                if (dueSchedule != null) {
+                    markSchedulePaid(dueSchedule.id)
+                }
+            }
+            is com.samluiz.gyst.domain.service.AdvisorActionProposal.UpdateSubscriptionAmount -> {
+                val matched =
+                    _state.value.subscriptions.firstOrNull {
+                        it.active && it.name.equals(proposal.subscriptionName, ignoreCase = true)
+                    } ?: _state.value.subscriptions.firstOrNull {
+                        it.active && it.name.contains(proposal.subscriptionName, ignoreCase = true)
+                    }
+                if (matched != null) {
+                    updateSubscription(
+                        subscriptionId = matched.id,
+                        name = matched.name,
+                        amountCents = proposal.newAmountCents,
+                        billingDay = matched.billingDay,
+                        categoryId = matched.categoryId,
+                        endYearMonth = matched.endYearMonth,
+                        matchKeyword = matched.matchKeyword,
+                        billingMode = matched.billingMode,
+                        creditCardId = matched.creditCardId,
+                    )
+                }
+            }
         }
     }
 

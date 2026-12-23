@@ -56,6 +56,31 @@ sealed interface AdvisorActionProposal {
         override val key: String,
         val monthlyCapCents: Long,
     ) : AdvisorActionProposal
+
+    data class MoveIncomeToCycle(
+        override val key: String,
+        val incomeDescription: String,
+        val targetMonth: YearMonth,
+    ) : AdvisorActionProposal
+
+    data class RecategorizeMerchant(
+        override val key: String,
+        val merchantKeyword: String,
+        val categoryName: String,
+        val saveRule: Boolean = true,
+    ) : AdvisorActionProposal
+
+    data class MarkBillPaid(
+        override val key: String,
+        val cardName: String,
+        val amountCents: Long? = null,
+    ) : AdvisorActionProposal
+
+    data class UpdateSubscriptionAmount(
+        override val key: String,
+        val subscriptionName: String,
+        val newAmountCents: Long,
+    ) : AdvisorActionProposal
 }
 
 data class ParsedAdvisorMessage(
@@ -192,6 +217,64 @@ private fun parseSingleAction(
             AdvisorActionProposal.SetVariableBudgetCap(
                 key = key,
                 monthlyCapCents = monthlyCapCents,
+            )
+        }
+        "move_income_to_cycle" -> {
+            val description =
+                (obj.str("income_description") ?: obj.str("description") ?: obj.str("name"))
+                    ?.takeIf(String::isNotBlank)
+                    ?: return null
+            val targetMonth = obj.str("target_month")?.let(::parseYearMonthOrNull) ?: return null
+            AdvisorActionProposal.MoveIncomeToCycle(
+                key = key,
+                incomeDescription = description.take(80),
+                targetMonth = targetMonth,
+            )
+        }
+        "recategorize_merchant" -> {
+            val keyword =
+                (obj.str("merchant_keyword") ?: obj.str("merchant"))
+                    ?.takeIf(String::isNotBlank)
+                    ?: return null
+            val categoryName =
+                (obj.str("category_name") ?: obj.str("category"))
+                    ?.takeIf(String::isNotBlank)
+                    ?: return null
+            val saveRule = obj.bool("save_rule") ?: true
+            AdvisorActionProposal.RecategorizeMerchant(
+                key = key,
+                merchantKeyword = keyword.take(80),
+                categoryName = categoryName.take(60),
+                saveRule = saveRule,
+            )
+        }
+        "mark_bill_paid" -> {
+            val cardName =
+                (obj.str("card_name") ?: obj.str("card") ?: obj.str("name"))
+                    ?.takeIf(String::isNotBlank)
+                    ?: return null
+            val amountCents = obj.moneyCents("amount_cents", "amount")
+            if (amountCents != null && amountCents <= 0L) return null
+            AdvisorActionProposal.MarkBillPaid(
+                key = key,
+                cardName = cardName.take(80),
+                amountCents = amountCents,
+            )
+        }
+        "update_subscription_amount" -> {
+            val subscriptionName =
+                (obj.str("subscription_name") ?: obj.str("name"))
+                    ?.takeIf(String::isNotBlank)
+                    ?: return null
+            val newAmountCents =
+                obj.moneyCents("new_amount_cents", "new_amount")
+                    ?: obj.moneyCents("amount_cents", "amount")
+                    ?: return null
+            if (newAmountCents <= 0L) return null
+            AdvisorActionProposal.UpdateSubscriptionAmount(
+                key = key,
+                subscriptionName = subscriptionName.take(80),
+                newAmountCents = newAmountCents,
             )
         }
         else -> null

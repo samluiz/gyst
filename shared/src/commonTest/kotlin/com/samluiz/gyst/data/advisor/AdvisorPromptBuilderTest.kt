@@ -48,6 +48,16 @@ class AdvisorPromptBuilderTest {
         assertContains(enPrompt, "1–2")
         assertContains(enPrompt, "set_variable_budget_cap")
         assertContains(enPrompt, "monthly_cap_cents")
+
+        listOf(
+            "move_income_to_cycle",
+            "recategorize_merchant",
+            "mark_bill_paid",
+            "update_subscription_amount",
+        ).forEach { actionType ->
+            assertContains(ptPrompt, actionType)
+            assertContains(enPrompt, actionType)
+        }
     }
 
     private fun context() =

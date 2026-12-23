@@ -298,6 +298,10 @@ internal fun AdvisorActionProposalCard(
             is AdvisorActionProposal.CreateSavingsGoal -> MaterialTheme.colorScheme.primary
             is AdvisorActionProposal.AddInstallment -> palette.warning
             is AdvisorActionProposal.SetVariableBudgetCap -> MaterialTheme.colorScheme.primary
+            is AdvisorActionProposal.MoveIncomeToCycle -> palette.positive
+            is AdvisorActionProposal.RecategorizeMerchant -> MaterialTheme.colorScheme.primary
+            is AdvisorActionProposal.MarkBillPaid -> palette.positive
+            is AdvisorActionProposal.UpdateSubscriptionAmount -> palette.warning
         }
     val badgeText =
         when (proposal) {
@@ -306,6 +310,10 @@ internal fun AdvisorActionProposalCard(
             is AdvisorActionProposal.CreateSavingsGoal -> s.v38.advisorActionGoalBadge
             is AdvisorActionProposal.AddInstallment -> s.v38.advisorActionInstallmentBadge
             is AdvisorActionProposal.SetVariableBudgetCap -> s.v38.advisorActionVariableCapBadge
+            is AdvisorActionProposal.MoveIncomeToCycle -> s.v38.advisorActionMoveIncomeBadge
+            is AdvisorActionProposal.RecategorizeMerchant -> s.v38.advisorActionRecategorizeBadge
+            is AdvisorActionProposal.MarkBillPaid -> s.v38.advisorActionMarkBillPaidBadge
+            is AdvisorActionProposal.UpdateSubscriptionAmount -> s.v38.advisorActionUpdateSubscriptionBadge
         }
     val title =
         when (proposal) {
@@ -314,6 +322,10 @@ internal fun AdvisorActionProposalCard(
             is AdvisorActionProposal.CreateSavingsGoal -> proposal.name
             is AdvisorActionProposal.AddInstallment -> proposal.name
             is AdvisorActionProposal.SetVariableBudgetCap -> s.v38.advisorActionVariableCapTitle
+            is AdvisorActionProposal.MoveIncomeToCycle -> proposal.incomeDescription
+            is AdvisorActionProposal.RecategorizeMerchant -> proposal.merchantKeyword
+            is AdvisorActionProposal.MarkBillPaid -> proposal.cardName
+            is AdvisorActionProposal.UpdateSubscriptionAmount -> proposal.subscriptionName
         }
     val amountText =
         when (proposal) {
@@ -322,6 +334,10 @@ internal fun AdvisorActionProposalCard(
             is AdvisorActionProposal.CreateSavingsGoal -> formatBrl(proposal.targetCents)
             is AdvisorActionProposal.AddInstallment -> formatBrl(proposal.totalAmountCents)
             is AdvisorActionProposal.SetVariableBudgetCap -> formatBrl(proposal.monthlyCapCents)
+            is AdvisorActionProposal.MoveIncomeToCycle -> formatYearMonthHuman(proposal.targetMonth, s.languageCode)
+            is AdvisorActionProposal.RecategorizeMerchant -> proposal.categoryName
+            is AdvisorActionProposal.MarkBillPaid -> proposal.amountCents?.let(::formatBrl) ?: s.v38.advisorActionMarkBillPaidBadge
+            is AdvisorActionProposal.UpdateSubscriptionAmount -> formatBrl(proposal.newAmountCents)
         }
     val detailText =
         when (proposal) {
@@ -348,6 +364,30 @@ internal fun AdvisorActionProposalCard(
                 "${proposal.totalInstallments}x de ${formatBrl(perMonth)}$cat"
             }
             is AdvisorActionProposal.SetVariableBudgetCap -> s.v38.advisorActionVariableCapDetail
+            is AdvisorActionProposal.MoveIncomeToCycle ->
+                if (s.languageCode.equals("pt", ignoreCase = true)) {
+                    "Alocar receita no ciclo ${formatYearMonthHuman(proposal.targetMonth, s.languageCode)}"
+                } else {
+                    "Assign income to ${formatYearMonthHuman(proposal.targetMonth, s.languageCode)} cycle"
+                }
+            is AdvisorActionProposal.RecategorizeMerchant ->
+                if (s.languageCode.equals("pt", ignoreCase = true)) {
+                    if (proposal.saveRule) "Mover para ${proposal.categoryName} e salvar regra" else "Mover para ${proposal.categoryName}"
+                } else {
+                    if (proposal.saveRule) "Move to ${proposal.categoryName} and save rule" else "Move to ${proposal.categoryName}"
+                }
+            is AdvisorActionProposal.MarkBillPaid ->
+                if (s.languageCode.equals("pt", ignoreCase = true)) {
+                    "Registrar pagamento da fatura ${proposal.cardName}"
+                } else {
+                    "Record payment for ${proposal.cardName} bill"
+                }
+            is AdvisorActionProposal.UpdateSubscriptionAmount ->
+                if (s.languageCode.equals("pt", ignoreCase = true)) {
+                    "Novo valor mensal: ${formatBrl(proposal.newAmountCents)}"
+                } else {
+                    "New monthly amount: ${formatBrl(proposal.newAmountCents)}"
+                }
         }
 
     Column(
