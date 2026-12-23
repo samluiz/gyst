@@ -38,7 +38,8 @@ CREATE TABLE income_entry (
     amount_cents INTEGER NOT NULL CHECK(amount_cents >= 0),
     description TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT 'INCOME' CHECK(kind IN ('INCOME', 'REFUND', 'OTHER')),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    cycle_year_month TEXT
 );
 
 CREATE TABLE expense (
@@ -1539,11 +1540,12 @@ SET received_at = ?,
     amount_cents = ?,
     description = ?,
     kind = ?,
-    created_at = ?
+    created_at = ?,
+    cycle_year_month = ?
 WHERE id = ?;
 
-INSERT OR IGNORE INTO income_entry(id, received_at, amount_cents, description, kind, created_at)
-VALUES (?, ?, ?, ?, ?, ?);
+INSERT OR IGNORE INTO income_entry(id, received_at, amount_cents, description, kind, created_at, cycle_year_month)
+VALUES (?, ?, ?, ?, ?, ?, ?);
 }
 
 deleteIncomeEntry:
@@ -1560,15 +1562,34 @@ SELECT * FROM income_entry
 WHERE received_at >= :fromDate AND received_at <= :toDate
 ORDER BY received_at DESC, created_at DESC;
 
+selectIncomeEntriesByCycle:
+SELECT * FROM income_entry
+WHERE cycle_year_month = :cycleYearMonth
+   OR (cycle_year_month IS NULL AND received_at >= :fromDate AND received_at <= :toDate)
+ORDER BY received_at DESC, created_at DESC;
+
 sumIncomeEntriesByMonth:
 SELECT COALESCE(SUM(amount_cents), 0)
 FROM income_entry
 WHERE received_at >= :fromDate AND received_at <= :toDate;
 
+sumIncomeEntriesByCycle:
+SELECT COALESCE(SUM(amount_cents), 0)
+FROM income_entry
+WHERE cycle_year_month = :cycleYearMonth
+   OR (cycle_year_month IS NULL AND received_at >= :fromDate AND received_at <= :toDate);
+
 sumRecurringIncomeEntriesByMonth:
 SELECT COALESCE(SUM(amount_cents), 0)
 FROM income_entry
 WHERE received_at >= :fromDate AND received_at <= :toDate AND kind != 'REFUND';
+
+sumRecurringIncomeEntriesByCycle:
+SELECT COALESCE(SUM(amount_cents), 0)
+FROM income_entry
+WHERE (cycle_year_month = :cycleYearMonth
+   OR (cycle_year_month IS NULL AND received_at >= :fromDate AND received_at <= :toDate))
+  AND kind != 'REFUND';
 
 upsertCreditCard {
 UPDATE credit_card

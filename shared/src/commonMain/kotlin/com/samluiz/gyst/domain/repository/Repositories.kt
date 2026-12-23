@@ -287,6 +287,44 @@ interface IncomeRepository {
         from: LocalDate,
         to: LocalDate,
     ): Long = byDateRange(from, to).filter { it.kind != IncomeKind.REFUND }.sumOf { it.amountCents }
+
+    /**
+     * Returns all inflows belonging to [yearMonth] under [cycleConfig], respecting explicit
+     * [IncomeEntry.cycleYearMonth] overrides (e.g., an early payday received before cycle rollover).
+     */
+    suspend fun byCycle(
+        yearMonth: YearMonth,
+        cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
+    ): List<IncomeEntry> {
+        val all = listAll()
+        if (all.isNotEmpty()) {
+            return all
+                .filter { it.effectiveCycleMonth(cycleConfig) == yearMonth }
+                .sortedWith(compareByDescending<IncomeEntry> { it.receivedAt }.thenByDescending { it.createdAt })
+        }
+        val (from, to) = FinancialCycle.bounds(yearMonth, cycleConfig)
+        return byDateRange(from, to).filter { it.cycleYearMonth == null || it.cycleYearMonth == yearMonth }
+    }
+
+    suspend fun totalByCycle(
+        yearMonth: YearMonth,
+        cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
+    ): Long {
+        val entries = byCycle(yearMonth, cycleConfig)
+        if (entries.isNotEmpty()) return entries.sumOf { it.amountCents }
+        val (from, to) = FinancialCycle.bounds(yearMonth, cycleConfig)
+        return if (cycleConfig.isCustomCycle) totalByDateRange(from, to) else monthlyTotal(yearMonth)
+    }
+
+    suspend fun recurringTotalByCycle(
+        yearMonth: YearMonth,
+        cycleConfig: FinancialCycleConfig = FinancialCycleConfig(),
+    ): Long {
+        val entries = byCycle(yearMonth, cycleConfig)
+        if (entries.isNotEmpty()) return entries.filter { it.kind != IncomeKind.REFUND }.sumOf { it.amountCents }
+        val (from, to) = FinancialCycle.bounds(yearMonth, cycleConfig)
+        return if (cycleConfig.isCustomCycle) recurringTotalByDateRange(from, to) else recurringMonthlyTotal(yearMonth)
+    }
 }
 
 interface CreditCardRepository {

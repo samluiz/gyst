@@ -1,0 +1,1 @@
+ALTER TABLE income_entry ADD COLUMN cycle_year_month TEXT;

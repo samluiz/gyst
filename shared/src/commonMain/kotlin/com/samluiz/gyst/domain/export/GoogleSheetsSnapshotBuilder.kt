@@ -6,6 +6,7 @@ import com.samluiz.gyst.domain.model.CycleLifecycle
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
+import com.samluiz.gyst.domain.model.effectiveCycleMonth
 import com.samluiz.gyst.domain.model.ForecastMonth
 import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.IncomeKind
@@ -471,7 +472,7 @@ object GoogleSheetsSnapshotBuilder {
                         TransactionSheetRow(
                             sortKey = "${income.receivedAt}|${income.createdAt}",
                             date = income.receivedAt,
-                            yearMonth = FinancialCycle.cycleMonthForDate(income.receivedAt, cycleConfig),
+                            yearMonth = income.effectiveCycleMonth(cycleConfig),
                             type = incomeKindLabel(income.kind, pt),
                             description = income.description,
                             category = "",

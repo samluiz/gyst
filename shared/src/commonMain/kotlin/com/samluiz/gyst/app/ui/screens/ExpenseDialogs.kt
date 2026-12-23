@@ -21,6 +21,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.domain.model.CreditCard
+import com.samluiz.gyst.domain.model.FinancialCycle
+import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.IncomeKind
 import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.RecurrenceType
@@ -83,8 +85,8 @@ internal fun ExpenseDialogs(
     state: MainState,
     dialogs: ExpenseDialogState,
     onAddExpense: (Long, String, String?, Boolean, LocalDate?, PaymentMethod, String?) -> Unit,
-    onAddIncomeEntry: (String, Long, LocalDate, IncomeKind) -> Unit,
-    onUpdateIncomeEntry: (String, String, Long, LocalDate, IncomeKind) -> Unit,
+    onAddIncomeEntry: (String, Long, LocalDate, IncomeKind, YearMonth?) -> Unit,
+    onUpdateIncomeEntry: (String, String, Long, LocalDate, IncomeKind, YearMonth?) -> Unit,
     onAddCreditCard: (String, Int, Int, ((String) -> Unit)?) -> Unit,
     onAddCategory: (String, ((String) -> Unit)?) -> Unit,
     onUpdateCategory: (String, String, ((Boolean) -> Unit)?) -> Unit,
@@ -165,9 +167,11 @@ internal fun ExpenseDialogs(
             initialAmountCents = "",
             initialDate = defaultDate.toString(),
             initialKind = IncomeKind.INCOME,
+            initialCycleYearMonth = null,
+            cycleConfig = state.cycleConfig,
             onDismiss = { dialogs.showAddIncomeDialog = false },
-            onSubmit = { description, amountCents, date, kind ->
-                onAddIncomeEntry(description, amountCents, date, kind)
+            onSubmit = { description, amountCents, date, kind, cycleYm ->
+                onAddIncomeEntry(description, amountCents, date, kind, cycleYm)
                 dialogs.showAddIncomeDialog = false
             },
         )
@@ -184,9 +188,11 @@ internal fun ExpenseDialogs(
                 initialAmountCents = current.amountCents.toString(),
                 initialDate = current.receivedAt.toString(),
                 initialKind = current.kind,
+                initialCycleYearMonth = current.cycleYearMonth,
+                cycleConfig = state.cycleConfig,
                 onDismiss = { dialogs.editingIncomeId = null },
-                onSubmit = { description, amountCents, date, kind ->
-                    onUpdateIncomeEntry(incomeId, description, amountCents, date, kind)
+                onSubmit = { description, amountCents, date, kind, cycleYm ->
+                    onUpdateIncomeEntry(incomeId, description, amountCents, date, kind, cycleYm)
                     dialogs.editingIncomeId = null
                 },
             )
@@ -504,17 +510,21 @@ private fun IncomeFormDialog(
     initialAmountCents: String,
     initialDate: String,
     initialKind: IncomeKind,
+    initialCycleYearMonth: YearMonth?,
+    cycleConfig: FinancialCycleConfig,
     onDismiss: () -> Unit,
-    onSubmit: (String, Long, LocalDate, IncomeKind) -> Unit,
+    onSubmit: (String, Long, LocalDate, IncomeKind, YearMonth?) -> Unit,
 ) {
     var description by remember(initialDescription, initialDate) { mutableStateOf(initialDescription) }
     var amountCentsDigits by remember(initialAmountCents, initialDate) { mutableStateOf(initialAmountCents) }
     var dateText by remember(initialDate) { mutableStateOf(initialDate) }
     var kind by remember(initialKind, initialDate) { mutableStateOf(initialKind) }
+    var selectedCycleYm by remember(initialCycleYearMonth, initialDate) { mutableStateOf(initialCycleYearMonth) }
     var attemptedSave by remember { mutableStateOf(false) }
 
     val amountCents = amountCentsDigits.toLongOrNull() ?: 0L
     val parsedDate = parseIsoLocalDate(dateText)
+    val autoCycleMonth = parsedDate?.let { FinancialCycle.cycleMonthForDate(it, cycleConfig) }
     val descriptionInvalid = description.isBlank()
     val amountInvalid = amountCents <= 0L
     val dateInvalid = parsedDate == null
@@ -562,6 +572,43 @@ private fun IncomeFormDialog(
                 )
             }
         }
+        if (autoCycleMonth != null) {
+            val prevCycle = autoCycleMonth.plusMonths(-1)
+            val nextCycle = autoCycleMonth.plusMonths(1)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = s.ledger.inflowCycleLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val fmtYm = { ym: YearMonth -> "${ym.month.toString().padStart(2, '0')}/${ym.year}" }
+                    AppToggleChip(
+                        selected = selectedCycleYm == null,
+                        onClick = { selectedCycleYm = null },
+                        text = "${s.ledger.inflowCycleAuto} (${fmtYm(autoCycleMonth)})",
+                    )
+                    AppToggleChip(
+                        selected = selectedCycleYm == nextCycle,
+                        onClick = { selectedCycleYm = nextCycle },
+                        text = fmtYm(nextCycle),
+                    )
+                    AppToggleChip(
+                        selected = selectedCycleYm == prevCycle,
+                        onClick = { selectedCycleYm = prevCycle },
+                        text = fmtYm(prevCycle),
+                    )
+                }
+                Text(
+                    text = s.ledger.inflowCycleHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         CompactPrimaryButton(
             submitLabel,
             enabled = canSave,
@@ -571,7 +618,8 @@ private fun IncomeFormDialog(
             onClick = {
                 attemptedSave = true
                 if (!canSave) return@CompactPrimaryButton
-                onSubmit(description.trim(), amountCents, checkNotNull(parsedDate), kind)
+                val effectiveOverride = selectedCycleYm?.takeIf { it != autoCycleMonth }
+                onSubmit(description.trim(), amountCents, checkNotNull(parsedDate), kind, effectiveOverride)
             },
         )
     }

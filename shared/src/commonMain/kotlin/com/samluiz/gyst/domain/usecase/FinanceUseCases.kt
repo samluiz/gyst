@@ -69,27 +69,18 @@ class ComputeMonthlySummaryUseCase(
                 budget?.totalIncomeCents ?: 0L
             }
         val (cycleStart, cycleEnd) = FinancialCycle.bounds(yearMonth, cycleConfig)
-        val cycleIncomes =
-            if (cycleConfig.isCustomCycle) {
-                incomeRepository?.byDateRange(cycleStart, cycleEnd).orEmpty()
-            } else {
-                incomeRepository?.byMonth(yearMonth).orEmpty()
-            }
+        val cycleIncomes = incomeRepository?.byCycle(yearMonth, cycleConfig).orEmpty()
         val loggedIncomeCents =
             if (cycleIncomes.isNotEmpty()) {
                 cycleIncomes.sumOf { it.amountCents }
-            } else if (cycleConfig.isCustomCycle) {
-                incomeRepository?.totalByDateRange(cycleStart, cycleEnd) ?: 0L
             } else {
-                incomeRepository?.monthlyTotal(yearMonth) ?: 0L
+                incomeRepository?.totalByCycle(yearMonth, cycleConfig) ?: 0L
             }
         val loggedRecurringIncomeCents =
             if (cycleIncomes.isNotEmpty()) {
                 cycleIncomes.filter { it.kind != IncomeKind.REFUND }.sumOf { it.amountCents }
-            } else if (cycleConfig.isCustomCycle) {
-                incomeRepository?.recurringTotalByDateRange(cycleStart, cycleEnd) ?: 0L
             } else {
-                incomeRepository?.recurringMonthlyTotal(yearMonth) ?: 0L
+                incomeRepository?.recurringTotalByCycle(yearMonth, cycleConfig) ?: 0L
             }
         val activeLoggedIncomeCents =
             if (includeRefundsAsIncome) loggedIncomeCents else loggedRecurringIncomeCents
@@ -244,29 +235,20 @@ class ComputeCashFlowForecastUseCase(
         val (startFrom, startTo) = FinancialCycle.bounds(start, cycleConfig)
         val today = now().toLocalDateTime(TimeZone.currentSystemDefault()).date
         val todayCycleMonth = FinancialCycle.cycleMonthForDate(today, cycleConfig)
-        val startCycleIncomes =
-            if (cycleConfig.isCustomCycle) {
-                incomeRepository?.byDateRange(startFrom, startTo).orEmpty()
-            } else {
-                incomeRepository?.byMonth(start).orEmpty()
-            }
+        val startCycleIncomes = incomeRepository?.byCycle(start, cycleConfig).orEmpty()
         val startLoggedTotalIncome =
             if (startCycleIncomes.isNotEmpty()) {
                 startCycleIncomes.sumOf { it.amountCents }
-            } else if (cycleConfig.isCustomCycle) {
-                incomeRepository?.totalByDateRange(startFrom, startTo) ?: 0L
             } else {
-                incomeRepository?.monthlyTotal(start) ?: 0L
+                incomeRepository?.totalByCycle(start, cycleConfig) ?: 0L
             }
         // Exclude one-off REFUND entries from carried-forward recurring income so refunds in the
         // current cycle never inflate projected income for the next 11 future months.
         val startLoggedRecurringIncome =
             if (startCycleIncomes.isNotEmpty()) {
                 startCycleIncomes.filter { it.kind != IncomeKind.REFUND }.sumOf { it.amountCents }
-            } else if (cycleConfig.isCustomCycle) {
-                incomeRepository?.recurringTotalByDateRange(startFrom, startTo) ?: 0L
             } else {
-                incomeRepository?.recurringMonthlyTotal(start) ?: 0L
+                incomeRepository?.recurringTotalByCycle(start, cycleConfig) ?: 0L
             }
         var carryIncome =
             if (startPlannedFixedIncome > 0L) {
@@ -302,15 +284,13 @@ class ComputeCashFlowForecastUseCase(
             val cycleIncomes =
                 when {
                     offset == 0 -> startCycleIncomes
-                    cycleConfig.isCustomCycle -> incomeRepository?.byDateRange(ymFrom, ymTo).orEmpty()
-                    else -> incomeRepository?.byMonth(ym).orEmpty()
+                    else -> incomeRepository?.byCycle(ym, cycleConfig).orEmpty()
                 }
             val loggedRecurringIncome =
                 when {
                     offset == 0 -> startLoggedRecurringIncome
                     cycleIncomes.isNotEmpty() -> cycleIncomes.filter { it.kind != IncomeKind.REFUND }.sumOf { it.amountCents }
-                    cycleConfig.isCustomCycle -> incomeRepository?.recurringTotalByDateRange(ymFrom, ymTo) ?: 0L
-                    else -> incomeRepository?.recurringMonthlyTotal(ym) ?: 0L
+                    else -> incomeRepository?.recurringTotalByCycle(ym, cycleConfig) ?: 0L
                 }
             val budgetIncome = budget?.totalIncomeCents ?: 0L
             val applicablePlannedIncomes = activePlannedIncomes.filter { it.appliesToMonth(ym) }

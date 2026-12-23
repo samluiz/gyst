@@ -1537,6 +1537,7 @@ class MainStore(
         amountCents: Long,
         receivedAt: LocalDate,
         kind: IncomeKind = IncomeKind.INCOME,
+        cycleYearMonth: YearMonth? = null,
     ) {
         scope.launchSafely {
             requireNonNegative(amountCents)
@@ -1549,6 +1550,7 @@ class MainStore(
                     description = safeDescription,
                     kind = kind,
                     createdAt = nowProvider(),
+                    cycleYearMonth = cycleYearMonth,
                 ),
             )
             refreshInternal()
@@ -1561,6 +1563,7 @@ class MainStore(
         amountCents: Long,
         receivedAt: LocalDate,
         kind: IncomeKind = IncomeKind.INCOME,
+        cycleYearMonth: YearMonth? = null,
     ) {
         scope.launchSafely {
             requireNonNegative(amountCents)
@@ -1572,6 +1575,7 @@ class MainStore(
                     amountCents = amountCents,
                     description = safeDescription,
                     kind = kind,
+                    cycleYearMonth = cycleYearMonth,
                 ),
             )
             refreshInternal()
@@ -2231,23 +2235,14 @@ class MainStore(
                         null
                     }
                 val baselineIncDeferred =
-                    baselineTrailingMonths.mapIndexed { idx, ym ->
-                        val (s, e) = baselineTrailingBounds[idx]
+                    baselineTrailingMonths.map { ym ->
                         async {
-                            if (cycleConfig.isCustomCycle) {
-                                incomeRepository.recurringTotalByDateRange(s, e)
-                            } else {
-                                incomeRepository.recurringMonthlyTotal(ym)
-                            }
+                            incomeRepository.recurringTotalByCycle(ym, cycleConfig)
                         }
                     }
                 val activeCycleIncDeferred =
                     async {
-                        if (cycleConfig.isCustomCycle) {
-                            incomeRepository.recurringTotalByDateRange(activeCycleStart, activeCycleEnd)
-                        } else {
-                            incomeRepository.recurringMonthlyTotal(activeCycleMonth)
-                        }
+                        incomeRepository.recurringTotalByCycle(activeCycleMonth, cycleConfig)
                     }
                 val activeCycleBudgetDeferred = async { budgetRepository.findByYearMonth(activeCycleMonth)?.totalIncomeCents ?: 0L }
                 val categoriesDeferred = async { profiled("list_categories") { categoryRepository.list() } }
@@ -2476,11 +2471,7 @@ class MainStore(
                 val incomesDeferred =
                     async {
                         profiled("list_incomes") {
-                            if (cycleConfig.isCustomCycle) {
-                                incomeRepository.byDateRange(cycleStart, cycleEnd)
-                            } else {
-                                incomeRepository.byMonth(currentMonth)
-                            }
+                            incomeRepository.byCycle(currentMonth, cycleConfig)
                         }
                     }
                 val creditCardsDeferred =
@@ -2535,12 +2526,7 @@ class MainStore(
         val isActiveCycle = currentMonth == activeCycleMonth
         val (elapsedCycleDays, _) = FinancialCycle.elapsedAndTotalDays(currentMonth, now, cycleConfig)
         val (previousStart, previousEnd) = trailingBounds.first()
-        val previousMonthIncomes =
-            if (cycleConfig.isCustomCycle) {
-                incomeRepository.byDateRange(previousStart, previousEnd)
-            } else {
-                incomeRepository.byMonth(previousMonth)
-            }
+        val previousMonthIncomes = incomeRepository.byCycle(previousMonth, cycleConfig)
         val categoryDrifts =
             FinancialAnalytics.computeCategoryDrift(
                 currentMonthExpenses = currentMonthAllExpenses,

@@ -70,7 +70,11 @@ data class IncomeEntry(
     val description: String,
     val kind: IncomeKind = IncomeKind.INCOME,
     val createdAt: Instant,
+    val cycleYearMonth: YearMonth? = null,
 )
+
+fun IncomeEntry.effectiveCycleMonth(cycleConfig: FinancialCycleConfig): YearMonth =
+    cycleYearMonth ?: FinancialCycle.cycleMonthForDate(receivedAt, cycleConfig)
 
 data class Expense(
     val id: String,

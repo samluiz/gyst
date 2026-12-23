@@ -310,9 +310,13 @@ internal fun MainState.toAdvisorFinancialContext(): com.samluiz.gyst.domain.serv
                 directExpensesCents = cf.directExpensesCents,
             )
         }
+    val settledPlannedExpenseIds =
+        selectedMonthSchedules
+            .filter { it.kind == ScheduleKind.PLANNED && it.status != ScheduleStatus.DUE }
+            .mapTo(mutableSetOf()) { it.refId }
     val plannedExpenseContexts =
         plannedExpenses
-            .filter { it.active }
+            .filter { it.active && it.id !in settledPlannedExpenseIds }
             .sortedByDescending { it.amountCents }
             .take(15)
             .map { item ->

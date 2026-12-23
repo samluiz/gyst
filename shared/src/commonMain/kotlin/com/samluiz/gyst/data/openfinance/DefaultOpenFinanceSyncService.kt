@@ -595,9 +595,11 @@ class DefaultOpenFinanceSyncService(
                     .filter { it.accountId in validAccountIds }
                     .forEach { bill -> mergedBillsById[bill.id] = bill }
                 refreshedBillsByAccountId.values.forEach { bills ->
-                    bills.forEach { bill -> mergedBillsById[bill.id] = bill }
+                    bills.forEach { bill ->
+                        mergedBillsById[bill.id] = mergeCreditBillPreservingPayments(mergedBillsById[bill.id], bill)
+                    }
                 }
-                val effectiveBills = mergedBillsById.values.sortedByDescending { it.dueDate }
+                var effectiveBills = mergedBillsById.values.sortedByDescending { it.dueDate }
                 if (refreshedBillsByAccountId.isNotEmpty() || effectiveBills != current.creditBills) {
                     persistCreditBills(effectiveBills)
                 }
@@ -662,6 +664,16 @@ class DefaultOpenFinanceSyncService(
                 val currentCycleMonth = FinancialCycle.cycleMonthForDate(today, cycleConfig)
                 val accountsById = enabledAccounts.associateBy { it.id }
                 val hasConnectedCredit = enabledAccounts.any { it.type == OpenFinanceAccountType.CREDIT }
+                val enrichedBills =
+                    enrichCreditBillsWithCardPaymentTransactions(
+                        bills = effectiveBills,
+                        transactions = rawTransactions,
+                        hasConnectedCredit = hasConnectedCredit,
+                    )
+                if (enrichedBills != effectiveBills) {
+                    effectiveBills = enrichedBills
+                    persistCreditBills(effectiveBills)
+                }
                 val syncedAt = now()
                 val syncedAtIso = syncedAt.toString()
 
@@ -3229,7 +3241,7 @@ class DefaultOpenFinanceSyncService(
         settingsRepository.setString(KEY_NOTIFIED_EVENT_IDS, json.encodeToString(ids))
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "OpenFinanceSync"
         const val SECRET_SLOT = "open_finance_pluggy_secret"
         const val API_KEY_TTL_SECONDS = 90L * 60L
@@ -3259,6 +3271,97 @@ class DefaultOpenFinanceSyncService(
         const val ACTIVITY_RECENT_LOOKBACK_DAYS = 7
         const val MIN_BALANCE_INCREASE_ALERT_CENTS = 100L
         const val MAX_NOTIFIED_EVENT_IDS = 250
+
+        internal fun mergeCreditBillPreservingPayments(
+            existing: OpenFinanceCreditBill?,
+            incoming: OpenFinanceCreditBill,
+        ): OpenFinanceCreditBill {
+            if (existing == null) return incoming
+            if (incoming.payments.isEmpty() && existing.payments.isNotEmpty()) {
+                return incoming.copy(payments = existing.payments)
+            }
+            if (existing.payments.isEmpty()) return incoming
+            val mergedPayments = incoming.payments.toMutableList()
+            existing.payments.forEach { prev ->
+                val alreadyPresent =
+                    mergedPayments.any { cur ->
+                        kotlin.math.abs(cur.paymentDate.toEpochDays() - prev.paymentDate.toEpochDays()) <= 2 &&
+                            kotlin.math.abs(cur.amountCents - prev.amountCents) <= 100L
+                    }
+                if (!alreadyPresent) {
+                    mergedPayments += prev
+                }
+            }
+            return incoming.copy(payments = mergedPayments.sortedBy { it.paymentDate })
+        }
+
+        internal fun enrichCreditBillsWithCardPaymentTransactions(
+            bills: List<OpenFinanceCreditBill>,
+            transactions: List<OpenFinanceTransaction>,
+            hasConnectedCredit: Boolean,
+        ): List<OpenFinanceCreditBill> {
+            if (bills.isEmpty() || transactions.isEmpty()) return bills
+            val paymentTxsByAccount =
+                transactions
+                    .filter { tx ->
+                        tx.accountType == OpenFinanceAccountType.CREDIT &&
+                            tx.direction == OpenFinanceDirection.CREDIT &&
+                            kotlin.math.abs(tx.amountCents) > 0L &&
+                            OpenFinanceTransactionMapper.isInvoicePaymentNoise(
+                                tx = tx,
+                                isCreditAccount = true,
+                                hasConnectedCreditCard = hasConnectedCredit,
+                            )
+                    }
+                    .groupBy { it.accountId }
+            if (paymentTxsByAccount.isEmpty()) return bills
+
+            val mutableBills = bills.toMutableList()
+            paymentTxsByAccount.forEach { (accountId, paymentTxs) ->
+                val accountIndices = mutableBills.indices.filter { mutableBills[it].accountId == accountId }
+                if (accountIndices.isEmpty()) return@forEach
+                paymentTxs.forEach { tx ->
+                    val amountCents = kotlin.math.abs(tx.amountCents)
+                    val candidates =
+                        accountIndices.filter { idx ->
+                            val bill = mutableBills[idx]
+                            val closing = bill.closingDate ?: bill.dueDate.minus(DatePeriod(days = 7))
+                            val winStart = closing.minus(DatePeriod(days = 10))
+                            val winEnd = bill.dueDate.plus(DatePeriod(days = 10))
+                            tx.date >= winStart && tx.date <= winEnd
+                        }
+                    val bestIdx =
+                        candidates
+                            .sortedWith(
+                                compareBy<Int>(
+                                    { idx ->
+                                        val billAmt = mutableBills[idx].totalAmountCents
+                                        if (billAmt > 0L && kotlin.math.abs(billAmt - amountCents) <= (billAmt * 15L) / 100L) 0 else 1
+                                    },
+                                    { idx -> kotlin.math.abs(mutableBills[idx].dueDate.toEpochDays() - tx.date.toEpochDays()) },
+                                ),
+                            )
+                            .firstOrNull()
+                            ?: return@forEach
+                    val target = mutableBills[bestIdx]
+                    val alreadyRecorded =
+                        target.payments.any { p ->
+                            kotlin.math.abs(p.paymentDate.toEpochDays() - tx.date.toEpochDays()) <= 3 &&
+                                kotlin.math.abs(p.amountCents - amountCents) <= 100L
+                        }
+                    if (!alreadyRecorded) {
+                        val synthetic =
+                            OpenFinanceCreditBillPayment(
+                                paymentDate = tx.date,
+                                amountCents = amountCents,
+                                valueType = "TX_PAYMENT",
+                            )
+                        mutableBills[bestIdx] = target.copy(payments = (target.payments + synthetic).sortedBy { it.paymentDate })
+                    }
+                }
+            }
+            return mutableBills
+        }
     }
 }
 

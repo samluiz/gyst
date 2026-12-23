@@ -4,6 +4,7 @@ import com.samluiz.gyst.domain.export.GoogleSheetsSnapshotBuilder
 import com.samluiz.gyst.domain.model.BudgetCycleMode
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
+import com.samluiz.gyst.domain.model.effectiveCycleMonth
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.openfinance.LedgerMode
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
@@ -140,7 +141,7 @@ class DefaultGoogleSheetsSyncService(
                         add(currentMonth)
                         addAll(budgetRepository.listMonths())
                         expenses.forEach { add(FinancialCycle.cycleMonthForDate(it.occurredAt, cycleConfig)) }
-                        incomes.forEach { add(FinancialCycle.cycleMonthForDate(it.receivedAt, cycleConfig)) }
+                        incomes.forEach { add(it.effectiveCycleMonth(cycleConfig)) }
                     }.sortedByDescending { it.year * 100 + it.month }
 
                 val activeCycleRecurringIncome =
@@ -271,14 +272,7 @@ class DefaultGoogleSheetsSyncService(
     private suspend fun recurringIncomeForCycle(
         yearMonth: YearMonth,
         cycleConfig: FinancialCycleConfig,
-    ): Long {
-        val (start, end) = FinancialCycle.bounds(yearMonth, cycleConfig)
-        return if (cycleConfig.isCustomCycle) {
-            incomeRepository.recurringTotalByDateRange(start, end)
-        } else {
-            incomeRepository.recurringMonthlyTotal(yearMonth)
-        }
-    }
+    ): Long = incomeRepository.recurringTotalByCycle(yearMonth, cycleConfig)
 
     private companion object {
         const val TAG = "GoogleSheetsSync"
