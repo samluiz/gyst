@@ -5,6 +5,8 @@ import kotlinx.datetime.LocalDate
 
 enum class StatementFormat { CSV, OFX }
 
+enum class CsvMigrationFormat { GENERIC, MOBILLS, ORGANIZZE, NUBANK, INTER }
+
 enum class StatementRowKind { EXPENSE, INCOME, REFUND }
 
 data class ParsedStatementRow(
@@ -16,12 +18,14 @@ data class ParsedStatementRow(
     val paymentMethod: PaymentMethod,
     val externalId: String? = null,
     val isCreditCardStatement: Boolean = false,
+    val categoryHint: String? = null,
 )
 
 data class StatementParseResult(
     val format: StatementFormat,
     val rows: List<ParsedStatementRow>,
     val skippedLines: Int = 0,
+    val detectedSource: CsvMigrationFormat = CsvMigrationFormat.GENERIC,
 )
 
 data class StatementFilePayload(

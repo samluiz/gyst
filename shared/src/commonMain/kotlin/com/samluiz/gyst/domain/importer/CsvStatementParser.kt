@@ -6,10 +6,24 @@ import kotlinx.datetime.LocalDate
 import kotlin.math.abs
 
 /**
- * Offline CSV bank & credit-card statement parser supporting common Brazilian bank formats
- * (Nubank, Inter, Itaú, C6, BTG, Bradesco, Santander) as well as generic CSV files.
+ * Offline CSV bank & credit-card statement parser supporting common Brazilian bank & app exports
+ * (Mobills, Organizze, Nubank, Banco Inter, Itaú, C6, BTG, Bradesco, Santander) as well as generic CSV files.
  */
 class CsvStatementParser {
+    fun detectSource(
+        content: String,
+        fileName: String = "",
+    ): CsvMigrationFormat {
+        val stripped = content.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
+        val rawLines = stripped.lines().filter { it.isNotBlank() }
+        if (rawLines.isEmpty()) return CsvMigrationFormat.GENERIC
+        val delimiter = detectDelimiter(rawLines.take(10))
+        val parsedLines = rawLines.take(10).map { parseCsvLine(it, delimiter) }
+        val headerIndex = findHeaderRowIndex(parsedLines)
+        val header = if (headerIndex >= 0) parsedLines[headerIndex] else emptyList()
+        return detectMigrationFormat(header, fileName)
+    }
+
     fun parse(
         content: String,
         fileName: String = "",
@@ -24,6 +38,7 @@ class CsvStatementParser {
         val parsedLines = rawLines.map { parseCsvLine(it, delimiter) }
         val headerIndex = findHeaderRowIndex(parsedLines)
         val header = if (headerIndex >= 0) parsedLines[headerIndex] else emptyList()
+        val detectedSource = detectMigrationFormat(header, fileName)
         val mapping =
             if (headerIndex >= 0) {
                 resolveColumns(header)
@@ -47,6 +62,7 @@ class CsvStatementParser {
             format = StatementFormat.CSV,
             rows = rows,
             skippedLines = skipped,
+            detectedSource = detectedSource,
         )
     }
 
@@ -64,6 +80,9 @@ class CsvStatementParser {
                 ?.replace(whitespace, " ")
                 ?.take(120)
                 ?.takeIf(String::isNotEmpty)
+                ?: mapping.fallbackDescriptionIndex
+                    ?.let { cols.getOrNull(it)?.trim()?.replace(whitespace, " ")?.take(120) }
+                    ?.takeIf(String::isNotEmpty)
                 ?: return null
 
         val signedCents = resolveSignedAmount(cols, mapping) ?: return null
@@ -82,6 +101,7 @@ class CsvStatementParser {
         val amountCents = kotlin.math.abs(signedCents)
         val paymentMethod = inferStatementPaymentMethod(description, isCreditCard)
         val externalId = mapping.externalIdIndex?.let { cols.getOrNull(it)?.trim()?.takeIf(String::isNotEmpty) }
+        val categoryHint = mapping.categoryIndex?.let { cols.getOrNull(it)?.trim()?.takeIf(String::isNotEmpty) }
         val rowKey = externalId ?: "$index|$date|$amountCents|$description"
         val rowId = "csv-${sha256(rowKey.encodeToByteArray()).take(16)}"
 
@@ -94,6 +114,7 @@ class CsvStatementParser {
             paymentMethod = paymentMethod,
             externalId = externalId,
             isCreditCardStatement = isCreditCard,
+            categoryHint = categoryHint,
         )
     }
 
@@ -124,10 +145,43 @@ class CsvStatementParser {
         var semicolons = 0
         var commas = 0
         sampleLines.forEach { line ->
-            semicolons += line.count { it == ';' }
-            commas += line.count { it == ',' }
+            var inQuotes = false
+            line.forEach { ch ->
+                when {
+                    ch == '"' -> inQuotes = !inQuotes
+                    !inQuotes && ch == ';' -> semicolons++
+                    !inQuotes && ch == ',' -> commas++
+                }
+            }
         }
-        return if (semicolons > commas) ';' else ','
+        return if (semicolons > 0 && semicolons >= commas) ';' else ','
+    }
+
+    private fun detectMigrationFormat(
+        header: List<String>,
+        fileName: String,
+    ): CsvMigrationFormat {
+        val normalized = header.map(::normalizeHeader).toSet()
+        val lowerName = fileName.lowercase()
+        val hasCategory = normalized.any { it in CATEGORY_HEADERS }
+        val hasAccount = normalized.any { it in ACCOUNT_HEADERS }
+        val hasStatus = normalized.any { it in STATUS_HEADERS }
+        val hasId = normalized.any { it in ID_HEADERS }
+        val hasTitle = "title" in normalized || "titulo" in normalized
+        val hasInterDate = "data lancamento" in normalized
+        val hasHistorico = "historico" in normalized
+
+        return when {
+            lowerName.contains("mobills") || (hasCategory && hasAccount && !hasStatus) ->
+                CsvMigrationFormat.MOBILLS
+            lowerName.contains("organizze") || (hasCategory && hasStatus) ->
+                CsvMigrationFormat.ORGANIZZE
+            lowerName.contains("nubank") || lowerName.startsWith("nu_") || hasId || (hasTitle && !hasCategory) ->
+                CsvMigrationFormat.NUBANK
+            lowerName.contains("inter") || (hasInterDate && hasHistorico) ->
+                CsvMigrationFormat.INTER
+            else -> CsvMigrationFormat.GENERIC
+        }
     }
 
     private fun findHeaderRowIndex(lines: List<List<String>>): Int {
@@ -144,14 +198,23 @@ class CsvStatementParser {
     private fun resolveColumns(header: List<String>): CsvColumnMapping {
         val normalized = header.map(::normalizeHeader)
         val dateIdx = normalized.indexOfFirst { it in DATE_HEADERS }.takeIf { it >= 0 } ?: 0
+        val explicitDescIdx = normalized.indexOfFirst { it == "descricao" || it == "description" }.takeIf { it >= 0 }
         val descIdx =
-            normalized.indexOfFirst { it in DESCRIPTION_HEADERS }.takeIf { it >= 0 }
+            explicitDescIdx
+                ?: normalized.indexOfFirst { it in DESCRIPTION_HEADERS }.takeIf { it >= 0 }
                 ?: normalized.indices.firstOrNull { it != dateIdx } ?: 1
+        val fallbackDescIdx =
+            if (explicitDescIdx != null) {
+                normalized.indexOfFirst { it == "historico" || it == "memo" }.takeIf { it >= 0 && it != descIdx }
+            } else {
+                null
+            }
         val amountIdx = normalized.indexOfFirst { it in AMOUNT_HEADERS }.takeIf { it >= 0 }
         val debitIdx = normalized.indexOfFirst { it in DEBIT_HEADERS }.takeIf { it >= 0 }
         val creditIdx = normalized.indexOfFirst { it in CREDIT_HEADERS }.takeIf { it >= 0 }
         val typeIdx = normalized.indexOfFirst { it in TYPE_HEADERS }.takeIf { it >= 0 }
         val idIdx = normalized.indexOfFirst { it in ID_HEADERS }.takeIf { it >= 0 }
+        val categoryIdx = normalized.indexOfFirst { it in CATEGORY_HEADERS }.takeIf { it >= 0 }
         val resolvedAmountIdx =
             if (amountIdx != null || debitIdx != null || creditIdx != null) {
                 amountIdx
@@ -161,11 +224,13 @@ class CsvStatementParser {
         return CsvColumnMapping(
             dateIndex = dateIdx,
             descriptionIndex = descIdx,
+            fallbackDescriptionIndex = fallbackDescIdx,
             amountIndex = resolvedAmountIdx,
             debitIndex = debitIdx,
             creditIndex = creditIdx,
             typeIndex = typeIdx,
             externalIdIndex = idIdx,
+            categoryIndex = categoryIdx,
         )
     }
 
@@ -260,11 +325,13 @@ class CsvStatementParser {
     private data class CsvColumnMapping(
         val dateIndex: Int,
         val descriptionIndex: Int,
+        val fallbackDescriptionIndex: Int? = null,
         val amountIndex: Int? = null,
         val debitIndex: Int? = null,
         val creditIndex: Int? = null,
         val typeIndex: Int? = null,
         val externalIdIndex: Int? = null,
+        val categoryIndex: Int? = null,
     )
 
     private companion object {
@@ -311,5 +378,8 @@ class CsvStatementParser {
         val CREDIT_HEADERS = setOf("credito", "credit", "entrada", "receita")
         val TYPE_HEADERS = setOf("tipo", "type", "natureza", "dc")
         val ID_HEADERS = setOf("identificador", "id", "fitid", "codigo")
+        val CATEGORY_HEADERS = setOf("categoria", "category", "cat")
+        val ACCOUNT_HEADERS = setOf("conta", "account", "carteira")
+        val STATUS_HEADERS = setOf("situacao", "status")
     }
 }

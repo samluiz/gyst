@@ -7,6 +7,7 @@ import com.samluiz.gyst.domain.importer.ParsedStatementRow
 import com.samluiz.gyst.domain.importer.StatementFilePickResult
 import com.samluiz.gyst.domain.importer.StatementFilePickerService
 import com.samluiz.gyst.domain.importer.StatementRowKind
+import com.samluiz.gyst.domain.model.Category
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.IncomeKind
@@ -104,7 +105,9 @@ class DefaultStatementImportService(
                 val duplicate = isDuplicateRow(row, existingExpenses, existingIncomes)
                 val categoryId =
                     if (row.kind == StatementRowKind.EXPENSE) {
-                        matcher.matchCategoryId(description = row.description) ?: fallbackCategoryId
+                        matchCategoryFromHint(row.categoryHint, categories)
+                            ?: matcher.matchCategoryId(description = row.description)
+                            ?: fallbackCategoryId
                     } else {
                         null
                     }
@@ -301,6 +304,18 @@ class DefaultStatementImportService(
         if (!row.isCreditCardStatement || row.kind == StatementRowKind.EXPENSE) return false
         val normalized = normalizeTransactionText(row.description)
         return normalized.contains("pagamento recebido") || normalized.contains("pagamento de fatura")
+    }
+
+    private fun matchCategoryFromHint(
+        hint: String?,
+        categories: List<Category>,
+    ): String? {
+        val normalizedHint = hint?.let(::normalizeTransactionText)?.takeIf(String::isNotBlank) ?: return null
+        return categories.firstOrNull { normalizeTransactionText(it.name) == normalizedHint }?.id
+            ?: categories.firstOrNull { cat ->
+                val normCat = normalizeTransactionText(cat.name)
+                normCat.length >= 3 && (normalizedHint.contains(normCat) || normCat.contains(normalizedHint))
+            }?.id
     }
 
     private fun daysApart(
