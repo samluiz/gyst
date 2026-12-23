@@ -45,6 +45,7 @@ data class AppNavigationState(
     val planningSection: PlanningSection = PlanningSection.FUTURE,
     val destination: AppDestination? = null,
     val pendingTransactionDetail: PendingTransactionDetail? = null,
+    val pendingQuickAdd: Boolean = false,
 )
 
 class AppNavigator {
@@ -71,6 +72,20 @@ class AppNavigator {
                 destination = null,
             )
         }
+    }
+
+    fun openQuickAdd() {
+        mutableState.update { current ->
+            current.copy(
+                selectedTab = MainTab.EXPENSES,
+                destination = null,
+                pendingQuickAdd = true,
+            )
+        }
+    }
+
+    fun consumePendingQuickAdd() {
+        mutableState.update { current -> current.copy(pendingQuickAdd = false) }
     }
 
     fun navigate(destination: AppDestination) {

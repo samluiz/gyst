@@ -30,4 +30,17 @@
     <string name="open_finance_notif_balance_up_body">+%1$s • Current balance: %2$s</string>
     <string name="open_finance_notif_batch_title">%1$d new Open Finance updates</string>
     <string name="open_finance_notif_batch_more">+%1$d more</string>
+    <string name="widget_brand_badge">GYST</string>
+    <string name="widget_daily_budget_name">Free per day</string>
+    <string name="widget_daily_budget_description">Shows your daily safe-to-spend balance, cycle progress, and next pending bill.</string>
+    <string name="widget_daily_safe_spend_label">Free per day</string>
+    <string name="widget_empty_value">R$ --</string>
+    <string name="widget_no_pending_bills">No pending bills</string>
+    <string name="widget_next_due_format">Next bill: %1$s • %2$s (%3$s)</string>
+    <string name="widget_open_to_sync">Open Gyst to load your cycle</string>
+    <string name="shortcut_new_expense_short">New expense</string>
+    <string name="shortcut_new_expense_long">Quick-add a new expense</string>
+    <string name="shortcut_advisor_short">AI Advisor</string>
+    <string name="shortcut_advisor_long">Open the AI financial advisor</string>
+    <string name="tile_quick_add_label">New expense</string>
 </resources>

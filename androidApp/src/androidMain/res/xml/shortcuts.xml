@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_add"
+        android:shortcutId="quick_add_expense"
+        android:shortcutLongLabel="@string/shortcut_new_expense_long"
+        android:shortcutShortLabel="@string/shortcut_new_expense_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.samluiz.gyst.android.MainActivity"
+            android:targetPackage="com.samluiz.gyst">
+            <extra
+                android:name="com.samluiz.gyst.extra.OPEN_QUICK_ADD"
+                android:value="true" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_advisor"
+        android:shortcutId="open_ai_advisor"
+        android:shortcutLongLabel="@string/shortcut_advisor_long"
+        android:shortcutShortLabel="@string/shortcut_advisor_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.samluiz.gyst.android.MainActivity"
+            android:targetPackage="com.samluiz.gyst">
+            <extra
+                android:name="com.samluiz.gyst.extra.OPEN_ADVISOR"
+                android:value="true" />
+        </intent>
+    </shortcut>
+</shortcuts>

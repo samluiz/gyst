@@ -11,6 +11,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.samluiz.gyst.android.widget.GystWidgetSnapshotStore
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.repository.SettingsRepository
 import com.samluiz.gyst.domain.service.GoogleSheetsSyncService
@@ -62,6 +63,7 @@ class OpenFinanceSyncWorker(
                     }
                 }
             }
+            runCatching { GystWidgetSnapshotStore.refreshFromKoin(applicationContext, koin) }
             Result.success()
         } catch (error: Throwable) {
             AppLogger.e(TAG, "Background Open Finance sync failed (${error::class.simpleName})")
