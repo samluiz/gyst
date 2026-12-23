@@ -1,5 +1,6 @@
 package com.samluiz.gyst.domain.service
 
+import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
 import com.samluiz.gyst.domain.model.MonthlySummary
 import com.samluiz.gyst.domain.model.PaymentScheduleItem
@@ -41,6 +42,8 @@ data class FinancialReminderEvaluationInput(
     val plannedIncomes: List<PlannedIncome> = emptyList(),
     val freedThisCycleCents: Long = 0L,
     val endedInstallmentsCount: Int = 0,
+    val subscriptions: List<Subscription> = emptyList(),
+    val recentExpenses: List<Expense> = emptyList(),
 )
 
 object FinancialReminderEvaluator {
@@ -74,9 +77,59 @@ object FinancialReminderEvaluator {
         if (prefs.plannedIncomeRemindersEnabled && canSendScheduled) {
             candidates += evaluatePlannedIncomes(input, isPt)
         }
+        if (prefs.paceAlertsEnabled && input.recentExpenses.isNotEmpty()) {
+            val allSubs = input.subscriptions.ifEmpty { input.subscriptionsById.values.toList() }
+            if (allSubs.isNotEmpty()) {
+                candidates += evaluatePriceHikes(allSubs, input.recentExpenses, isPt)
+            }
+            candidates += evaluateDuplicateCharges(input.recentExpenses, isPt)
+        }
 
         return candidates.filterNot { it.dedupKey in input.alreadySentKeys }
     }
+
+    fun evaluatePriceHikes(
+        subscriptions: List<Subscription>,
+        expenses: List<Expense>,
+        isPt: Boolean = true,
+    ): List<FinancialNotificationCandidate> =
+        FinancialAnalytics.detectSubscriptionPriceHikes(subscriptions, expenses).map { alert ->
+            val prev = formatBrlSimple(alert.previousCents)
+            val curr = formatBrlSimple(alert.currentCents)
+            val delta = formatBrlSimple(alert.deltaCents)
+            FinancialNotificationCandidate(
+                dedupKey = "hike:${alert.subscriptionId}:${alert.expenseDate}:${alert.currentCents}",
+                category = FinancialNotificationCategory.SUBSCRIPTION_PRICE_HIKE,
+                title = if (isPt) "Possível reajuste: ${alert.subscriptionName}" else "Price hike: ${alert.subscriptionName}",
+                body =
+                    if (isPt) {
+                        "Subiu de $prev para $curr (+$delta / +${alert.deltaPercent}%)."
+                    } else {
+                        "Increased from $prev to $curr (+$delta / +${alert.deltaPercent}%)."
+                    },
+                targetTab = "PLANNING",
+            )
+        }
+
+    fun evaluateDuplicateCharges(
+        expenses: List<Expense>,
+        isPt: Boolean = true,
+    ): List<FinancialNotificationCandidate> =
+        FinancialAnalytics.detectDuplicateCharges(expenses).map { alert ->
+            val amount = formatBrlSimple(alert.amountCents)
+            FinancialNotificationCandidate(
+                dedupKey = "dup:${alert.expenseIdA}:${alert.expenseIdB}",
+                category = FinancialNotificationCategory.DUPLICATE_CHARGE,
+                title = if (isPt) "Possível cobrança duplicada" else "Possible duplicate charge",
+                body =
+                    if (isPt) {
+                        "${alert.description} ($amount) apareceu 2x em ${alert.daysApart} dia(s)."
+                    } else {
+                        "${alert.description} ($amount) appeared twice within ${alert.daysApart} day(s)."
+                    },
+                targetTab = "EXPENSES",
+            )
+        }
 
     private fun evaluateDueReminders(
         input: FinancialReminderEvaluationInput,

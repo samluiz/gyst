@@ -352,3 +352,23 @@ interface SavingsRepository {
 
     suspend fun deleteGoal(id: String)
 }
+
+interface MerchantRuleRepository {
+    suspend fun list(): List<MerchantRule>
+
+    suspend fun listActive(): List<MerchantRule>
+
+    suspend fun upsert(rule: MerchantRule)
+
+    suspend fun delete(id: String)
+}
+
+interface NetWorthSnapshotRepository {
+    suspend fun list(): List<NetWorthSnapshot>
+
+    suspend fun getByYearMonth(yearMonth: YearMonth): NetWorthSnapshot?
+
+    suspend fun upsert(snapshot: NetWorthSnapshot)
+
+    suspend fun delete(yearMonth: YearMonth)
+}

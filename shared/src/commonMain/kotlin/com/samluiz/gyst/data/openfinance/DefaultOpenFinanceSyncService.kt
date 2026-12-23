@@ -55,6 +55,7 @@ import com.samluiz.gyst.domain.repository.CreditCardRepository
 import com.samluiz.gyst.domain.repository.ExpenseRepository
 import com.samluiz.gyst.domain.repository.IncomeRepository
 import com.samluiz.gyst.domain.repository.InstallmentRepository
+import com.samluiz.gyst.domain.repository.MerchantRuleRepository
 import com.samluiz.gyst.domain.repository.PlannedExpenseRepository
 import com.samluiz.gyst.domain.repository.SavingsRepository
 import com.samluiz.gyst.domain.repository.ScheduleRepository
@@ -103,6 +104,7 @@ class DefaultOpenFinanceSyncService(
     private val installmentRepository: InstallmentRepository? = null,
     private val plannedExpenseRepository: PlannedExpenseRepository? = null,
     private val savingsRepository: SavingsRepository? = null,
+    private val merchantRuleRepository: MerchantRuleRepository? = null,
     private val createInstallmentPlanUseCase: CreateInstallmentPlanUseCase? = null,
     private val upsertSubscriptionUseCase: UpsertSubscriptionUseCase? = null,
     private val activityNotifier: OpenFinanceActivityNotifier = NoOpOpenFinanceActivityNotifier,
@@ -784,7 +786,7 @@ class DefaultOpenFinanceSyncService(
                         existingPlanMetadata = existingPlanMetadata,
                     )
                 val reviewItems =
-                    OpenFinanceTransactionMapper.buildReviewItems(
+                    buildReviewItemsWithRules(
                         transactions = rawTransactions,
                         accountsById = accountsById,
                         alreadyImportedExternalIds = alreadyImported,
@@ -2583,6 +2585,42 @@ class DefaultOpenFinanceSyncService(
         cachedApiKeyExpiresAtEpochSeconds = currentNow + API_KEY_TTL_SECONDS
         return fresh
     }
+
+    private suspend fun buildReviewItemsWithRules(
+        transactions: List<OpenFinanceTransaction>,
+        accountsById: Map<String, OpenFinanceAccount>,
+        alreadyImportedExternalIds: Set<String>,
+        existingExpenses: List<Expense>,
+        existingIncomes: List<IncomeEntry>,
+        categories: List<Category>,
+        hasConnectedCreditCard: Boolean,
+        dueScheduleItems: List<com.samluiz.gyst.domain.model.PaymentScheduleItem>,
+        commitmentNamesByRefId: Map<String, String>,
+        today: LocalDate,
+        cycleConfig: FinancialCycleConfig,
+        creditBills: List<OpenFinanceCreditBill>,
+        alreadyImportedTargetIds: Set<String>,
+        existingInstallments: List<InstallmentPlan>,
+        existingPlanMetadata: Map<String, OpenFinanceEntityMetadata>,
+    ): List<OpenFinanceReviewItem> =
+        OpenFinanceTransactionMapper.buildReviewItems(
+            transactions = transactions,
+            accountsById = accountsById,
+            alreadyImportedExternalIds = alreadyImportedExternalIds,
+            existingExpenses = existingExpenses,
+            existingIncomes = existingIncomes,
+            categories = categories,
+            hasConnectedCreditCard = hasConnectedCreditCard,
+            dueScheduleItems = dueScheduleItems,
+            commitmentNamesByRefId = commitmentNamesByRefId,
+            today = today,
+            cycleConfig = cycleConfig,
+            creditBills = creditBills,
+            alreadyImportedTargetIds = alreadyImportedTargetIds,
+            existingInstallments = existingInstallments,
+            existingPlanMetadata = existingPlanMetadata,
+            merchantRules = merchantRuleRepository?.listActive().orEmpty(),
+        )
 
     private fun computeLookbackStartDate(
         today: LocalDate,

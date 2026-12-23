@@ -25,6 +25,7 @@ class SqlSavingsRepository(
                     externalId = row.external_id,
                     linkedGoalId = row.linked_goal_id,
                     note = row.note,
+                    ownerLabel = row.owner_label,
                     updatedAt = Instant.parse(row.updated_at),
                     active = row.active == 1L,
                 )
@@ -42,6 +43,7 @@ class SqlSavingsRepository(
                 external_id = reserve.externalId,
                 linked_goal_id = reserve.linkedGoalId,
                 note = reserve.note,
+                owner_label = reserve.ownerLabel?.trim()?.takeIf(String::isNotBlank),
                 updated_at = reserve.updatedAt.toString(),
                 active = if (reserve.active) 1L else 0L,
                 id = reserve.id,
@@ -54,6 +56,7 @@ class SqlSavingsRepository(
                 external_id_ = reserve.externalId,
                 linked_goal_id_ = reserve.linkedGoalId,
                 note_ = reserve.note,
+                owner_label_ = reserve.ownerLabel?.trim()?.takeIf(String::isNotBlank),
                 updated_at_ = reserve.updatedAt.toString(),
                 active_ = if (reserve.active) 1L else 0L,
             )
@@ -79,6 +82,7 @@ class SqlSavingsRepository(
                     externalId = row.external_id,
                     linkedGoalId = row.linked_goal_id,
                     note = row.note,
+                    ownerLabel = row.owner_label,
                     updatedAt = Instant.parse(row.updated_at),
                     active = row.active == 1L,
                 )
