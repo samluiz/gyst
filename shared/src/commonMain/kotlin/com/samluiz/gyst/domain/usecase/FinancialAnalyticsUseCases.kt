@@ -1408,10 +1408,25 @@ object FinancialAnalytics {
                 } else {
                     matchedBill?.payments.orEmpty()
                 }
-            val paidInWindowCents = windowPayments.sumOf { it.amountCents }
+            // Deduplicate payments across bills (e.g. when a bank attaches an early payment to the prior
+            // bill while a synthetic TX_PAYMENT also exists on the matched bill with the same date/amount).
+            val dedupedWindowPayments =
+                buildList<com.samluiz.gyst.domain.openfinance.OpenFinanceCreditBillPayment> {
+                    windowPayments
+                        .sortedBy { if (it.valueType.equals("TX_PAYMENT", ignoreCase = true)) 1 else 0 }
+                        .forEach { candidate ->
+                            val duplicate =
+                                any { kept ->
+                                    abs(kept.paymentDate.toEpochDays() - candidate.paymentDate.toEpochDays()) <= 3 &&
+                                        abs(kept.amountCents - candidate.amountCents) <= 100L
+                                }
+                            if (!duplicate) add(candidate)
+                        }
+                }
+            val paidInWindowCents = dedupedWindowPayments.sumOf { it.amountCents }
             val hasFullPayment =
                 matchedBill?.hasFullPaymentFlag == true ||
-                    windowPayments.any { it.valueType.equals("FULL_PAYMENT", ignoreCase = true) }
+                    dedupedWindowPayments.any { it.valueType.equals("FULL_PAYMENT", ignoreCase = true) }
 
             val referenceAmount = openBillAmount ?: cycleSpend
             val isClosed = billClosingDate != null && billClosingDate < today

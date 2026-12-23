@@ -3345,9 +3345,11 @@ class DefaultOpenFinanceSyncService(
                             ?: return@forEach
                     val target = mutableBills[bestIdx]
                     val alreadyRecorded =
-                        target.payments.any { p ->
-                            kotlin.math.abs(p.paymentDate.toEpochDays() - tx.date.toEpochDays()) <= 3 &&
-                                kotlin.math.abs(p.amountCents - amountCents) <= 100L
+                        accountIndices.any { idx ->
+                            mutableBills[idx].payments.any { p ->
+                                kotlin.math.abs(p.paymentDate.toEpochDays() - tx.date.toEpochDays()) <= 3 &&
+                                    kotlin.math.abs(p.amountCents - amountCents) <= 100L
+                            }
                         }
                     if (!alreadyRecorded) {
                         val synthetic =
