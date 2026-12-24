@@ -7,11 +7,26 @@ import kotlinx.coroutines.flow.asStateFlow
 enum class SyncPolicy {
     NEWEST_WINS,
     OVERWRITE_LOCAL,
+    THREE_WAY_SAFE,
 }
 
 enum class SyncSource {
     LOCAL_TO_CLOUD,
     CLOUD_TO_LOCAL,
+}
+
+enum class SyncConflictResolution {
+    KEEP_LOCAL,
+    USE_CLOUD,
+}
+
+enum class SyncOutcome {
+    PUSHED,
+    PULLED,
+    UP_TO_DATE,
+    CONFLICT_PENDING,
+    SKIPPED,
+    FAILED,
 }
 
 enum class GoogleSyncErrorCode {
@@ -42,11 +57,14 @@ data class GoogleSyncState(
     val accountPhotoUrl: String? = null,
     val isAuthInProgress: Boolean = false,
     val isSyncing: Boolean = false,
+    val autoSyncEnabled: Boolean = true,
     val lastSyncAtIso: String? = null,
     val lastCloudBackupAtIso: String? = null,
     val lastSyncSource: SyncSource? = null,
-    val lastSyncPolicy: SyncPolicy = SyncPolicy.NEWEST_WINS,
+    val lastSyncPolicy: SyncPolicy = SyncPolicy.THREE_WAY_SAFE,
     val hadSyncConflict: Boolean = false,
+    val pendingConflict: Boolean = false,
+    val pendingConflictRemoteModifiedAtIso: String? = null,
     val statusMessage: String? = null,
     val lastErrorCode: GoogleSyncErrorCode? = null,
     val lastError: String? = null,
@@ -62,6 +80,12 @@ interface GoogleAuthSyncService {
     suspend fun signOut()
 
     suspend fun syncNow()
+
+    suspend fun syncIfAutoEnabled(forceCheckRemote: Boolean = false): SyncOutcome = SyncOutcome.SKIPPED
+
+    suspend fun setAutoSyncEnabled(enabled: Boolean) = Unit
+
+    suspend fun resolveSyncConflict(resolution: SyncConflictResolution) = Unit
 
     suspend fun restoreFromCloud(overwriteLocal: Boolean = true)
 

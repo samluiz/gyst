@@ -2,6 +2,8 @@ package com.samluiz.gyst.presentation
 
 import com.samluiz.gyst.domain.service.AppUpdateService
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
+import com.samluiz.gyst.domain.service.SyncConflictResolution
+import com.samluiz.gyst.domain.service.SyncOutcome
 import com.samluiz.gyst.domain.usecase.SeedDataInitializer
 
 internal class StoreSyncActions(
@@ -20,12 +22,51 @@ internal class StoreSyncActions(
 
     suspend fun startUpdate() = appUpdateService.startUpdate()
 
+    suspend fun setGoogleDriveAutoSync(enabled: Boolean) {
+        googleAuthSyncService.setAutoSyncEnabled(enabled)
+    }
+
     suspend fun syncGoogleDrive() {
         persistentRuntimeCoordinator.whileDatabaseIsQuiesced {
             googleAuthSyncService.syncNow()
         }
         seedDataInitializer.ensureSeedData()
         refresh(false)
+    }
+
+    suspend fun syncGoogleDriveAuto(forceCheckRemote: Boolean = false): SyncOutcome {
+        val outcome =
+            persistentRuntimeCoordinator.whileDatabaseIsQuiesced {
+                googleAuthSyncService.syncIfAutoEnabled(forceCheckRemote = forceCheckRemote)
+            }
+        if (outcome == SyncOutcome.PULLED) {
+            seedDataInitializer.ensureSeedData()
+            refresh(false)
+        }
+        return outcome
+    }
+
+    suspend fun resolveGoogleDriveConflict(
+        resolution: SyncConflictResolution,
+        blockingRestoreToken: String,
+    ) {
+        val needsBlocking = resolution == SyncConflictResolution.USE_CLOUD
+        if (needsBlocking) {
+            updateState { it.copy(isLoading = true, blockingMessage = blockingRestoreToken) }
+        }
+        try {
+            persistentRuntimeCoordinator.whileDatabaseIsQuiesced {
+                googleAuthSyncService.resolveSyncConflict(resolution)
+            }
+            if (needsBlocking) {
+                seedDataInitializer.ensureSeedData()
+            }
+            refresh(false)
+        } finally {
+            if (needsBlocking) {
+                updateState { it.copy(blockingMessage = null) }
+            }
+        }
     }
 
     suspend fun restoreFromGoogleDrive(

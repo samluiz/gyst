@@ -176,6 +176,7 @@ class MainStore(
         )
     private val dismissedInstallmentKeys = mutableSetOf<String>()
     private val dismissedRecurringKeys = mutableSetOf<String>()
+    private var driveAutoSyncJob: Job? = null
 
     init {
         scope.launch {
@@ -213,6 +214,7 @@ class MainStore(
                         val lang = _state.value.language.takeIf { it == "pt" || it == "en" } ?: "pt"
                         runCatching { sheets.syncNow(languageCode = lang, interactive = false) }
                     }
+                    scheduleDriveAutoSync(delayMs = 5_000L, forceCheckRemote = false)
                 }
             }
         }
@@ -238,6 +240,7 @@ class MainStore(
             scope.launch {
                 runCatching { googleAuthSyncService.initialize() }
                     .onFailure { AppLogger.e(TAG, "Google sync initialization failed", it) }
+                scheduleDriveAutoSync(delayMs = 1_500L, forceCheckRemote = true)
             }
             scope.launch {
                 runCatching { googleSheetsSyncService?.initialize() }
@@ -1269,6 +1272,45 @@ class MainStore(
                 sheets.syncNow(languageCode = lang, interactive = false)
             }
         }
+    }
+
+    fun setGoogleDriveAutoSync(enabled: Boolean) {
+        scope.launchSafely(serialized = false) {
+            syncActions.setGoogleDriveAutoSync(enabled)
+            if (enabled) {
+                scheduleDriveAutoSync(delayMs = 2_000L, forceCheckRemote = true)
+            } else {
+                driveAutoSyncJob?.cancel()
+                driveAutoSyncJob = null
+            }
+        }
+    }
+
+    fun resolveGoogleDriveConflict(resolution: com.samluiz.gyst.domain.service.SyncConflictResolution) {
+        scope.launchSafely(allowDuringBlocking = true) {
+            syncActions.resolveGoogleDriveConflict(
+                resolution = resolution,
+                blockingRestoreToken = BLOCKING_RESTORE_TOKEN,
+            )
+        }
+    }
+
+    private fun scheduleDriveAutoSync(
+        delayMs: Long = 25_000L,
+        forceCheckRemote: Boolean = false,
+    ) {
+        val google = googleAuthSyncService.state.value
+        if (!google.isSignedIn || !google.autoSyncEnabled || google.pendingConflict) return
+        driveAutoSyncJob?.cancel()
+        driveAutoSyncJob =
+            scope.launch {
+                delay(delayMs)
+                runCatching {
+                    syncActions.syncGoogleDriveAuto(forceCheckRemote = forceCheckRemote)
+                }.onFailure { error ->
+                    AppLogger.w(TAG, "Auto Google Drive sync skipped: ${error.message}")
+                }
+            }
     }
 
     fun syncGoogleSheets(
@@ -2867,6 +2909,9 @@ class MainStore(
                 showOnboarding = previous.showOnboarding,
                 isLoading = false,
             )
+        }
+        if (!showSkeleton) {
+            scheduleDriveAutoSync(delayMs = 25_000L, forceCheckRemote = false)
         }
     }
 

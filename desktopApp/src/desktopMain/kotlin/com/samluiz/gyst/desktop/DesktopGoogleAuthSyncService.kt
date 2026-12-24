@@ -7,11 +7,19 @@ import com.google.api.client.googleapis.javanet.GoogleNetHttpTransport
 import com.google.api.client.json.gson.GsonFactory
 import com.google.api.client.util.store.FileDataStoreFactory
 import com.samluiz.gyst.data.repository.DatabaseRuntimeController
+import com.samluiz.gyst.data.sync.DefaultDriveBackupTransport
+import com.samluiz.gyst.data.sync.DriveSyncMetadata
+import com.samluiz.gyst.data.sync.DriveSyncMetadataStore
+import com.samluiz.gyst.data.sync.DriveSyncResult
 import com.samluiz.gyst.data.sync.GoogleDriveBackupClient
+import com.samluiz.gyst.data.sync.GoogleDriveSyncCoordinator
+import com.samluiz.gyst.data.sync.LocalDatabaseAccess
 import com.samluiz.gyst.db.GystDatabase
 import com.samluiz.gyst.domain.service.GoogleAuthSyncService
 import com.samluiz.gyst.domain.service.GoogleSyncErrorCode
 import com.samluiz.gyst.domain.service.GoogleSyncState
+import com.samluiz.gyst.domain.service.SyncConflictResolution
+import com.samluiz.gyst.domain.service.SyncOutcome
 import com.samluiz.gyst.domain.service.SyncPolicy
 import com.samluiz.gyst.domain.service.SyncSource
 import com.samluiz.gyst.logging.AppLogger
@@ -20,7 +28,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -52,18 +63,46 @@ class DesktopGoogleAuthSyncService(
         const val TAG = "DesktopGoogleSync"
     }
 
-    private val internal =
-        MutableStateFlow(
-            GoogleSyncState(
-                isAvailable = false,
-                isSignedIn = false,
-            ),
-        )
-    override val state: StateFlow<GoogleSyncState> = internal.asStateFlow()
-
     private val json = Json { ignoreUnknownKeys = true }
     private val googleDir: Path = dbPath.parent.resolve("google")
     private val tokenStoreDir: Path = googleDir.resolve("tokens")
+    private val syncMutex = Mutex()
+    private val metadataStore: DriveSyncMetadataStore =
+        DesktopDriveSyncMetadataStore(
+            metaFile = googleDir.resolve("drive-sync-meta.json"),
+            json = json,
+        )
+    private val syncCoordinator: GoogleDriveSyncCoordinator =
+        GoogleDriveSyncCoordinator(
+            transport = DefaultDriveBackupTransport(driveClient),
+            metadataStore = metadataStore,
+            localDb =
+                object : LocalDatabaseAccess {
+                    override suspend fun readDatabaseBytesOrNull(): ByteArray? =
+                        if (dbPath.exists()) readDatabaseBytes() else null
+
+                    override suspend fun writeDatabaseBytes(rawSqliteBytes: ByteArray) {
+                        this@DesktopGoogleAuthSyncService.writeDatabaseBytes(rawSqliteBytes)
+                    }
+                },
+        )
+
+    private val internal =
+        MutableStateFlow(
+            run {
+                val meta = metadataStore.load()
+                GoogleSyncState(
+                    isAvailable = false,
+                    isSignedIn = false,
+                    autoSyncEnabled = meta.autoSyncEnabled,
+                    lastSyncAtIso = meta.lastSyncAtIso,
+                    lastCloudBackupAtIso = meta.lastCloudBackupAtIso,
+                    pendingConflict = meta.pendingConflict,
+                    pendingConflictRemoteModifiedAtIso = meta.pendingConflictRemoteModifiedAtIso,
+                )
+            },
+        )
+    override val state: StateFlow<GoogleSyncState> = internal.asStateFlow()
 
     @Volatile
     private var flow: GoogleAuthorizationCodeFlow? = null
@@ -132,6 +171,7 @@ class DesktopGoogleAuthSyncService(
                 }
             val profile = runCatching { driveClient.fetchUserProfile(token) }.getOrNull()
             val remoteBackup = runCatching { driveClient.findBackupFile(token) }.getOrNull()
+            val meta = syncCoordinator.recordRemoteBackupTimestamp(remoteBackup?.modifiedAt?.toString())
             AppLogger.i(TAG, "Initialize completed. signedIn=${profile != null}")
             internal.update {
                 it.copy(
@@ -140,7 +180,11 @@ class DesktopGoogleAuthSyncService(
                     accountName = profile?.name,
                     accountEmail = profile?.email,
                     accountPhotoUrl = profile?.photoUrl,
-                    lastCloudBackupAtIso = remoteBackup?.modifiedAt?.toString(),
+                    autoSyncEnabled = meta.autoSyncEnabled,
+                    lastSyncAtIso = meta.lastSyncAtIso,
+                    lastCloudBackupAtIso = meta.lastCloudBackupAtIso,
+                    pendingConflict = meta.pendingConflict,
+                    pendingConflictRemoteModifiedAtIso = meta.pendingConflictRemoteModifiedAtIso,
                     isAuthInProgress = false,
                     isSyncing = false,
                     lastError = null,
@@ -241,13 +285,17 @@ class DesktopGoogleAuthSyncService(
                     authFlow.credentialDataStore.delete(OAUTH_USER_ID)
                 }
             }
+            metadataStore.clearSyncAnchors()
             internal.update {
                 it.copy(
                     isSignedIn = false,
                     accountName = null,
                     accountEmail = null,
                     accountPhotoUrl = null,
+                    lastSyncAtIso = null,
                     lastCloudBackupAtIso = null,
+                    pendingConflict = false,
+                    pendingConflictRemoteModifiedAtIso = null,
                     isAuthInProgress = false,
                     isSyncing = false,
                     statusMessage = null,
@@ -258,160 +306,142 @@ class DesktopGoogleAuthSyncService(
         }
     }
 
+    override suspend fun setAutoSyncEnabled(enabled: Boolean) {
+        val updated = syncCoordinator.setAutoSyncEnabled(enabled)
+        internal.update { it.copy(autoSyncEnabled = updated.autoSyncEnabled) }
+    }
+
     override suspend fun syncNow() {
-        AppLogger.i(TAG, "Sync requested")
-        internal.update {
-            it.copy(
-                isSyncing = true,
-                lastError = null,
-                lastErrorCode = null,
-                statusMessage = null,
-            )
+        performSync(silentAuto = false, forceCheckRemote = true)
+    }
+
+    override suspend fun syncIfAutoEnabled(forceCheckRemote: Boolean): SyncOutcome {
+        val snapshot = internal.value
+        if (!snapshot.isSignedIn || !snapshot.autoSyncEnabled) return SyncOutcome.SKIPPED
+        return performSync(silentAuto = true, forceCheckRemote = forceCheckRemote)
+    }
+
+    private suspend fun performSync(
+        silentAuto: Boolean,
+        forceCheckRemote: Boolean,
+    ): SyncOutcome =
+        syncMutex.withLock {
+            AppLogger.i(TAG, "Sync requested silentAuto=$silentAuto forceCheckRemote=$forceCheckRemote")
+            internal.update {
+                it.copy(
+                    isSyncing = true,
+                    lastError = null,
+                    lastErrorCode = null,
+                    statusMessage = null,
+                )
+            }
+            withContext(Dispatchers.IO) {
+                val authFlow =
+                    runCatching { ensureFlow() }.getOrElse { throwable ->
+                        AppLogger.e(TAG, "Sync failed: OAuth flow unavailable", throwable)
+                        internal.update {
+                            it.copy(
+                                isSyncing = false,
+                                lastError = if (silentAuto) it.lastError else (throwable.message ?: "Google OAuth not configured."),
+                                lastErrorCode = if (silentAuto) it.lastErrorCode else GoogleSyncErrorCode.OAUTH_NOT_CONFIGURED,
+                            )
+                        }
+                        return@withContext SyncOutcome.FAILED
+                    }
+                val token =
+                    runCatching { requireAccessToken(authFlow) }.getOrElse { throwable ->
+                        AppLogger.e(TAG, "Sync failed: token unavailable", throwable)
+                        internal.update {
+                            it.copy(
+                                isSyncing = false,
+                                lastError = if (silentAuto) it.lastError else (throwable.message ?: "Google session expired."),
+                                lastErrorCode = if (silentAuto) it.lastErrorCode else GoogleSyncErrorCode.SESSION_EXPIRED,
+                            )
+                        }
+                        return@withContext SyncOutcome.FAILED
+                    }
+                runCatching {
+                    val result =
+                        syncCoordinator.sync(
+                            accessToken = token,
+                            silentAuto = silentAuto,
+                            forceCheckRemote = forceCheckRemote,
+                        )
+                    if (result.outcome == SyncOutcome.PUSHED || result.outcome == SyncOutcome.PULLED) {
+                        runCatching {
+                            Files.createDirectories(backupPath.parent)
+                            if (dbPath.exists()) {
+                                Files.copy(dbPath, backupPath, StandardCopyOption.REPLACE_EXISTING)
+                            }
+                        }
+                    }
+                    applySyncResult(result)
+                    result.outcome
+                }.getOrElse { throwable ->
+                    AppLogger.e(TAG, "Sync failed", throwable)
+                    internal.update {
+                        it.copy(
+                            isSyncing = false,
+                            statusMessage = null,
+                            lastError = if (silentAuto) it.lastError else (throwable.message ?: "Google Drive sync failed"),
+                            lastErrorCode = if (silentAuto) it.lastErrorCode else classifyDesktopError(throwable, isRestore = false),
+                        )
+                    }
+                    SyncOutcome.FAILED
+                }
+            }
         }
-        withContext(Dispatchers.IO) {
-            val authFlow =
-                runCatching { ensureFlow() }.getOrElse { throwable ->
-                    AppLogger.e(TAG, "Sync failed: OAuth flow unavailable", throwable)
+
+    override suspend fun resolveSyncConflict(resolution: SyncConflictResolution) {
+        syncMutex.withLock {
+            AppLogger.i(TAG, "Conflict resolution requested: $resolution")
+            internal.update { it.copy(isSyncing = true, lastError = null, lastErrorCode = null, statusMessage = null) }
+            withContext(Dispatchers.IO) {
+                val authFlow =
+                    runCatching { ensureFlow() }.getOrElse { throwable ->
+                        internal.update {
+                            it.copy(
+                                isSyncing = false,
+                                lastError = throwable.message ?: "Google OAuth not configured.",
+                                lastErrorCode = GoogleSyncErrorCode.OAUTH_NOT_CONFIGURED,
+                            )
+                        }
+                        return@withContext
+                    }
+                val token =
+                    runCatching { requireAccessToken(authFlow) }.getOrElse { throwable ->
+                        internal.update {
+                            it.copy(
+                                isSyncing = false,
+                                lastError = throwable.message ?: "Google session expired.",
+                                lastErrorCode = GoogleSyncErrorCode.SESSION_EXPIRED,
+                            )
+                        }
+                        return@withContext
+                    }
+                runCatching {
+                    val result = syncCoordinator.resolveConflict(token, resolution)
+                    runCatching {
+                        Files.createDirectories(backupPath.parent)
+                        if (dbPath.exists()) {
+                            Files.copy(dbPath, backupPath, StandardCopyOption.REPLACE_EXISTING)
+                        }
+                    }
+                    applySyncResult(result)
+                }.onFailure { throwable ->
+                    AppLogger.e(TAG, "Conflict resolution failed", throwable)
                     internal.update {
                         it.copy(
                             isSyncing = false,
-                            lastError = throwable.message ?: "Google OAuth not configured.",
-                            lastErrorCode = GoogleSyncErrorCode.OAUTH_NOT_CONFIGURED,
+                            statusMessage = null,
+                            lastError = throwable.message ?: "Google Drive sync failed",
+                            lastErrorCode =
+                                classifyDesktopError(
+                                    throwable,
+                                    isRestore = resolution == SyncConflictResolution.USE_CLOUD,
+                                ),
                         )
                     }
-                    return@withContext
-                }
-            val token =
-                runCatching { requireAccessToken(authFlow) }.getOrElse { throwable ->
-                    AppLogger.e(TAG, "Sync failed: token unavailable", throwable)
-                    internal.update {
-                        it.copy(
-                            isSyncing = false,
-                            lastError = throwable.message ?: "Google session expired.",
-                            lastErrorCode = GoogleSyncErrorCode.SESSION_EXPIRED,
-                        )
-                    }
-                    return@withContext
-                }
-            runCatching {
-                Files.createDirectories(backupPath.parent)
-                val localExists = dbPath.exists()
-                val remote = driveClient.findBackupFile(token)
-
-                if (!localExists && remote == null) error("No local data available to sync.")
-
-                val localUpdatedAt = if (localExists) fileUpdatedAt(dbPath) else null
-                val remoteUpdatedAt = remote?.modifiedAt
-
-                when {
-                    remote == null && localExists -> {
-                        AppLogger.i(TAG, "Sync path: LOCAL_TO_CLOUD create")
-                        val localBytes = readDatabaseBytes()
-                        try {
-                            driveClient.createBackupFile(token, localBytes)
-                        } finally {
-                            localBytes.fill(0)
-                        }
-                        val syncedCloudIso =
-                            driveClient.findBackupFile(token)?.modifiedAt?.toString() ?: Clock.System.now().toString()
-                        Files.copy(dbPath, backupPath, StandardCopyOption.REPLACE_EXISTING)
-                        internal.update {
-                            it.copy(
-                                isSyncing = false,
-                                lastSyncAtIso = syncedCloudIso,
-                                lastCloudBackupAtIso = syncedCloudIso,
-                                lastSyncSource = SyncSource.LOCAL_TO_CLOUD,
-                                lastSyncPolicy = SyncPolicy.NEWEST_WINS,
-                                hadSyncConflict = false,
-                                statusMessage = "Uploaded local data to Google Drive.",
-                                lastError = null,
-                                lastErrorCode = null,
-                            )
-                        }
-                    }
-                    localUpdatedAt == null && remote != null -> {
-                        AppLogger.i(TAG, "Sync path: CLOUD_TO_LOCAL local missing")
-                        val remoteBytes = driveClient.downloadBackupFile(token, remote.id)
-                        try {
-                            writeDatabaseBytes(remoteBytes)
-                        } finally {
-                            remoteBytes.fill(0)
-                        }
-                        val syncedCloudIso = remoteUpdatedAt.toString()
-                        Files.copy(dbPath, backupPath, StandardCopyOption.REPLACE_EXISTING)
-                        internal.update {
-                            it.copy(
-                                isSyncing = false,
-                                lastSyncAtIso = syncedCloudIso,
-                                lastCloudBackupAtIso = syncedCloudIso,
-                                lastSyncSource = SyncSource.CLOUD_TO_LOCAL,
-                                lastSyncPolicy = SyncPolicy.NEWEST_WINS,
-                                hadSyncConflict = false,
-                                statusMessage = "Recovered local data from Google Drive.",
-                                lastError = null,
-                                lastErrorCode = null,
-                            )
-                        }
-                    }
-                    remoteUpdatedAt != null && localUpdatedAt != null && remoteUpdatedAt > localUpdatedAt -> {
-                        AppLogger.w(TAG, "Sync conflict resolved by cloud newer timestamp")
-                        val remoteBytes = driveClient.downloadBackupFile(token, remote.id)
-                        try {
-                            writeDatabaseBytes(remoteBytes)
-                        } finally {
-                            remoteBytes.fill(0)
-                        }
-                        val syncedCloudIso = remoteUpdatedAt.toString()
-                        Files.copy(dbPath, backupPath, StandardCopyOption.REPLACE_EXISTING)
-                        internal.update {
-                            it.copy(
-                                isSyncing = false,
-                                lastSyncAtIso = syncedCloudIso,
-                                lastCloudBackupAtIso = syncedCloudIso,
-                                lastSyncSource = SyncSource.CLOUD_TO_LOCAL,
-                                lastSyncPolicy = SyncPolicy.NEWEST_WINS,
-                                hadSyncConflict = true,
-                                statusMessage = "Conflict resolved by timestamp: cloud data applied.",
-                                lastError = null,
-                                lastErrorCode = null,
-                            )
-                        }
-                    }
-                    else -> {
-                        AppLogger.i(TAG, "Sync path: LOCAL_TO_CLOUD update")
-                        val localBytes = readDatabaseBytes()
-                        try {
-                            driveClient.updateBackupFile(token, remote!!.id, localBytes)
-                        } finally {
-                            localBytes.fill(0)
-                        }
-                        val syncedCloudIso =
-                            driveClient.findBackupFile(token)?.modifiedAt?.toString() ?: Clock.System.now().toString()
-                        Files.copy(dbPath, backupPath, StandardCopyOption.REPLACE_EXISTING)
-                        internal.update {
-                            it.copy(
-                                isSyncing = false,
-                                lastSyncAtIso = syncedCloudIso,
-                                lastCloudBackupAtIso = syncedCloudIso,
-                                lastSyncSource = SyncSource.LOCAL_TO_CLOUD,
-                                lastSyncPolicy = SyncPolicy.NEWEST_WINS,
-                                hadSyncConflict = false,
-                                statusMessage = "Synced local data to Google Drive.",
-                                lastError = null,
-                                lastErrorCode = null,
-                            )
-                        }
-                    }
-                }
-            }.onFailure { throwable ->
-                AppLogger.e(TAG, "Sync failed", throwable)
-                internal.update {
-                    it.copy(
-                        isSyncing = false,
-                        statusMessage = null,
-                        lastError = throwable.message ?: "Google Drive sync failed",
-                        lastErrorCode = classifyDesktopError(throwable, isRestore = false),
-                    )
                 }
             }
         }
@@ -423,67 +453,74 @@ class DesktopGoogleAuthSyncService(
             internal.update { it.copy(lastError = "Restore canceled.", lastErrorCode = GoogleSyncErrorCode.RESTORE_CANCELED) }
             return
         }
-        internal.update { it.copy(isSyncing = true, lastError = null, lastErrorCode = null, statusMessage = null) }
-        withContext(Dispatchers.IO) {
-            val authFlow =
-                runCatching { ensureFlow() }.getOrElse { throwable ->
-                    AppLogger.e(TAG, "Restore failed: OAuth flow unavailable", throwable)
+        syncMutex.withLock {
+            internal.update { it.copy(isSyncing = true, lastError = null, lastErrorCode = null, statusMessage = null) }
+            withContext(Dispatchers.IO) {
+                val authFlow =
+                    runCatching { ensureFlow() }.getOrElse { throwable ->
+                        AppLogger.e(TAG, "Restore failed: OAuth flow unavailable", throwable)
+                        internal.update {
+                            it.copy(
+                                isSyncing = false,
+                                lastError = throwable.message ?: "Google OAuth not configured.",
+                                lastErrorCode = GoogleSyncErrorCode.OAUTH_NOT_CONFIGURED,
+                            )
+                        }
+                        return@withContext
+                    }
+                val token =
+                    runCatching { requireAccessToken(authFlow) }.getOrElse { throwable ->
+                        AppLogger.e(TAG, "Restore failed: token unavailable", throwable)
+                        internal.update {
+                            it.copy(
+                                isSyncing = false,
+                                lastError = throwable.message ?: "Google session expired.",
+                                lastErrorCode = GoogleSyncErrorCode.SESSION_EXPIRED,
+                            )
+                        }
+                        return@withContext
+                    }
+                runCatching {
+                    val result = syncCoordinator.restoreFromCloud(token)
+                    runCatching {
+                        Files.createDirectories(backupPath.parent)
+                        if (dbPath.exists()) {
+                            Files.copy(dbPath, backupPath, StandardCopyOption.REPLACE_EXISTING)
+                        }
+                    }
+                    applySyncResult(result)
+                }.onFailure { throwable ->
+                    AppLogger.e(TAG, "Restore failed", throwable)
                     internal.update {
                         it.copy(
                             isSyncing = false,
-                            lastError = throwable.message ?: "Google OAuth not configured.",
-                            lastErrorCode = GoogleSyncErrorCode.OAUTH_NOT_CONFIGURED,
+                            statusMessage = null,
+                            lastError = throwable.message ?: "Google Drive restore failed",
+                            lastErrorCode = classifyDesktopError(throwable, isRestore = true),
                         )
                     }
-                    return@withContext
-                }
-            val token =
-                runCatching { requireAccessToken(authFlow) }.getOrElse { throwable ->
-                    AppLogger.e(TAG, "Restore failed: token unavailable", throwable)
-                    internal.update {
-                        it.copy(
-                            isSyncing = false,
-                            lastError = throwable.message ?: "Google session expired.",
-                            lastErrorCode = GoogleSyncErrorCode.SESSION_EXPIRED,
-                        )
-                    }
-                    return@withContext
-                }
-            runCatching {
-                val remote = driveClient.findBackupFile(token) ?: error("No backup found on Google Drive.")
-                val remoteBytes = driveClient.downloadBackupFile(token, remote.id)
-                try {
-                    writeDatabaseBytes(remoteBytes)
-                } finally {
-                    remoteBytes.fill(0)
-                }
-                val syncedCloudIso = remote.modifiedAt?.toString() ?: Clock.System.now().toString()
-                Files.createDirectories(backupPath.parent)
-                Files.copy(dbPath, backupPath, StandardCopyOption.REPLACE_EXISTING)
-                internal.update {
-                    it.copy(
-                        isSyncing = false,
-                        lastSyncAtIso = syncedCloudIso,
-                        lastCloudBackupAtIso = syncedCloudIso,
-                        lastSyncSource = SyncSource.CLOUD_TO_LOCAL,
-                        lastSyncPolicy = SyncPolicy.OVERWRITE_LOCAL,
-                        hadSyncConflict = false,
-                        statusMessage = "Backup restored from cloud.",
-                        lastError = null,
-                        lastErrorCode = null,
-                    )
-                }
-            }.onFailure { throwable ->
-                AppLogger.e(TAG, "Restore failed", throwable)
-                internal.update {
-                    it.copy(
-                        isSyncing = false,
-                        statusMessage = null,
-                        lastError = throwable.message ?: "Google Drive restore failed",
-                        lastErrorCode = classifyDesktopError(throwable, isRestore = true),
-                    )
                 }
             }
+        }
+    }
+
+    private fun applySyncResult(result: DriveSyncResult) {
+        val meta = result.metadata
+        internal.update {
+            it.copy(
+                isSyncing = false,
+                autoSyncEnabled = meta.autoSyncEnabled,
+                lastSyncAtIso = meta.lastSyncAtIso,
+                lastCloudBackupAtIso = meta.lastCloudBackupAtIso,
+                lastSyncSource = result.source ?: it.lastSyncSource,
+                lastSyncPolicy = result.policy,
+                hadSyncConflict = result.outcome == SyncOutcome.CONFLICT_PENDING,
+                pendingConflict = meta.pendingConflict,
+                pendingConflictRemoteModifiedAtIso = meta.pendingConflictRemoteModifiedAtIso,
+                statusMessage = result.statusMessage,
+                lastError = null,
+                lastErrorCode = null,
+            )
         }
     }
 
@@ -704,6 +741,24 @@ class DesktopGoogleAuthSyncService(
     }
 
     private fun findAvailablePort(): Int = ServerSocket(0).use { it.localPort }
+}
+
+private class DesktopDriveSyncMetadataStore(
+    private val metaFile: Path,
+    private val json: Json,
+) : DriveSyncMetadataStore {
+    override fun load(): DriveSyncMetadata =
+        runCatching {
+            if (!metaFile.exists()) return DriveSyncMetadata()
+            json.decodeFromString<DriveSyncMetadata>(Files.readString(metaFile))
+        }.getOrElse { DriveSyncMetadata() }
+
+    override fun save(metadata: DriveSyncMetadata) {
+        runCatching {
+            Files.createDirectories(metaFile.parent)
+            Files.writeString(metaFile, json.encodeToString(metadata))
+        }
+    }
 }
 
 private data class DesktopOAuthConfig(

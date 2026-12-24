@@ -14,8 +14,10 @@ import androidx.work.WorkerParameters
 import com.samluiz.gyst.android.widget.GystWidgetSnapshotStore
 import com.samluiz.gyst.domain.openfinance.OpenFinanceSyncService
 import com.samluiz.gyst.domain.repository.SettingsRepository
+import com.samluiz.gyst.domain.service.GoogleAuthSyncService
 import com.samluiz.gyst.domain.service.GoogleSheetsSyncService
 import com.samluiz.gyst.logging.AppLogger
+import com.samluiz.gyst.presentation.PersistentRuntimeCoordinator
 import org.koin.core.context.GlobalContext
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -60,6 +62,25 @@ class OpenFinanceSyncWorker(
                                 storedLang
                             }
                         sheets.syncNow(languageCode = languageCode, interactive = false)
+                    }
+                }
+                val googleSync = koin.getOrNull<GoogleAuthSyncService>()
+                if (googleSync != null) {
+                    runCatching {
+                        googleSync.initialize()
+                        val state = googleSync.state.value
+                        if (state.isSignedIn && state.autoSyncEnabled) {
+                            val runtimeCoordinator = koin.getOrNull<PersistentRuntimeCoordinator>()
+                            if (runtimeCoordinator != null) {
+                                runtimeCoordinator.whileDatabaseIsQuiesced {
+                                    googleSync.syncIfAutoEnabled(forceCheckRemote = false)
+                                }
+                            } else {
+                                googleSync.syncIfAutoEnabled(forceCheckRemote = false)
+                            }
+                        }
+                    }.onFailure { error ->
+                        AppLogger.w(TAG, "Post-OpenFinance Drive auto-sync failed (${error::class.simpleName})")
                     }
                 }
             }

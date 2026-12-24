@@ -32,6 +32,14 @@ class GystApplication : Application() {
                 "Open Finance background sync scheduling failed (${error::class.simpleName})",
             )
         }
+        runCatching {
+            GoogleDriveAutoSyncWorker.schedulePeriodicSync(this)
+        }.onFailure { error ->
+            AppLogger.e(
+                TAG,
+                "Google Drive background auto-sync scheduling failed (${error::class.simpleName})",
+            )
+        }
     }
 
     private companion object {

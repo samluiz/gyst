@@ -76,6 +76,8 @@ internal fun ProfileTab(
     onSignInGoogle: () -> Unit,
     onSignOutGoogle: () -> Unit,
     onSyncGoogleDrive: () -> Unit,
+    onSetGoogleDriveAutoSync: (Boolean) -> Unit = {},
+    onResolveGoogleDriveConflict: (com.samluiz.gyst.domain.service.SyncConflictResolution) -> Unit = {},
     onRestoreGoogleDrive: (Boolean) -> Unit,
     onSetEncryptedConfigBackupEnabled: (Boolean) -> Unit = {},
     onBackupEncryptedConfig: (String) -> Unit = {},
@@ -167,6 +169,8 @@ internal fun ProfileTab(
                     photoUrl = google.accountPhotoUrl,
                     google = google,
                     onSignInGoogle = onSignInGoogle,
+                    onSetAutoSyncEnabled = onSetGoogleDriveAutoSync,
+                    onResolveConflict = onResolveGoogleDriveConflict,
                 )
             }
         }

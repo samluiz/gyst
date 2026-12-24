@@ -588,6 +588,8 @@ fun GystRoot() {
                                                         onSignInGoogle = store::signInGoogle,
                                                         onSignOutGoogle = store::signOutGoogle,
                                                         onSyncGoogleDrive = store::syncGoogleDrive,
+                                                        onSetGoogleDriveAutoSync = store::setGoogleDriveAutoSync,
+                                                        onResolveGoogleDriveConflict = store::resolveGoogleDriveConflict,
                                                         onRestoreGoogleDrive = store::restoreFromGoogleDrive,
                                                         onSetEncryptedConfigBackupEnabled = store::setEncryptedConfigBackupEnabled,
                                                         onBackupEncryptedConfig = { passphrase ->

@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
                         runCatching { OpenFinanceSyncWorker.schedulePeriodicSync(applicationContext) }
                         automaticDetectionService?.requestApplicationNotificationPermission()
                     }
+                    runCatching { GoogleDriveAutoSyncWorker.schedulePeriodicSync(applicationContext) }
                     runCatching { automaticDetectionService?.refresh() }
                 }
         }

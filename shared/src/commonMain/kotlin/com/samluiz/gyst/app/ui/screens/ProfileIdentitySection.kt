@@ -20,9 +20,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.samluiz.gyst.domain.service.GoogleSyncState
+import com.samluiz.gyst.domain.service.SyncConflictResolution
 import com.samluiz.gyst.presentation.CloudSyncStatus
 import com.samluiz.gyst.presentation.cloudSyncStatus
 
@@ -71,6 +74,8 @@ internal fun ProfileIdentitySection(
     photoUrl: String?,
     google: GoogleSyncState,
     onSignInGoogle: () -> Unit,
+    onSetAutoSyncEnabled: (Boolean) -> Unit = {},
+    onResolveConflict: (SyncConflictResolution) -> Unit = {},
 ) {
     val displayName = name?.takeIf { it.isNotBlank() } ?: s.guestUser
     val displayEmail = email?.takeIf { it.isNotBlank() } ?: s.noGoogleConnected
@@ -92,6 +97,13 @@ internal fun ProfileIdentitySection(
                         label = s.cloudSyncOutdated,
                         containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
                         borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+                        dotColor = MaterialTheme.colorScheme.error,
+                    )
+                CloudSyncStatus.CONFLICT ->
+                    SyncBadgeVisual(
+                        label = s.cloudSyncConflict,
+                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                        borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.45f),
                         dotColor = MaterialTheme.colorScheme.error,
                     )
                 CloudSyncStatus.NO_BACKUP ->
@@ -261,6 +273,86 @@ internal fun ProfileIdentitySection(
                         color = MaterialTheme.colorScheme.error,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+    if (google.isAvailable && google.isSignedIn) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).padding(end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = s.driveAutoSyncLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = s.driveAutoSyncSubtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Switch(
+                checked = google.autoSyncEnabled,
+                onCheckedChange = onSetAutoSyncEnabled,
+            )
+        }
+        if (google.pendingConflict) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f))
+                        .border(
+                            1.dp,
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+                            RoundedCornerShape(10.dp),
+                        )
+                        .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = s.driveConflictTitle,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Text(
+                    text = s.driveConflictDescription,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CompactPrimaryButton(
+                        text = s.driveConflictUseCloud,
+                        enabled = !google.isSyncing,
+                        compact = true,
+                        squared = true,
+                        subtle = true,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onResolveConflict(SyncConflictResolution.USE_CLOUD) },
+                    )
+                    CompactPrimaryButton(
+                        text = s.driveConflictKeepLocal,
+                        enabled = !google.isSyncing,
+                        compact = true,
+                        squared = true,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onResolveConflict(SyncConflictResolution.KEEP_LOCAL) },
                     )
                 }
             }
