@@ -40,13 +40,13 @@ interface DriveBackupTransport {
     suspend fun createBackupFile(
         accessToken: String,
         content: ByteArray,
-    )
+    ): DriveBackupFile?
 
     suspend fun updateBackupFile(
         accessToken: String,
         fileId: String,
         content: ByteArray,
-    )
+    ): DriveBackupFile?
 
     suspend fun downloadBackupFile(
         accessToken: String,
@@ -67,13 +67,13 @@ class DefaultDriveBackupTransport(
     override suspend fun createBackupFile(
         accessToken: String,
         content: ByteArray,
-    ) = client.createBackupFile(accessToken, content)
+    ): DriveBackupFile? = client.createBackupFile(accessToken, content)
 
     override suspend fun updateBackupFile(
         accessToken: String,
         fileId: String,
         content: ByteArray,
-    ) = client.updateBackupFile(accessToken, fileId, content)
+    ): DriveBackupFile? = client.updateBackupFile(accessToken, fileId, content)
 
     override suspend fun downloadBackupFile(
         accessToken: String,
@@ -184,12 +184,16 @@ class GoogleDriveSyncCoordinator(
 
             if (remote == null && localBytes != null) {
                 val compressed = compressDatabasePayload(localBytes)
-                try {
-                    transport.createBackupFile(accessToken, compressed)
-                } finally {
-                    compressed.fill(0)
-                }
-                val syncedIso = transport.findBackupFile(accessToken)?.modifiedAt?.toString() ?: nowIso()
+                val uploaded =
+                    try {
+                        transport.createBackupFile(accessToken, compressed)
+                    } finally {
+                        compressed.fill(0)
+                    }
+                val syncedIso =
+                    uploaded?.modifiedAt?.toString()
+                        ?: transport.findBackupFile(accessToken)?.modifiedAt?.toString()
+                        ?: nowIso()
                 val updated =
                     metadata.copy(
                         lastSyncAtIso = syncedIso,
@@ -279,36 +283,52 @@ class GoogleDriveSyncCoordinator(
                         } finally {
                             remoteRaw.fill(0)
                         }
-                    if (remoteSha == localSha) {
-                        val syncedIso = remoteModifiedIso ?: nowIso()
-                        val updated =
-                            metadata.copy(
-                                lastSyncAtIso = syncedIso,
-                                lastSyncedRemoteModifiedAtIso = syncedIso,
-                                lastSyncedSha256 = localSha,
-                                lastCloudBackupAtIso = syncedIso,
-                                pendingConflict = false,
-                                pendingConflictRemoteModifiedAtIso = null,
+                    when {
+                        remoteSha == localSha -> {
+                            val syncedIso = remoteModifiedIso ?: nowIso()
+                            val updated =
+                                metadata.copy(
+                                    lastSyncAtIso = syncedIso,
+                                    lastSyncedRemoteModifiedAtIso = syncedIso,
+                                    lastSyncedSha256 = localSha,
+                                    lastCloudBackupAtIso = syncedIso,
+                                    pendingConflict = false,
+                                    pendingConflictRemoteModifiedAtIso = null,
+                                )
+                            metadataStore.save(updated)
+                            DriveSyncResult(
+                                outcome = SyncOutcome.UP_TO_DATE,
+                                metadata = updated,
+                                statusMessage = "Already up to date.",
                             )
-                        metadataStore.save(updated)
-                        DriveSyncResult(
-                            outcome = SyncOutcome.UP_TO_DATE,
-                            metadata = updated,
-                            statusMessage = "Already up to date.",
-                        )
-                    } else {
-                        val updated =
-                            metadata.copy(
-                                lastCloudBackupAtIso = remoteModifiedIso ?: metadata.lastCloudBackupAtIso,
-                                pendingConflict = true,
-                                pendingConflictRemoteModifiedAtIso = remoteModifiedIso ?: nowIso(),
+                        }
+
+                        metadata.lastSyncedSha256 != null && remoteSha == metadata.lastSyncedSha256 -> {
+                            // Remote content matches our last synced base even though modifiedTime drifted
+                            // (e.g. Drive eventual consistency). Not a conflict — push local safely.
+                            pushToExistingRemote(
+                                accessToken = accessToken,
+                                remoteId = existingRemote.id,
+                                localBytes = localBytes,
+                                localSha = requireNotNull(localSha),
+                                metadata = metadata,
                             )
-                        metadataStore.save(updated)
-                        DriveSyncResult(
-                            outcome = SyncOutcome.CONFLICT_PENDING,
-                            metadata = updated,
-                            statusMessage = "Sync conflict detected: choose local or cloud version.",
-                        )
+                        }
+
+                        else -> {
+                            val updated =
+                                metadata.copy(
+                                    lastCloudBackupAtIso = remoteModifiedIso ?: metadata.lastCloudBackupAtIso,
+                                    pendingConflict = true,
+                                    pendingConflictRemoteModifiedAtIso = remoteModifiedIso ?: nowIso(),
+                                )
+                            metadataStore.save(updated)
+                            DriveSyncResult(
+                                outcome = SyncOutcome.CONFLICT_PENDING,
+                                metadata = updated,
+                                statusMessage = "Sync conflict detected: choose local or cloud version.",
+                            )
+                        }
                     }
                 }
             }
@@ -350,12 +370,16 @@ class GoogleDriveSyncCoordinator(
                         )
                     } else {
                         val compressed = compressDatabasePayload(localBytes)
-                        try {
-                            transport.createBackupFile(accessToken, compressed)
-                        } finally {
-                            compressed.fill(0)
-                        }
-                        val syncedIso = transport.findBackupFile(accessToken)?.modifiedAt?.toString() ?: nowIso()
+                        val uploaded =
+                            try {
+                                transport.createBackupFile(accessToken, compressed)
+                            } finally {
+                                compressed.fill(0)
+                            }
+                        val syncedIso =
+                            uploaded?.modifiedAt?.toString()
+                                ?: transport.findBackupFile(accessToken)?.modifiedAt?.toString()
+                                ?: nowIso()
                         val updated =
                             metadata.copy(
                                 lastSyncAtIso = syncedIso,
@@ -416,12 +440,16 @@ class GoogleDriveSyncCoordinator(
         statusMessage: String = "Synced local data to Google Drive.",
     ): DriveSyncResult {
         val compressed = compressDatabasePayload(localBytes)
-        try {
-            transport.updateBackupFile(accessToken, remoteId, compressed)
-        } finally {
-            compressed.fill(0)
-        }
-        val syncedIso = transport.findBackupFile(accessToken)?.modifiedAt?.toString() ?: nowIso()
+        val uploaded =
+            try {
+                transport.updateBackupFile(accessToken, remoteId, compressed)
+            } finally {
+                compressed.fill(0)
+            }
+        val syncedIso =
+            uploaded?.modifiedAt?.toString()
+                ?: transport.findBackupFile(accessToken)?.modifiedAt?.toString()
+                ?: nowIso()
         val updated =
             metadata.copy(
                 lastSyncAtIso = syncedIso,

@@ -98,24 +98,23 @@ class GoogleDriveBackupClient(
     suspend fun createBackupFile(
         accessToken: String,
         content: ByteArray,
-    ) {
+    ): DriveBackupFile? =
         createFile(
             accessToken = accessToken,
             fileName = backupFileName,
             content = content,
             contentTypeHeader = "application/x-sqlite3",
         )
-    }
 
     suspend fun createFile(
         accessToken: String,
         fileName: String,
         content: ByteArray,
         contentTypeHeader: String = "application/octet-stream",
-    ) {
+    ): DriveBackupFile? {
         val metadata = """{"name":"$fileName","parents":["appDataFolder"]}"""
-        multipartUpload(
-            url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+        return multipartUpload(
+            url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime",
             isCreate = true,
             accessToken = accessToken,
             metadataJson = metadata,
@@ -128,7 +127,7 @@ class GoogleDriveBackupClient(
         accessToken: String,
         fileId: String,
         content: ByteArray,
-    ) {
+    ): DriveBackupFile? =
         updateFile(
             accessToken = accessToken,
             fileId = fileId,
@@ -136,7 +135,6 @@ class GoogleDriveBackupClient(
             content = content,
             contentTypeHeader = "application/x-sqlite3",
         )
-    }
 
     suspend fun updateFile(
         accessToken: String,
@@ -144,10 +142,10 @@ class GoogleDriveBackupClient(
         fileName: String,
         content: ByteArray,
         contentTypeHeader: String = "application/octet-stream",
-    ) {
+    ): DriveBackupFile? {
         val metadata = """{"name":"$fileName"}"""
-        multipartUpload(
-            url = "https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=multipart",
+        return multipartUpload(
+            url = "https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=multipart&fields=id,name,modifiedTime",
             isCreate = false,
             accessToken = accessToken,
             metadataJson = metadata,
@@ -187,7 +185,7 @@ class GoogleDriveBackupClient(
         metadataJson: String,
         content: ByteArray,
         contentTypeHeader: String = "application/x-sqlite3",
-    ) {
+    ): DriveBackupFile? {
         val boundary = "gyst_boundary_${Random.nextLong().toString().removePrefix("-")}"
         val prefix =
             buildString {
@@ -221,6 +219,12 @@ class GoogleDriveBackupClient(
             if (!response.status.isSuccess()) {
                 throw IllegalStateException("Google API error (${response.status.value})")
             }
+            return runCatching {
+                val item = json.decodeFromString<DriveFileItem>(response.bodyAsText())
+                val id = item.id?.takeIf(String::isNotBlank) ?: return@runCatching null
+                val modifiedAt = item.modifiedTime?.let { runCatching { Instant.parse(it) }.getOrNull() }
+                DriveBackupFile(id = id, modifiedAt = modifiedAt)
+            }.getOrNull()
         } finally {
             payload.fill(0)
         }

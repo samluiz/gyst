@@ -68,22 +68,24 @@ class GoogleDriveSyncCoordinatorTest {
         override suspend fun createBackupFile(
             accessToken: String,
             content: ByteArray,
-        ) {
+        ): DriveBackupFile? {
             maybeFail()
             uploadCalls++
             remoteBytes = content.copyOf()
             remoteModifiedAt = nextInstant()
+            return DriveBackupFile(id = "file-1", modifiedAt = remoteModifiedAt)
         }
 
         override suspend fun updateBackupFile(
             accessToken: String,
             fileId: String,
             content: ByteArray,
-        ) {
+        ): DriveBackupFile? {
             maybeFail()
             uploadCalls++
             remoteBytes = content.copyOf()
             remoteModifiedAt = nextInstant()
+            return DriveBackupFile(id = fileId, modifiedAt = remoteModifiedAt)
         }
 
         override suspend fun downloadBackupFile(
@@ -218,5 +220,27 @@ class GoogleDriveSyncCoordinatorTest {
             }
             assertContentEquals(edited, localDb.bytes)
             assertEquals(baseline.metadata, metaStore.load())
+        }
+
+    @Test
+    fun staleRemoteModifiedTimeWithoutContentChangeDoesNotCauseFalseConflict() =
+        runTest {
+            val metaStore = InMemoryMetadataStore()
+            val localDb = FakeLocalDb("SQLite format 3\u0000base-v1".encodeToByteArray())
+            val transport = FakeTransport()
+            val coordinator = GoogleDriveSyncCoordinator(transport, metaStore, localDb)
+
+            assertEquals(SyncOutcome.PUSHED, coordinator.sync("tok").outcome)
+
+            // Simulate Google Drive metadata timestamp drift while remote content is still base-v1
+            transport.remoteModifiedAt = Instant.parse("2026-12-23T23:55:00Z")
+            // User edits local DB
+            val localV2 = "SQLite format 3\u0000local-v2".encodeToByteArray()
+            localDb.bytes = localV2.copyOf()
+
+            val result = coordinator.sync("tok", silentAuto = true, forceCheckRemote = true)
+            assertEquals(SyncOutcome.PUSHED, result.outcome)
+            assertFalse(result.metadata.pendingConflict)
+            assertContentEquals(localV2, decompressDatabasePayloadIfNeeded(transport.remoteBytes!!))
         }
 }

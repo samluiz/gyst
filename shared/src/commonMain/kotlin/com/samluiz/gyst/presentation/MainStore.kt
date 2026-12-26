@@ -264,6 +264,7 @@ class MainStore(
         AppLogger.i(TAG, "Bootstrap started")
         val theme = normalizeThemeMode(settingsRepository.getString("app.theme") ?: _state.value.themeMode)
         val language = settingsRepository.getString("app.language") ?: _state.value.language
+        val summaryLayout = SummaryLayoutConfig.parse(settingsRepository.getString(SummaryLayoutConfig.SETTINGS_KEY))
         val ledgerMode = parseLedgerMode(settingsRepository.getString(KEY_LEDGER_MODE))
         val cycleConfig = savingsActions.loadCycleConfig()
         val shouldShowOnboarding = resolveFirstLaunchOnboarding(cycleConfig, ledgerMode)
@@ -271,6 +272,7 @@ class MainStore(
             it.copy(
                 themeMode = theme,
                 language = language,
+                summaryLayout = summaryLayout,
                 ledgerMode = ledgerMode,
                 cycleConfig = cycleConfig,
                 showOnboarding = shouldShowOnboarding,
@@ -413,6 +415,15 @@ class MainStore(
             if (_state.value.themeMode == normalized) return@launchSafely
             settingsRepository.setString("app.theme", normalized)
             refreshInternal()
+        }
+    }
+
+    fun updateSummaryLayout(layout: SummaryLayoutConfig) {
+        val normalized = layout.normalized()
+        _state.update { it.copy(summaryLayout = normalized) }
+        scope.launchSafely(serialized = false) {
+            settingsRepository.setString(SummaryLayoutConfig.SETTINGS_KEY, normalized.serialize())
+            scheduleDriveAutoSync(delayMs = 25_000L, forceCheckRemote = false)
         }
     }
 
@@ -2886,6 +2897,7 @@ class MainStore(
                 isLoadingMoreExpenses = false,
                 language = language,
                 themeMode = themeMode,
+                summaryLayout = SummaryLayoutConfig.parse(settingsRepository.getString(SummaryLayoutConfig.SETTINGS_KEY)),
                 ledgerMode = persistedLedgerMode,
                 includeRefundsAsIncome = includeRefundsAsIncome,
                 notificationPreferences = notificationPrefs,

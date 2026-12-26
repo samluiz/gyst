@@ -417,6 +417,7 @@ fun GystRoot() {
                                                             navigator.selectTab(MainTab.EXPENSES)
                                                         },
                                                         onSetCardBillPartial = store::setCardBillPartial,
+                                                        onUpdateSummaryLayout = store::updateSummaryLayout,
                                                         onOpenGoals = {
                                                             navigator.selectTab(MainTab.PLANNING)
                                                             navigator.selectPlanningSection(PlanningSection.GOALS)

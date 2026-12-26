@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,29 +20,39 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,6 +71,8 @@ import com.samluiz.gyst.domain.usecase.GoalProgressSummary
 import com.samluiz.gyst.domain.usecase.NextCycleCardBillsPreview
 import com.samluiz.gyst.domain.usecase.OpenCardBillSummary
 import com.samluiz.gyst.presentation.MainState
+import com.samluiz.gyst.presentation.SummaryBlock
+import com.samluiz.gyst.presentation.SummaryLayoutConfig
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.math.abs
@@ -76,6 +89,7 @@ internal fun ResumoTab(
     onOpenReplan: () -> Unit = {},
     onOpenCardExpenses: (String) -> Unit = {},
     onSetCardBillPartial: (String, YearMonth, Long?) -> Unit = { _, _, _ -> },
+    onUpdateSummaryLayout: (SummaryLayoutConfig) -> Unit = {},
     onOpenGoals: () -> Unit = {},
     onAddPlannedIncome: (String, Long, Boolean, Int, YearMonth, YearMonth?, String?) -> Unit = { _, _, _, _, _, _, _ -> },
     onAskAdvisor: ((String) -> Unit)? = null,
@@ -86,6 +100,7 @@ internal fun ResumoTab(
     var selectedDonutCategoryId by remember(state.currentMonth) { mutableStateOf<String?>(null) }
     var partialDialogBill by remember(state.currentMonth) { mutableStateOf<OpenCardBillSummary?>(null) }
     var activeConceptHelp by remember(state.currentMonth) { mutableStateOf<Pair<FinancialConcept, String?>?>(null) }
+    var isCustomizing by remember { mutableStateOf(false) }
 
     val budget = summary?.totalIncomeCents ?: 0L
     val expenses = summary?.spentTotalCents ?: 0L
@@ -225,160 +240,259 @@ internal fun ResumoTab(
                 }
         }
 
+    val layoutConfig = state.summaryLayout.normalized()
+    val eligibleBlocks =
+        remember(
+            state.ledgerMode,
+            state.totalSavedCents,
+            state.goalProgress,
+            burnPoints,
+            state.openCardBills,
+            categorySlices,
+            dueSchedules,
+            state.openFinance.upcomingScheduledDebits,
+            state.predictedUpcomingBills,
+            state.comparison,
+        ) {
+            buildSet {
+                if (state.ledgerMode == LedgerMode.OPEN_FINANCE) add(SummaryBlock.OPEN_FINANCE)
+                add(SummaryBlock.HERO_BALANCE)
+                if (state.totalSavedCents > 0L || state.goalProgress.isNotEmpty()) add(SummaryBlock.PATRIMONY)
+                if (burnPoints.size >= 2) add(SummaryBlock.SPENDING_PACE)
+                if (state.openCardBills.isNotEmpty()) add(SummaryBlock.CARD_BILLS)
+                if (categorySlices.isNotEmpty()) add(SummaryBlock.CATEGORY_DISTRIBUTION)
+                if (
+                    dueSchedules.isNotEmpty() ||
+                    state.openFinance.upcomingScheduledDebits.isNotEmpty() ||
+                    state.predictedUpcomingBills.isNotEmpty()
+                ) {
+                    add(SummaryBlock.UPCOMING_BILLS)
+                }
+                if (state.comparison != null) add(SummaryBlock.MONTH_COMPARISON)
+            }
+        }
+    val orderedEligibleBlocks =
+        remember(layoutConfig.order, eligibleBlocks) {
+            layoutConfig.order.filter { it in eligibleBlocks }
+        }
+    val visibleBlocks =
+        remember(orderedEligibleBlocks, layoutConfig.hidden) {
+            orderedEligibleBlocks.filter { it !in layoutConfig.hidden }
+        }
+
+    val renderBlock: @Composable (SummaryBlock) -> Unit = { block ->
+        when (block) {
+            SummaryBlock.OPEN_FINANCE ->
+                OpenFinanceCockpitRailCard(
+                    s = s,
+                    state = state,
+                    onSyncNow = onSyncOpenFinance,
+                    onConfigure = onOpenOpenFinance,
+                )
+
+            SummaryBlock.HERO_BALANCE ->
+                EditorialPulseHero(
+                    s = s,
+                    eyebrow = heroEyebrow,
+                    incomeLabel = incomeStatLabel,
+                    budget = budget,
+                    expenses = expenses,
+                    billings = billings,
+                    goalAllocation = goalAllocation,
+                    remaining = remaining,
+                    incomeStatusPill = incomeStatusPill,
+                    dailyPaceHint = dailyPaceHint,
+                    cashFlow = if (isActiveCycle) state.cycleCashFlow else null,
+                    onAddPlannedIncome = { showAddPlannedIncomeDialog = true },
+                    onHelpClick = {
+                        activeConceptHelp =
+                            FinancialConcept.PROJECTED_BALANCE to
+                            formatProjectedBalanceLiveSummary(
+                                s = s,
+                                incomeCents = budget,
+                                expensesCents = expenses,
+                                commitmentsCents = billings,
+                                goalAllocationCents = goalAllocation,
+                                remainingCents = remaining,
+                                receivedIncomeCents = actualReceived,
+                                pendingIncomeCents = pendingIncome,
+                                cashFlow = if (isActiveCycle) state.cycleCashFlow else null,
+                            )
+                    },
+                )
+
+            SummaryBlock.PATRIMONY ->
+                PatrimonySummarySection(
+                    s = s,
+                    totalSavedCents = state.totalSavedCents,
+                    goalProgress = state.goalProgress,
+                    onOpenGoals = onOpenGoals,
+                )
+
+            SummaryBlock.SPENDING_PACE ->
+                BurnPaceSection(
+                    s = s,
+                    points = burnPoints,
+                    spendBreakdown = state.cycleSpendBreakdown,
+                    onOpenReplan = onOpenReplan,
+                    onAskAdvisor = onAskAdvisor,
+                    onHelpClick = {
+                        activeConceptHelp =
+                            FinancialConcept.SPENDING_PACE to
+                            formatSpendingPaceLiveSummary(s, burnPoints)
+                    },
+                )
+
+            SummaryBlock.CARD_BILLS ->
+                OpenCardBillsSection(
+                    s = s,
+                    bills = state.openCardBills,
+                    nextCyclePreview = state.nextCycleCardBillsPreview,
+                    onOpenCard = onOpenCardExpenses,
+                    onOpenNextCycleBills = onOpenNextCycleBills,
+                    onEditPartial = { partialDialogBill = it },
+                    onHelpClick = {
+                        val visibleTotal = state.openCardBills.sumOf { it.displayAmountCents }
+                        val cardsCount = state.openCardBills.count { it.displayAmountCents > 0L }
+                        val isPt = s.languageCode.equals("pt", ignoreCase = true)
+                        val live =
+                            if (isPt) {
+                                "Total nas faturas deste ciclo: ${formatBrl(visibleTotal)} ($cardsCount cartões com fatura)."
+                            } else {
+                                "Total bills in this cycle: ${formatBrl(visibleTotal)} ($cardsCount active cards)."
+                            }
+                        activeConceptHelp = FinancialConcept.MONTHLY_CARD_BILLS to live
+                    },
+                )
+
+            SummaryBlock.CATEGORY_DISTRIBUTION ->
+                EditorialSection(eyebrow = s.categoryDistribution) {
+                    CategoryDonutChart(
+                        slices = categorySlices,
+                        totalLabel = s.expenses,
+                        selectedCategoryId = selectedDonutCategoryId,
+                        onSelectCategory = { selectedDonutCategoryId = it },
+                    )
+                    SelectedCategoryInstallmentSplitLine(
+                        s = s,
+                        selectedCategoryId = selectedDonutCategoryId,
+                        splits = state.categoryInstallmentSplits,
+                    )
+                }
+
+            SummaryBlock.UPCOMING_BILLS ->
+                UpcomingBillsSection(
+                    s = s,
+                    state = state,
+                    dueSchedules = dueSchedules,
+                    onMarkSchedulePaid = onMarkSchedulePaid,
+                )
+
+            SummaryBlock.MONTH_COMPARISON ->
+                state.comparison?.let { comparison ->
+                    MonthComparisonSection(
+                        s = s,
+                        comparison = comparison,
+                        paceDay = if (isActiveCycle) elapsedCycleDays else null,
+                        onHelpClick = {
+                            activeConceptHelp =
+                                FinancialConcept.MONTH_COMPARISON to
+                                formatMonthComparisonLiveSummary(
+                                    s = s,
+                                    comparison = comparison,
+                                    isActiveCycle = isActiveCycle,
+                                    elapsedCycleDays = elapsedCycleDays,
+                                )
+                        },
+                    )
+                }
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWide = maxWidth >= 760.dp
-        if (isWide) {
-            Row(
+        if (isCustomizing) {
+            Column(
                 modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                SummaryCustomizeToolbar(
+                    s = s,
+                    onReset = { onUpdateSummaryLayout(SummaryLayoutConfig.DEFAULT) },
+                    onDone = { isCustomizing = false },
+                )
                 LazyColumn(
-                    modifier = Modifier.weight(1.35f).fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .then(if (isWide) Modifier.widthIn(max = 720.dp) else Modifier),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    item {
-                        EditorialPulseHero(
-                            s = s,
-                            eyebrow = heroEyebrow,
-                            incomeLabel = incomeStatLabel,
-                            budget = budget,
-                            expenses = expenses,
-                            billings = billings,
-                            goalAllocation = goalAllocation,
-                            remaining = remaining,
-                            incomeStatusPill = incomeStatusPill,
-                            dailyPaceHint = dailyPaceHint,
-                            cashFlow = if (isActiveCycle) state.cycleCashFlow else null,
-                            onAddPlannedIncome = { showAddPlannedIncomeDialog = true },
-                            onHelpClick = {
-                                activeConceptHelp =
-                                    FinancialConcept.PROJECTED_BALANCE to
-                                    formatProjectedBalanceLiveSummary(
-                                        s = s,
-                                        incomeCents = budget,
-                                        expensesCents = expenses,
-                                        commitmentsCents = billings,
-                                        goalAllocationCents = goalAllocation,
-                                        remainingCents = remaining,
-                                        receivedIncomeCents = actualReceived,
-                                        pendingIncomeCents = pendingIncome,
-                                        cashFlow = if (isActiveCycle) state.cycleCashFlow else null,
-                                    )
-                            },
-                        )
-                    }
-                    if (burnPoints.size >= 2) {
-                        item {
-                            BurnPaceSection(
-                                s = s,
-                                points = burnPoints,
-                                spendBreakdown = state.cycleSpendBreakdown,
-                                onOpenReplan = onOpenReplan,
-                                onAskAdvisor = onAskAdvisor,
-                                onHelpClick = {
-                                    activeConceptHelp =
-                                        FinancialConcept.SPENDING_PACE to
-                                        formatSpendingPaceLiveSummary(s, burnPoints)
-                                },
-                            )
-                        }
-                    }
-                    if (categorySlices.isNotEmpty()) {
-                        item {
-                            EditorialSection(eyebrow = s.categoryDistribution, showBottomRule = false) {
-                                CategoryDonutChart(
-                                    slices = categorySlices,
-                                    totalLabel = s.expenses,
-                                    selectedCategoryId = selectedDonutCategoryId,
-                                    onSelectCategory = { selectedDonutCategoryId = it },
-                                )
-                                SelectedCategoryInstallmentSplitLine(
-                                    s = s,
-                                    selectedCategoryId = selectedDonutCategoryId,
-                                    splits = state.categoryInstallmentSplits,
-                                )
-                            }
+                    itemsIndexed(
+                        items = orderedEligibleBlocks,
+                        key = { _, block -> block.key },
+                    ) { index, block ->
+                        val isHidden = block in layoutConfig.hidden
+                        EditableSummaryBlockCard(
+                            modifier = Modifier.animateItem(),
+                            title = summaryBlockTitle(block, s),
+                            isHidden = isHidden,
+                            canHide = block != SummaryBlock.HERO_BALANCE,
+                            canMoveUp = index > 0,
+                            canMoveDown = index < orderedEligibleBlocks.lastIndex,
+                            onMoveUp = { onUpdateSummaryLayout(layoutConfig.moveUp(block, orderedEligibleBlocks)) },
+                            onMoveDown = { onUpdateSummaryLayout(layoutConfig.moveDown(block, orderedEligibleBlocks)) },
+                            onToggleHidden = { onUpdateSummaryLayout(layoutConfig.toggleHidden(block)) },
+                            hiddenHint = s.blockHiddenLabel,
+                        ) {
+                            renderBlock(block)
                         }
                     }
                 }
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+            }
+        } else if (isWide) {
+            val leftPreferred = setOf(SummaryBlock.HERO_BALANCE, SummaryBlock.SPENDING_PACE, SummaryBlock.CATEGORY_DISTRIBUTION)
+            val isDefaultOrder = layoutConfig.order == SummaryLayoutConfig.DEFAULT.order
+            val leftBlocks =
+                if (isDefaultOrder) {
+                    visibleBlocks.filter { it in leftPreferred }
+                } else {
+                    visibleBlocks.filterIndexed { idx, _ -> idx % 2 == 0 }
+                }
+            val rightBlocks =
+                if (isDefaultOrder) {
+                    visibleBlocks.filter { it !in leftPreferred }
+                } else {
+                    visibleBlocks.filterIndexed { idx, _ -> idx % 2 == 1 }
+                }
+            Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
-                    if (state.ledgerMode == LedgerMode.OPEN_FINANCE) {
-                        item {
-                            OpenFinanceCockpitRailCard(
-                                s = s,
-                                state = state,
-                                onSyncNow = onSyncOpenFinance,
-                                onConfigure = onOpenOpenFinance,
-                            )
-                        }
-                    }
-                    if (state.totalSavedCents > 0L || state.goalProgress.isNotEmpty()) {
-                        item {
-                            PatrimonySummarySection(
-                                s = s,
-                                totalSavedCents = state.totalSavedCents,
-                                goalProgress = state.goalProgress,
-                                onOpenGoals = onOpenGoals,
-                            )
-                        }
-                    }
-                    if (state.openCardBills.isNotEmpty()) {
-                        item {
-                            OpenCardBillsSection(
-                                s = s,
-                                bills = state.openCardBills,
-                                nextCyclePreview = state.nextCycleCardBillsPreview,
-                                onOpenCard = onOpenCardExpenses,
-                                onOpenNextCycleBills = onOpenNextCycleBills,
-                                onEditPartial = { partialDialogBill = it },
-                                onHelpClick = {
-                                    val visibleTotal = state.openCardBills.sumOf { it.displayAmountCents }
-                                    val cardsCount = state.openCardBills.count { it.displayAmountCents > 0L }
-                                    val isPt = s.languageCode.equals("pt", ignoreCase = true)
-                                    val live =
-                                        if (isPt) {
-                                            "Total nas faturas deste ciclo: ${formatBrl(visibleTotal)} ($cardsCount cartões com fatura)."
-                                        } else {
-                                            "Total bills in this cycle: ${formatBrl(visibleTotal)} ($cardsCount active cards)."
-                                        }
-                                    activeConceptHelp = FinancialConcept.MONTHLY_CARD_BILLS to live
-                                },
-                            )
-                        }
-                    }
-                    if (
-                        dueSchedules.isNotEmpty() ||
-                        state.openFinance.upcomingScheduledDebits.isNotEmpty() ||
-                        state.predictedUpcomingBills.isNotEmpty()
+                    LazyColumn(
+                        modifier = Modifier.weight(1.35f).fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
-                        item {
-                            UpcomingBillsSection(
-                                s = s,
-                                state = state,
-                                dueSchedules = dueSchedules,
-                                onMarkSchedulePaid = onMarkSchedulePaid,
-                            )
+                        itemsIndexed(leftBlocks, key = { _, b -> b.key }) { _, block ->
+                            Box(modifier = Modifier.animateItem()) {
+                                renderBlock(block)
+                            }
                         }
                     }
-                    state.comparison?.let { comparison ->
-                        item {
-                            MonthComparisonSection(
-                                s = s,
-                                comparison = comparison,
-                                paceDay = if (isActiveCycle) elapsedCycleDays else null,
-                                onHelpClick = {
-                                    activeConceptHelp =
-                                        FinancialConcept.MONTH_COMPARISON to
-                                        formatMonthComparisonLiveSummary(
-                                            s = s,
-                                            comparison = comparison,
-                                            isActiveCycle = isActiveCycle,
-                                            elapsedCycleDays = elapsedCycleDays,
-                                        )
-                                },
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        itemsIndexed(rightBlocks, key = { _, b -> b.key }) { _, block ->
+                            Box(modifier = Modifier.animateItem()) {
+                                renderBlock(block)
+                            }
+                        }
+                        item(key = "customize_footer_wide") {
+                            SummaryCustomizeFooterButton(
+                                label = s.customizeDashboard,
+                                onClick = { isCustomizing = true },
                             )
                         }
                     }
@@ -389,146 +503,16 @@ internal fun ResumoTab(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                if (state.ledgerMode == LedgerMode.OPEN_FINANCE) {
-                    item {
-                        OpenFinanceCockpitRailCard(
-                            s = s,
-                            state = state,
-                            onSyncNow = onSyncOpenFinance,
-                            onConfigure = onOpenOpenFinance,
-                        )
+                itemsIndexed(visibleBlocks, key = { _, b -> b.key }) { _, block ->
+                    Box(modifier = Modifier.animateItem()) {
+                        renderBlock(block)
                     }
                 }
-                item {
-                    EditorialPulseHero(
-                        s = s,
-                        eyebrow = heroEyebrow,
-                        incomeLabel = incomeStatLabel,
-                        budget = budget,
-                        expenses = expenses,
-                        billings = billings,
-                        goalAllocation = goalAllocation,
-                        remaining = remaining,
-                        incomeStatusPill = incomeStatusPill,
-                        dailyPaceHint = dailyPaceHint,
-                        cashFlow = if (isActiveCycle) state.cycleCashFlow else null,
-                        onAddPlannedIncome = { showAddPlannedIncomeDialog = true },
-                        onHelpClick = {
-                            activeConceptHelp =
-                                FinancialConcept.PROJECTED_BALANCE to
-                                formatProjectedBalanceLiveSummary(
-                                    s = s,
-                                    incomeCents = budget,
-                                    expensesCents = expenses,
-                                    commitmentsCents = billings,
-                                    goalAllocationCents = goalAllocation,
-                                    remainingCents = remaining,
-                                    receivedIncomeCents = actualReceived,
-                                    pendingIncomeCents = pendingIncome,
-                                    cashFlow = if (isActiveCycle) state.cycleCashFlow else null,
-                                )
-                        },
+                item(key = "customize_footer_mobile") {
+                    SummaryCustomizeFooterButton(
+                        label = s.customizeDashboard,
+                        onClick = { isCustomizing = true },
                     )
-                }
-                if (state.totalSavedCents > 0L || state.goalProgress.isNotEmpty()) {
-                    item {
-                        PatrimonySummarySection(
-                            s = s,
-                            totalSavedCents = state.totalSavedCents,
-                            goalProgress = state.goalProgress,
-                            onOpenGoals = onOpenGoals,
-                        )
-                    }
-                }
-                if (burnPoints.size >= 2) {
-                    item {
-                        BurnPaceSection(
-                            s = s,
-                            points = burnPoints,
-                            spendBreakdown = state.cycleSpendBreakdown,
-                            onOpenReplan = onOpenReplan,
-                            onAskAdvisor = onAskAdvisor,
-                            onHelpClick = {
-                                activeConceptHelp =
-                                    FinancialConcept.SPENDING_PACE to
-                                    formatSpendingPaceLiveSummary(s, burnPoints)
-                            },
-                        )
-                    }
-                }
-                if (state.openCardBills.isNotEmpty()) {
-                    item {
-                        OpenCardBillsSection(
-                            s = s,
-                            bills = state.openCardBills,
-                            nextCyclePreview = state.nextCycleCardBillsPreview,
-                            onOpenCard = onOpenCardExpenses,
-                            onOpenNextCycleBills = onOpenNextCycleBills,
-                            onEditPartial = { partialDialogBill = it },
-                            onHelpClick = {
-                                val visibleTotal = state.openCardBills.sumOf { it.displayAmountCents }
-                                val cardsCount = state.openCardBills.count { it.displayAmountCents > 0L }
-                                val isPt = s.languageCode.equals("pt", ignoreCase = true)
-                                val live =
-                                    if (isPt) {
-                                        "Total nas faturas deste ciclo: ${formatBrl(visibleTotal)} ($cardsCount cartões com fatura)."
-                                    } else {
-                                        "Total bills in this cycle: ${formatBrl(visibleTotal)} ($cardsCount active cards)."
-                                    }
-                                activeConceptHelp = FinancialConcept.MONTHLY_CARD_BILLS to live
-                            },
-                        )
-                    }
-                }
-                if (categorySlices.isNotEmpty()) {
-                    item {
-                        EditorialSection(eyebrow = s.categoryDistribution) {
-                            CategoryDonutChart(
-                                slices = categorySlices,
-                                totalLabel = s.expenses,
-                                selectedCategoryId = selectedDonutCategoryId,
-                                onSelectCategory = { selectedDonutCategoryId = it },
-                            )
-                            SelectedCategoryInstallmentSplitLine(
-                                s = s,
-                                selectedCategoryId = selectedDonutCategoryId,
-                                splits = state.categoryInstallmentSplits,
-                            )
-                        }
-                    }
-                }
-                if (
-                    dueSchedules.isNotEmpty() ||
-                    state.openFinance.upcomingScheduledDebits.isNotEmpty() ||
-                    state.predictedUpcomingBills.isNotEmpty()
-                ) {
-                    item {
-                        UpcomingBillsSection(
-                            s = s,
-                            state = state,
-                            dueSchedules = dueSchedules,
-                            onMarkSchedulePaid = onMarkSchedulePaid,
-                        )
-                    }
-                }
-                state.comparison?.let { comparison ->
-                    item {
-                        MonthComparisonSection(
-                            s = s,
-                            comparison = comparison,
-                            paceDay = if (isActiveCycle) elapsedCycleDays else null,
-                            onHelpClick = {
-                                activeConceptHelp =
-                                    FinancialConcept.MONTH_COMPARISON to
-                                    formatMonthComparisonLiveSummary(
-                                        s = s,
-                                        comparison = comparison,
-                                        isActiveCycle = isActiveCycle,
-                                        elapsedCycleDays = elapsedCycleDays,
-                                    )
-                            },
-                        )
-                    }
                 }
             }
         }
@@ -1716,4 +1700,244 @@ private fun formatMonthComparisonLiveSummary(
             }
         }
     return "$prefix: ${parts.joinToString(" • ")}."
+}
+
+private fun summaryBlockTitle(
+    block: SummaryBlock,
+    s: AppStrings,
+): String =
+    when (block) {
+        SummaryBlock.OPEN_FINANCE -> s.openFinance.title
+        SummaryBlock.HERO_BALANCE -> s.v38.heroBalanceProjected
+        SummaryBlock.PATRIMONY -> s.v31.patrimonyEyebrow
+        SummaryBlock.SPENDING_PACE -> s.v3.burnPaceTitle
+        SummaryBlock.CARD_BILLS -> s.v32.monthlyBillsTitle
+        SummaryBlock.CATEGORY_DISTRIBUTION -> s.categoryDistribution
+        SummaryBlock.UPCOMING_BILLS -> s.ledger.upcomingBills
+        SummaryBlock.MONTH_COMPARISON -> s.monthComparison
+    }
+
+@Composable
+private fun SummaryCustomizeToolbar(
+    s: AppStrings,
+    onReset: () -> Unit,
+    onDone: () -> Unit,
+) {
+    val palette = LocalGystPalette.current
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.40f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = s.customizeDashboard,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = s.customizeDashboardHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CompactPrimaryButton(
+                    text = s.resetDashboardLayout,
+                    compact = true,
+                    squared = true,
+                    subtle = true,
+                    onClick = onReset,
+                )
+                CompactPrimaryButton(
+                    text = s.doneCustomizingDashboard,
+                    compact = true,
+                    squared = true,
+                    onClick = onDone,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryCustomizeFooterButton(
+    label: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, bottom = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        CompactPrimaryButton(
+            text = label,
+            compact = true,
+            squared = true,
+            subtle = true,
+            leadingContent = {
+                Icon(
+                    imageVector = Icons.Default.Tune,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                )
+            },
+            onClick = onClick,
+        )
+    }
+}
+
+@Composable
+private fun EditableSummaryBlockCard(
+    title: String,
+    isHidden: Boolean,
+    canHide: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onToggleHidden: () -> Unit,
+    hiddenHint: String,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val palette = LocalGystPalette.current
+    var dragAccumulatedY by remember(title) { mutableFloatStateOf(0f) }
+    val borderColor =
+        if (isHidden) {
+            palette.hairline
+        } else {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        }
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    if (isHidden) {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+                    } else {
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                    },
+                )
+                .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+                .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .pointerInput(canMoveUp, canMoveDown) {
+                            detectDragGestures(
+                                onDragEnd = { dragAccumulatedY = 0f },
+                                onDragCancel = { dragAccumulatedY = 0f },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragAccumulatedY += dragAmount.y
+                                    val thresholdPx = 56f
+                                    if (dragAccumulatedY <= -thresholdPx && canMoveUp) {
+                                        dragAccumulatedY = 0f
+                                        onMoveUp()
+                                    } else if (dragAccumulatedY >= thresholdPx && canMoveDown) {
+                                        dragAccumulatedY = 0f
+                                        onMoveDown()
+                                    }
+                                },
+                            )
+                        },
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.DragIndicator,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color =
+                        if (isHidden) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isHidden) {
+                    Text(
+                        text = hiddenHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconCompactButton(
+                    onClick = onMoveUp,
+                    icon = Icons.Default.ArrowUpward,
+                    contentDescription = "Move up",
+                    enabled = canMoveUp,
+                    compact = true,
+                    subtle = true,
+                )
+                IconCompactButton(
+                    onClick = onMoveDown,
+                    icon = Icons.Default.ArrowDownward,
+                    contentDescription = "Move down",
+                    enabled = canMoveDown,
+                    compact = true,
+                    subtle = true,
+                )
+                if (canHide) {
+                    IconCompactButton(
+                        onClick = onToggleHidden,
+                        icon = if (isHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = if (isHidden) "Show block" else "Hide block",
+                        compact = true,
+                        subtle = true,
+                    )
+                }
+            }
+        }
+        if (!isHidden) {
+            Box(modifier = Modifier.fillMaxWidth().alpha(0.92f)) {
+                content()
+            }
+        }
+    }
 }

@@ -81,6 +81,7 @@ data class MainState(
     val isLoadingMoreExpenses: Boolean = false,
     val language: String = "system",
     val themeMode: String = "obsidian_brass",
+    val summaryLayout: SummaryLayoutConfig = SummaryLayoutConfig.DEFAULT,
     val ledgerMode: LedgerMode = LedgerMode.MANUAL,
     val includeRefundsAsIncome: Boolean = true,
     val notificationPreferences: NotificationPreferences = NotificationPreferences(),
