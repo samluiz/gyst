@@ -22,8 +22,10 @@ import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
 import com.samluiz.gyst.domain.model.normalizeTransactionText
+import com.samluiz.gyst.domain.openfinance.BankInstallmentPurchase
 import com.samluiz.gyst.domain.openfinance.BrazilianBankBrand
 import com.samluiz.gyst.domain.openfinance.BrazilianMerchantBrain
+import com.samluiz.gyst.domain.openfinance.ManualInstallmentLinker
 import com.samluiz.gyst.domain.openfinance.MerchantCleaner
 import com.samluiz.gyst.domain.openfinance.NoOpOpenFinanceActivityNotifier
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
@@ -709,6 +711,14 @@ class DefaultOpenFinanceSyncService(
                     }
                 val existingExpenses = monthsToCheck.flatMap { expenseRepository.byMonth(it) }
                 val existingIncomes = monthsToCheck.flatMap { incomeRepository.byMonth(it) }
+                val linkedManualInstallments =
+                    linkManualInstallmentPlans(
+                        rawTransactions = rawTransactions,
+                        accountsById = accountsById,
+                        creditBills = effectiveBills,
+                        cycleConfig = cycleConfig,
+                        syncedAtIso = syncedAtIso,
+                    )
                 val existingInstallments = installmentRepository?.list().orEmpty()
                 val existingSubscriptions = subscriptionRepository?.list().orEmpty()
 
@@ -739,6 +749,7 @@ class DefaultOpenFinanceSyncService(
                 val importedTargets = openFinanceRepository.listImportedTargetsByProvider(provider.id)
                 val cleanedOrReclassified =
                     historicalCleanChanges +
+                        linkedManualInstallments +
                         backfillCleanAndReclassifyExisting(
                             rawTransactions = rawTransactions,
                             accountsById = accountsById,
@@ -1574,6 +1585,122 @@ class DefaultOpenFinanceSyncService(
 
         settingsRepository.setString(KEY_CLEANUP_VERSION, CURRENT_CLEANUP_VERSION)
         return changes
+    }
+
+    /**
+     * Gives user-typed installment plans the Open Finance identity of the bank purchase they
+     * describe, so every later matching step recognizes them. When the purchase was already
+     * auto-tracked as a separate plan, the user's plan wins and the auto-tracked one is retired.
+     */
+    private suspend fun linkManualInstallmentPlans(
+        rawTransactions: List<OpenFinanceTransaction>,
+        accountsById: Map<String, OpenFinanceAccount>,
+        creditBills: List<OpenFinanceCreditBill>,
+        cycleConfig: FinancialCycleConfig,
+        syncedAtIso: String,
+    ): Int {
+        val instRepo = installmentRepository ?: return 0
+        val planMetaById =
+            openFinanceRepository
+                .listAllEntityMetadata()
+                .filter { it.entityKind == OpenFinanceEntityKind.INSTALLMENT }
+                .associateBy { it.entityId }
+        val (trackedPlans, unlinkedPlans) = instRepo.listActive().partition { it.id in planMetaById }
+        val manualPlans = unlinkedPlans.filter { it.creditCardId != null }
+        if (manualPlans.isEmpty()) return 0
+
+        val connectedCardIds = accountsById.values.mapNotNull { it.mappedCreditCardId }.distinct()
+        val purchases =
+            trackedPlans
+                .mapNotNull { plan ->
+                    val meta = planMetaById.getValue(plan.id)
+                    // Plans tracked before card linking existed only carry the card in their group key.
+                    val cardId =
+                        plan.creditCardId
+                            ?: connectedCardIds.firstOrNull { candidateCardId ->
+                                meta.installmentGroupKey != null &&
+                                    meta.installmentGroupKey ==
+                                    OpenFinanceTransactionMapper.buildInstallmentGroupKey(
+                                        cardScope = candidateCardId,
+                                        purchaseDate = meta.purchaseDate,
+                                        totalInstallments = plan.totalInstallments,
+                                        feeType = meta.feeType,
+                                        startYearMonth = plan.startYearMonth,
+                                    )
+                            }
+                    BankInstallmentPurchase(
+                        creditCardId = cardId ?: return@mapNotNull null,
+                        totalInstallments = plan.totalInstallments,
+                        monthlyAmountCents = plan.monthlyAmountCents,
+                        startYearMonth = plan.startYearMonth,
+                        metadata = meta,
+                        trackedPlanId = plan.id,
+                    )
+                }.toMutableList()
+        val billsByAccount = creditBills.groupBy { it.accountId }
+        val forecastOffsetByAccount =
+            OpenFinanceTransactionMapper.calibrateForecastOffsetsByAccount(rawTransactions, billsByAccount)
+        rawTransactions
+            .filter {
+                it.accountType == OpenFinanceAccountType.CREDIT &&
+                    it.direction == OpenFinanceDirection.DEBIT &&
+                    it.amountCents > 0L
+            }
+            .sortedByDescending { it.installmentNumber ?: 0 }
+            .forEach { tx ->
+                val number = tx.installmentNumber ?: return@forEach
+                val total = tx.totalInstallments ?: return@forEach
+                if (total < 2 || number !in 1..total) return@forEach
+                val account = accountsById[tx.accountId] ?: return@forEach
+                val cardId = account.mappedCreditCardId ?: return@forEach
+                val billDueDate =
+                    OpenFinanceTransactionMapper.resolveCreditCardBillDueDate(
+                        tx = tx,
+                        account = account,
+                        accountBills = billsByAccount[tx.accountId].orEmpty(),
+                        forecastToDueMonthOffset = forecastOffsetByAccount[tx.accountId] ?: 0,
+                    )
+                val startMonth = FinancialCycle.cycleMonthForDate(billDueDate, cycleConfig).plusMonths(-(number - 1))
+                val metadata =
+                    tx.toEntityMetadata(
+                        kind = OpenFinanceEntityKind.INSTALLMENT,
+                        entityId = "",
+                        account = account,
+                        syncedAtIso = syncedAtIso,
+                        startYearMonth = startMonth,
+                    )
+                val groupKey = metadata.installmentGroupKey ?: return@forEach
+                val alreadyListed =
+                    purchases.any {
+                        it.metadata.installmentGroupKey == groupKey &&
+                            abs(it.monthlyAmountCents - tx.amountCents) <= maxOf(200L, (tx.amountCents * 2L) / 100L)
+                    }
+                if (alreadyListed) return@forEach
+                purchases +=
+                    BankInstallmentPurchase(
+                        creditCardId = cardId,
+                        totalInstallments = total,
+                        monthlyAmountCents = tx.amountCents,
+                        startYearMonth = startMonth,
+                        metadata = metadata,
+                    )
+            }
+
+        val links = ManualInstallmentLinker.link(manualPlans, purchases)
+        links.forEach { (manualPlan, purchase) ->
+            openFinanceRepository.upsertEntityMetadata(
+                purchase.metadata.copy(entityId = manualPlan.id, syncedAtIso = syncedAtIso),
+            )
+            purchase.trackedPlanId?.let { trackedPlanId ->
+                instRepo.deactivate(trackedPlanId)
+                scheduleRepository?.deleteByRefAndKindFromDate(
+                    refId = trackedPlanId,
+                    kind = ScheduleKind.INSTALLMENT,
+                    fromDateInclusive = LocalDate(1900, 1, 1),
+                )
+            }
+        }
+        return links.size
     }
 
     private suspend fun realignActiveInstallmentsToBillDueCycles(

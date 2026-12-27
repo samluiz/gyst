@@ -3338,6 +3338,200 @@ class OpenFinanceTest {
         assertEquals("LOJA XYZ 02/12", item.transaction.descriptionRaw)
         assertEquals("cat-tecnologia", item.categoryId)
     }
+
+    @Test
+    fun manualInstallmentPlanAdoptsBankPurchaseInsteadOfBeingTrackedTwice() =
+        runTest {
+            val fixture = ManualInstallmentSyncFixture()
+            fixture.createManualPlans()
+
+            assertTrue(fixture.sync())
+
+            fixture.assertOnlyManualPlansRemain()
+        }
+
+    @Test
+    fun alreadyDuplicatedInstallmentPlanIsMergedIntoManualPlanAndStaysMergedOnResync() =
+        runTest {
+            val fixture = ManualInstallmentSyncFixture()
+            assertTrue(fixture.sync())
+            assertEquals(2, fixture.instRepo.listActive().size)
+            fixture.createManualPlans()
+
+            assertTrue(fixture.sync())
+            fixture.assertOnlyManualPlansRemain()
+
+            assertTrue(fixture.sync())
+            fixture.assertOnlyManualPlansRemain()
+        }
+
+    @Test
+    fun failedSyncLeavesManualAndBankInstallmentPlansUntouched() =
+        runTest {
+            val fixture = ManualInstallmentSyncFixture()
+            assertTrue(fixture.sync())
+            fixture.createManualPlans()
+            val before = fixture.instRepo.list()
+
+            fixture.failTransactions = true
+            assertFalse(fixture.sync())
+
+            assertEquals(before, fixture.instRepo.list())
+        }
+}
+
+private class ManualInstallmentSyncFixture {
+    val instRepo = InMemoryInstallmentRepository()
+    private val schedRepo = InMemoryScheduleRepository()
+    private val expRepo = InMemoryExpenseRepository()
+    private val createPlan = CreateInstallmentPlanUseCase(instRepo, schedRepo)
+    private var configured = false
+    var failTransactions = false
+
+    private val provider =
+        object : OpenFinanceProvider {
+            override val id: OpenFinanceProviderId = OpenFinanceProviderId.PLUGGY
+
+            override suspend fun authenticate(
+                clientId: String,
+                clientSecret: String,
+            ): String = "key"
+
+            override suspend fun fetchItem(
+                apiKey: String,
+                itemId: String,
+            ): OpenFinanceItemInfo = OpenFinanceItemInfo(itemId, "Caixa", "UPDATED")
+
+            override suspend fun fetchAccounts(
+                apiKey: String,
+                item: OpenFinanceItemInfo,
+            ): List<OpenFinanceAccount> =
+                listOf(
+                    OpenFinanceAccount(
+                        id = "acc-caixa",
+                        itemId = item.itemId,
+                        institutionName = "Caixa",
+                        name = "Caixa Elo",
+                        number = "4321",
+                        type = OpenFinanceAccountType.CREDIT,
+                        creditClosingDay = 23,
+                        creditDueDay = 1,
+                    ),
+                )
+
+            override suspend fun fetchTransactions(
+                apiKey: String,
+                account: OpenFinanceAccount,
+                fromDate: LocalDate?,
+                toDate: LocalDate,
+            ): List<OpenFinanceTransaction> {
+                if (failTransactions) throw OpenFinanceProviderException(OpenFinanceErrorCode.NETWORK, "HTTP 503")
+                return listOf(
+                    charge(account, "tx-stay", "STAYHUB PLATAFORMA DIGITAL", 72_000L, total = 3),
+                    charge(account, "tx-flight", "AEREA LINHAS KSTM", 69_937L, total = 6),
+                )
+            }
+        }
+
+    private val service =
+        DefaultOpenFinanceSyncService(
+            provider = provider,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = InMemorySettingsRepository(),
+            openFinanceRepository = InMemoryOpenFinanceRepository(),
+            categoryRepository =
+                InMemoryCategoryRepository(
+                    listOf(
+                        Category("cat-outros", "Outros", CategoryType.VARIABLE),
+                        Category("cat-viagem", "Viagem", CategoryType.VARIABLE),
+                    ),
+                ),
+            creditCardRepository =
+                InMemoryCreditCardRepository(
+                    listOf(CreditCard(id = "card-caixa", name = "Caixa Elo", closingDay = 23, dueDay = 1, active = true)),
+                ),
+            expenseRepository = expRepo,
+            incomeRepository = InMemoryIncomeRepository(),
+            scheduleRepository = schedRepo,
+            subscriptionRepository = InMemorySubscriptionRepository(),
+            installmentRepository = instRepo,
+            createInstallmentPlanUseCase = createPlan,
+            now = { Instant.parse("2026-12-27T12:00:00Z") },
+        )
+
+    suspend fun sync(): Boolean {
+        if (!configured) {
+            service.saveConfigAndDiscoverAccounts(
+                clientId = "cid",
+                clientSecret = "csec",
+                itemIds = listOf("item-caixa"),
+                autoImportWithoutReview = true,
+                liveAutoSyncEnabled = false,
+            )
+            configured = true
+        }
+        return service.syncNow(forceRefreshUpstream = false)
+    }
+
+    suspend fun createManualPlans() {
+        createPlan(manualPlan("manual-stay", "Stayhub RJ", 72_000L, total = 3))
+        createPlan(manualPlan("manual-flight", "Passagens RJ", 69_937L, total = 6))
+    }
+
+    suspend fun assertOnlyManualPlansRemain() {
+        assertEquals(setOf("Stayhub RJ", "Passagens RJ"), instRepo.listActive().map { it.name }.toSet())
+        assertEquals(
+            setOf("Stayhub RJ (1/3)", "Passagens RJ (1/6)"),
+            expRepo.listAll().map { it.note }.toSet(),
+        )
+        assertTrue(expRepo.listAll().all { it.categoryId == "cat-viagem" })
+        // January is already on the bill, so only the remaining months may still be pending.
+        assertEquals(0L, schedRepo.commitmentsForMonth(YearMonth(2027, 1)))
+        assertEquals(141_937L, schedRepo.commitmentsForMonth(YearMonth(2027, 2)))
+        assertEquals(141_937L, schedRepo.commitmentsForMonth(YearMonth(2027, 3)))
+        assertEquals(69_937L, schedRepo.commitmentsForMonth(YearMonth(2027, 4)))
+    }
+
+    private fun charge(
+        account: OpenFinanceAccount,
+        externalId: String,
+        description: String,
+        amountCents: Long,
+        total: Int,
+    ) = OpenFinanceTransaction(
+        externalId = externalId,
+        accountId = account.id,
+        itemId = account.itemId,
+        institutionName = "Caixa",
+        accountType = OpenFinanceAccountType.CREDIT,
+        date = LocalDate(2026, 12, 10),
+        purchaseDate = LocalDate(2026, 12, 10),
+        description = description,
+        descriptionRaw = description,
+        amountCents = amountCents,
+        direction = OpenFinanceDirection.DEBIT,
+        installmentNumber = 1,
+        totalInstallments = total,
+        cardLastDigits = "4321",
+    )
+
+    private fun manualPlan(
+        id: String,
+        name: String,
+        amountCents: Long,
+        total: Int,
+    ) = InstallmentPlan(
+        id = id,
+        name = name,
+        totalInstallments = total,
+        totalAmountCents = amountCents * total,
+        monthlyAmountCents = amountCents,
+        startYearMonth = YearMonth(2027, 1),
+        endYearMonth = YearMonth(2027, total),
+        categoryId = "cat-viagem",
+        active = true,
+        creditCardId = "card-caixa",
+    )
 }
 
 private class FakeOpenFinanceProvider : OpenFinanceProvider {
