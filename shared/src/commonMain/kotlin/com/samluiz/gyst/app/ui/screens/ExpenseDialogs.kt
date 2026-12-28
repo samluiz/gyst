@@ -29,7 +29,6 @@ import com.samluiz.gyst.domain.model.RecurrenceType
 import com.samluiz.gyst.domain.model.SubscriptionBillingMode
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
-import com.samluiz.gyst.domain.usecase.monthBounds
 import com.samluiz.gyst.presentation.MainState
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -71,10 +70,12 @@ internal fun incomeKindLabel(
         IncomeKind.OTHER -> s.ledger.inflowKindOther
     }
 
-private fun defaultDateForMonth(month: YearMonth): LocalDate {
+private fun defaultDateForCycle(
+    cycleMonth: YearMonth,
+    cycleConfig: FinancialCycleConfig,
+): LocalDate {
     val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
-    val day = today.day.coerceAtMost(monthBounds(month).second.day)
-    return LocalDate(month.year, month.month, day)
+    return FinancialCycle.suggestedEntryDate(cycleMonth, today, cycleConfig)
 }
 
 private fun parseIsoLocalDate(raw: String): LocalDate? = runCatching { LocalDate.parse(raw.trim()) }.getOrNull()
@@ -98,7 +99,10 @@ internal fun ExpenseDialogs(
     onUpdateInstallment: (String, String, Long, Int, String, String?) -> Unit,
 ) {
     if (dialogs.showAddExpenseDialog) {
-        val defaultDate = remember(state.currentMonth) { defaultDateForMonth(state.currentMonth) }
+        val defaultDate =
+            remember(state.currentMonth, state.cycleConfig) {
+                defaultDateForCycle(state.currentMonth, state.cycleConfig)
+            }
         ExpenseFormDialog(
             s = s,
             state = state,
@@ -158,7 +162,10 @@ internal fun ExpenseDialogs(
     }
 
     if (dialogs.showAddIncomeDialog) {
-        val defaultDate = remember(state.currentMonth) { defaultDateForMonth(state.currentMonth) }
+        val defaultDate =
+            remember(state.currentMonth, state.cycleConfig) {
+                defaultDateForCycle(state.currentMonth, state.cycleConfig)
+            }
         IncomeFormDialog(
             s = s,
             title = s.ledger.newInflow,

@@ -5,6 +5,7 @@ import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
 import kotlinx.datetime.plus
+import kotlin.math.abs
 
 /**
  * Brazilian national & FEBRABAN banking holidays (fixed + movable Gregorian Easter-based holidays),
@@ -236,6 +237,25 @@ object FinancialCycle {
             if (date >= start && date <= end) return candidate
         }
         return base
+    }
+
+    /**
+     * Suggests a date for a new entry in cycle [yearMonth]: [today] when the cycle contains it,
+     * otherwise the same day of the month inside the cycle (clamped in short months), or the
+     * nearest cycle limit when that day falls outside it.
+     */
+    fun suggestedEntryDate(
+        yearMonth: YearMonth,
+        today: LocalDate,
+        config: FinancialCycleConfig = FinancialCycleConfig(),
+    ): LocalDate {
+        val (start, end) = bounds(yearMonth, config)
+        if (today in start..end) return today
+        // A cycle can hold the same day twice, so the month that names the cycle comes first.
+        return listOf(yearMonth, yearMonth.plusMonths(-1), yearMonth.plusMonths(1))
+            .map { LocalDate(it.year, it.month, today.day.coerceAtMost(BrazilianHolidays.daysInMonth(it.year, it.month))) }
+            .minBy { abs(it.toEpochDays() - it.coerceIn(start, end).toEpochDays()) }
+            .coerceIn(start, end)
     }
 
     /** Returns `(elapsedDays, totalDays)` for [yearMonth] relative to [today]. */
