@@ -2,6 +2,8 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8" />
+  <!-- Only the demo's own files. Also stops scripts that a CDN adds to the page, such as analytics. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://gyst.samluiz.com data: blob:; script-src 'self' https://gyst.samluiz.com 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Gyst: demonstração com dados fictícios</title>
   <meta name="robots" content="noindex" />
