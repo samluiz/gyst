@@ -31,8 +31,6 @@ import com.samluiz.gyst.domain.service.GoogleSyncErrorCode
 import com.samluiz.gyst.domain.service.GoogleSyncState
 import com.samluiz.gyst.domain.service.SyncConflictResolution
 import com.samluiz.gyst.domain.service.SyncOutcome
-import com.samluiz.gyst.domain.service.SyncPolicy
-import com.samluiz.gyst.domain.service.SyncSource
 import com.samluiz.gyst.logging.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,7 +44,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlin.time.Clock
 import kotlin.time.Instant
 
 private const val DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata"

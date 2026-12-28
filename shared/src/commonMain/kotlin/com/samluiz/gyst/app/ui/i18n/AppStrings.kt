@@ -2276,7 +2276,8 @@ private val ptBr =
                 pluggyGuideButton = "Como conectar (Pluggy Passport)",
                 pluggyGuideTitle = "Guia • Pluggy Passport",
                 pluggyGuideSubtitle =
-                    "Conecte suas contas bancárias do Open Finance Brasil gratuitamente em 3 passos usando o Pluggy Passport — sem precisar de conta de desenvolvedor.",
+                    "Conecte suas contas bancárias do Open Finance Brasil gratuitamente em 3 passos usando " +
+                        "o Pluggy Passport — sem precisar de conta de desenvolvedor.",
                 pluggyGuideFreeBadge = "100% gratuito para contas próprias",
                 pluggyGuideStep1Title = "1. Conecte seus bancos no Pluggy Passport",
                 pluggyGuideStep1Body =
@@ -3460,7 +3461,8 @@ private val enUs =
                 pluggyGuideButton = "How to connect (Pluggy Passport)",
                 pluggyGuideTitle = "Pluggy Passport Guide",
                 pluggyGuideSubtitle =
-                    "Connect your Brazilian Open Finance accounts for free in 3 simple steps with Pluggy Passport — no developer dashboard needed.",
+                    "Connect your Brazilian Open Finance accounts for free in 3 simple steps with " +
+                        "Pluggy Passport — no developer dashboard needed.",
                 pluggyGuideFreeBadge = "Free for your own accounts",
                 pluggyGuideStep1Title = "1. Connect your banks in Pluggy Passport",
                 pluggyGuideStep1Body =

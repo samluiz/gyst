@@ -20,8 +20,6 @@ import com.samluiz.gyst.domain.service.GoogleSyncErrorCode
 import com.samluiz.gyst.domain.service.GoogleSyncState
 import com.samluiz.gyst.domain.service.SyncConflictResolution
 import com.samluiz.gyst.domain.service.SyncOutcome
-import com.samluiz.gyst.domain.service.SyncPolicy
-import com.samluiz.gyst.domain.service.SyncSource
 import com.samluiz.gyst.logging.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,7 +41,6 @@ import java.nio.file.StandardCopyOption
 import java.sql.DriverManager
 import kotlin.io.path.exists
 import kotlin.io.path.pathString
-import kotlin.time.Clock
 import kotlin.time.Instant
 
 private const val DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
@@ -78,8 +75,7 @@ class DesktopGoogleAuthSyncService(
             metadataStore = metadataStore,
             localDb =
                 object : LocalDatabaseAccess {
-                    override suspend fun readDatabaseBytesOrNull(): ByteArray? =
-                        if (dbPath.exists()) readDatabaseBytes() else null
+                    override suspend fun readDatabaseBytesOrNull(): ByteArray? = if (dbPath.exists()) readDatabaseBytes() else null
 
                     override suspend fun writeDatabaseBytes(rawSqliteBytes: ByteArray) {
                         this@DesktopGoogleAuthSyncService.writeDatabaseBytes(rawSqliteBytes)

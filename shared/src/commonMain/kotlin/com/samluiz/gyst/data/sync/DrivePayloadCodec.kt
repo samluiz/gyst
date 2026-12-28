@@ -9,5 +9,4 @@ expect fun compressDatabasePayload(rawBytes: ByteArray): ByteArray
 
 expect fun decompressDatabasePayloadIfNeeded(payload: ByteArray): ByteArray
 
-internal fun isGzipPayload(bytes: ByteArray): Boolean =
-    bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()
+internal fun isGzipPayload(bytes: ByteArray): Boolean = bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()

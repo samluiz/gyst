@@ -278,7 +278,8 @@ class DemoSandboxSeeder(
                 category = GoalCategory.EMERGENCY_FUND,
                 targetAmountCents = 3_000_000L,
                 allocatedCents = 0L,
-                monthlyAllocationPercentBps = 1000, // 10%
+                // 10%
+                monthlyAllocationPercentBps = 1000,
                 targetMonth = cycleMonth.plusMonths(12),
                 priority = 1,
                 active = true,

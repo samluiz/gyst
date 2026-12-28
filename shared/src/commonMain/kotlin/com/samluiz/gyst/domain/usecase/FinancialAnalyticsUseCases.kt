@@ -2338,8 +2338,10 @@ object FinancialAnalytics {
                 .sumOf { plan ->
                     val effectiveStart = if (yearMonth > plan.startYearMonth) yearMonth else plan.startYearMonth
                     val remainingMonths =
-                        ((plan.endYearMonth.year - effectiveStart.year) * 12 +
-                            (plan.endYearMonth.month - effectiveStart.month) + 1)
+                        (
+                            (plan.endYearMonth.year - effectiveStart.year) * 12 +
+                                (plan.endYearMonth.month - effectiveStart.month) + 1
+                        )
                             .coerceIn(0, plan.totalInstallments)
                     remainingMonths.toLong() * plan.monthlyAmountCents
                 }

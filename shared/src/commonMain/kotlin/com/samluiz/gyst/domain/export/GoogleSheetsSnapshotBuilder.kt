@@ -6,7 +6,6 @@ import com.samluiz.gyst.domain.model.CycleLifecycle
 import com.samluiz.gyst.domain.model.Expense
 import com.samluiz.gyst.domain.model.FinancialCycle
 import com.samluiz.gyst.domain.model.FinancialCycleConfig
-import com.samluiz.gyst.domain.model.effectiveCycleMonth
 import com.samluiz.gyst.domain.model.ForecastMonth
 import com.samluiz.gyst.domain.model.IncomeEntry
 import com.samluiz.gyst.domain.model.IncomeKind
@@ -16,6 +15,7 @@ import com.samluiz.gyst.domain.model.PaymentMethod
 import com.samluiz.gyst.domain.model.Subscription
 import com.samluiz.gyst.domain.model.YearMonth
 import com.samluiz.gyst.domain.model.displayDescription
+import com.samluiz.gyst.domain.model.effectiveCycleMonth
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccount
 import com.samluiz.gyst.domain.openfinance.OpenFinanceAccountType
 import com.samluiz.gyst.domain.usecase.OpenCardBillSummary

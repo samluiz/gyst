@@ -201,7 +201,8 @@ class CoreFinanceUpgradesTest {
             listOf(
                 expense("d-1", LocalDate(2026, 12, 8), 12_990L, "Uber Viagem"),
                 expense("d-2", LocalDate(2026, 12, 10), 12_990L, "uber viagem"),
-                expense("d-3", LocalDate(2026, 12, 1), 12_990L, "Uber Viagem"), // 7 days away
+                // 7 days away
+                expense("d-3", LocalDate(2026, 12, 1), 12_990L, "Uber Viagem"),
                 expense("i-1", LocalDate(2026, 12, 8), 50_000L, "Notebook (1/10)"),
                 expense("i-2", LocalDate(2026, 12, 9), 50_000L, "Notebook (2/10)"),
                 expense("i-3", LocalDate(2026, 12, 8), 30_000L, "TV 1/12"),
@@ -275,7 +276,15 @@ class CoreFinanceUpgradesTest {
         val reserves =
             listOf(
                 SavingsReserve("r1", "Tesouro Selic", ReserveKind.INVESTMENT, ReserveSource.MANUAL, 500_000L, updatedAt = now),
-                SavingsReserve("r2", "Caixinha Ana", ReserveKind.PARTNER, ReserveSource.MANUAL, 300_000L, ownerLabel = "Ana", updatedAt = now),
+                SavingsReserve(
+                    "r2",
+                    "Caixinha Ana",
+                    ReserveKind.PARTNER,
+                    ReserveSource.MANUAL,
+                    300_000L,
+                    ownerLabel = "Ana",
+                    updatedAt = now,
+                ),
             )
 
         val breakdown = FinancialAnalytics.computeHouseholdOwnerBreakdown(accounts, cards, reserves)
@@ -323,7 +332,14 @@ class CoreFinanceUpgradesTest {
                 // Ended before 2026-12 -> 0 remaining
                 InstallmentPlan("p2", "Old", 3, 90_000L, 30_000L, YearMonth(2026, 8), YearMonth(2026, 10), "cat-tech", active = true),
                 // Inactive -> 0 remaining
-                InstallmentPlan("p3", "Canceled", 12, 120_000L, 10_000L, YearMonth(2026, 11), YearMonth(2027, 10), "cat-tech", active = false),
+                InstallmentPlan(
+                    "p3", "Canceled", 12, 120_000L, 10_000L,
+                    YearMonth(
+                        2026,
+                        11,
+                    ),
+                    YearMonth(2027, 10), "cat-tech", active = false,
+                ),
             )
 
         val snapshot =
@@ -352,7 +368,8 @@ class CoreFinanceUpgradesTest {
             FinancialAnalytics.simulateInstallmentPrepayment(
                 monthlyAmountCents = 100_000L,
                 remainingInstallments = 12,
-                annualDiscountRateBps = 1200, // 12% a.a. > 8.6625% net CDI
+                // 12% a.a. > 8.6625% net CDI
+                annualDiscountRateBps = 1200,
             )
         assertEquals(1_200_000L, prepayWins.nominalRemainingCents)
         assertTrue(prepayWins.prepaymentCostCents < prepayWins.nominalRemainingCents)
@@ -364,7 +381,8 @@ class CoreFinanceUpgradesTest {
             FinancialAnalytics.simulateInstallmentPrepayment(
                 monthlyAmountCents = 100_000L,
                 remainingInstallments = 12,
-                annualDiscountRateBps = 400, // 4% a.a. < 8.6625% net CDI
+                // 4% a.a. < 8.6625% net CDI
+                annualDiscountRateBps = 400,
             )
         assertEquals(1_200_000L, investWins.nominalRemainingCents)
         assertTrue(investWins.discountSavedCents < investWins.cdiYieldIfInvestedCents)

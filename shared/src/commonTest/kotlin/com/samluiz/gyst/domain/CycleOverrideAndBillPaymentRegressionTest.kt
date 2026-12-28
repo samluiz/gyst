@@ -34,65 +34,66 @@ class CycleOverrideAndBillPaymentRegressionTest {
     private val penultimateCycle = FinancialCycleConfig(mode = BudgetCycleMode.PENULTIMATE_BUSINESS_DAY)
 
     @Test
-    fun earlyPaycheckMovedToNextCycleExitsDecemberAndEntersJanuary() = runTest {
-        val novSalary =
-            IncomeEntry(
-                id = "inc_nov",
-                receivedAt = LocalDate(2026, 11, 27),
-                amountCents = 12_500_00L,
-                description = "Salário Novembro",
-                kind = IncomeKind.INCOME,
-                createdAt = Instant.parse("2026-11-27T10:00:00Z"),
-            )
-        val earlyDecSalary =
-            IncomeEntry(
-                id = "inc_early_jan",
-                receivedAt = LocalDate(2026, 12, 22),
-                amountCents = 12_481_79L,
-                description = "Pix • Samuel Luiz Rego Leal",
-                kind = IncomeKind.INCOME,
-                createdAt = Instant.parse("2026-12-22T12:00:00Z"),
-                cycleYearMonth = YearMonth(2027, 1),
-            )
-        val repo = InMemoryCycleIncomeRepo(listOf(novSalary, earlyDecSalary))
+    fun earlyPaycheckMovedToNextCycleExitsDecemberAndEntersJanuary() =
+        runTest {
+            val novSalary =
+                IncomeEntry(
+                    id = "inc_nov",
+                    receivedAt = LocalDate(2026, 11, 27),
+                    amountCents = 12_500_00L,
+                    description = "Salário Novembro",
+                    kind = IncomeKind.INCOME,
+                    createdAt = Instant.parse("2026-11-27T10:00:00Z"),
+                )
+            val earlyDecSalary =
+                IncomeEntry(
+                    id = "inc_early_jan",
+                    receivedAt = LocalDate(2026, 12, 22),
+                    amountCents = 12_481_79L,
+                    description = "Pix • Samuel Luiz Rego Leal",
+                    kind = IncomeKind.INCOME,
+                    createdAt = Instant.parse("2026-12-22T12:00:00Z"),
+                    cycleYearMonth = YearMonth(2027, 1),
+                )
+            val repo = InMemoryCycleIncomeRepo(listOf(novSalary, earlyDecSalary))
 
-        assertEquals(YearMonth(2026, 12), novSalary.effectiveCycleMonth(penultimateCycle))
-        assertEquals(YearMonth(2027, 1), earlyDecSalary.effectiveCycleMonth(penultimateCycle))
+            assertEquals(YearMonth(2026, 12), novSalary.effectiveCycleMonth(penultimateCycle))
+            assertEquals(YearMonth(2027, 1), earlyDecSalary.effectiveCycleMonth(penultimateCycle))
 
-        val decIncomes = repo.byCycle(YearMonth(2026, 12), penultimateCycle)
-        val janIncomes = repo.byCycle(YearMonth(2027, 1), penultimateCycle)
+            val decIncomes = repo.byCycle(YearMonth(2026, 12), penultimateCycle)
+            val janIncomes = repo.byCycle(YearMonth(2027, 1), penultimateCycle)
 
-        assertEquals(listOf("inc_nov"), decIncomes.map { it.id })
-        assertEquals(listOf("inc_early_jan"), janIncomes.map { it.id })
-        assertEquals(12_500_00L, repo.recurringTotalByCycle(YearMonth(2026, 12), penultimateCycle))
-        assertEquals(12_481_79L, repo.recurringTotalByCycle(YearMonth(2027, 1), penultimateCycle))
+            assertEquals(listOf("inc_nov"), decIncomes.map { it.id })
+            assertEquals(listOf("inc_early_jan"), janIncomes.map { it.id })
+            assertEquals(12_500_00L, repo.recurringTotalByCycle(YearMonth(2026, 12), penultimateCycle))
+            assertEquals(12_481_79L, repo.recurringTotalByCycle(YearMonth(2027, 1), penultimateCycle))
 
-        // Reconciling January's planned salary should automatically mark it received from the moved paycheck.
-        val (janStart, janEnd) = FinancialCycle.bounds(YearMonth(2027, 1), penultimateCycle)
-        val plannedJanSalary =
-            PlannedIncome(
-                id = "pi_sal",
-                name = "Salário Samuel",
-                amountCents = 12_000_00L,
-                recurringMonthly = true,
-                expectedDay = 30,
-                startYearMonth = YearMonth(2026, 1),
-                active = true,
-                createdAt = Instant.parse("2026-01-01T00:00:00Z"),
-            )
-        val rec =
-            FinancialAnalytics.reconcilePlannedIncomes(
-                yearMonth = YearMonth(2027, 1),
-                cycleStart = janStart,
-                cycleEnd = janEnd,
-                today = LocalDate(2026, 12, 22),
-                plannedIncomes = listOf(plannedJanSalary),
-                cycleIncomes = janIncomes,
-                includeRefundsAsIncome = false,
-            )
-        assertTrue(rec.items.single().isReceived)
-        assertEquals(0L, rec.pendingPlannedCents)
-    }
+            // Reconciling January's planned salary should automatically mark it received from the moved paycheck.
+            val (janStart, janEnd) = FinancialCycle.bounds(YearMonth(2027, 1), penultimateCycle)
+            val plannedJanSalary =
+                PlannedIncome(
+                    id = "pi_sal",
+                    name = "Salário Samuel",
+                    amountCents = 12_000_00L,
+                    recurringMonthly = true,
+                    expectedDay = 30,
+                    startYearMonth = YearMonth(2026, 1),
+                    active = true,
+                    createdAt = Instant.parse("2026-01-01T00:00:00Z"),
+                )
+            val rec =
+                FinancialAnalytics.reconcilePlannedIncomes(
+                    yearMonth = YearMonth(2027, 1),
+                    cycleStart = janStart,
+                    cycleEnd = janEnd,
+                    today = LocalDate(2026, 12, 22),
+                    plannedIncomes = listOf(plannedJanSalary),
+                    cycleIncomes = janIncomes,
+                    includeRefundsAsIncome = false,
+                )
+            assertTrue(rec.items.single().isReceived)
+            assertEquals(0L, rec.pendingPlannedCents)
+        }
 
     @Test
     fun settledPlannedExpenseIsExcludedFromAdvisorPlannedExpensesList() {
@@ -303,15 +304,32 @@ class CycleOverrideAndBillPaymentRegressionTest {
 
     private class InMemoryCycleIncomeRepo(initial: List<IncomeEntry>) : IncomeRepository {
         private val items = initial.associateBy { it.id }.toMutableMap()
-        override suspend fun upsert(entry: IncomeEntry) { items[entry.id] = entry }
-        override suspend fun delete(id: String) { items.remove(id) }
+
+        override suspend fun upsert(entry: IncomeEntry) {
+            items[entry.id] = entry
+        }
+
+        override suspend fun delete(id: String) {
+            items.remove(id)
+        }
+
         override suspend fun getById(id: String): IncomeEntry? = items[id]
+
         override suspend fun listAll(): List<IncomeEntry> = items.values.toList()
+
         override suspend fun byMonth(yearMonth: YearMonth): List<IncomeEntry> =
             items.values.filter { YearMonth.fromDate(it.receivedAt) == yearMonth }
-        override suspend fun byDateRange(from: LocalDate, to: LocalDate): List<IncomeEntry> =
-            items.values.filter { it.receivedAt in from..to }
+
+        override suspend fun byDateRange(
+            from: LocalDate,
+            to: LocalDate,
+        ): List<IncomeEntry> = items.values.filter { it.receivedAt in from..to }
+
         override suspend fun monthlyTotal(yearMonth: YearMonth): Long = byMonth(yearMonth).sumOf { it.amountCents }
-        override suspend fun totalByDateRange(from: LocalDate, to: LocalDate): Long = byDateRange(from, to).sumOf { it.amountCents }
+
+        override suspend fun totalByDateRange(
+            from: LocalDate,
+            to: LocalDate,
+        ): Long = byDateRange(from, to).sumOf { it.amountCents }
     }
 }
