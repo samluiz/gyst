@@ -33,3 +33,9 @@ plugins {
 }
 
 include(":shared", ":androidApp", ":desktopApp", ":mcpServer")
+
+// Browser demo for gyst.samluiz.com/demo/. Opt-in so app, desktop, MCP and CI builds never configure it:
+// ./gradlew -Pgyst.webDemo=true :webDemo:publishDemo
+if (providers.gradleProperty("gyst.webDemo").orNull == "true") {
+    include(":webDemo")
+}

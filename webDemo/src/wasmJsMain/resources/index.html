@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Gyst: demonstração com dados fictícios</title>
+  <meta name="robots" content="noindex" />
+  <link rel="canonical" href="https://gyst.samluiz.com/" />
+  <link rel="icon" href="data:," />
+  <style>
+    :root { --bg: #111210; --fg: #f2f0ea; --muted: #afaea6; --accent: #d4af6a; color-scheme: dark; }
+    :root[data-theme="light"] { --bg: #f7f5f0; --fg: #171c19; --muted: #545a55; --accent: #1e4d3b; color-scheme: light; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); }
+    #app { position: fixed; inset: 0; }
+    #splash {
+      position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px;
+      padding: 24px; background: var(--bg); color: var(--fg); text-align: center;
+      font: 500 14px/1.5 system-ui, sans-serif;
+    }
+    #splash strong { font-size: 22px; letter-spacing: .24em; text-indent: .24em; }
+    #splash p { margin: 0; max-width: 30ch; color: var(--muted); }
+    #splash a { color: var(--accent); }
+    #bar { width: 96px; height: 2px; overflow: hidden; background: color-mix(in srgb, var(--accent) 25%, transparent); }
+    #bar::after { content: ""; display: block; width: 40%; height: 100%; background: var(--accent); animation: slide 1.1s ease-in-out infinite alternate; }
+    @keyframes slide { to { transform: translateX(150%); } }
+    @media (prefers-reduced-motion: reduce) { #bar::after { width: 100%; animation: none; } }
+    [hidden] { display: none !important; }
+  </style>
+  <script src="boot.js"></script>
+</head>
+<body>
+  <main id="app"></main>
+  <div id="splash" role="status">
+    <strong>GYST</strong>
+    <div id="bar"></div>
+    <p id="message"></p>
+  </div>
+  <noscript>Esta demonstração precisa de JavaScript. This demo needs JavaScript.</noscript>
+  <script src="gyst-demo.js" async></script>
+</body>
+</html>
