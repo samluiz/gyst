@@ -1,5 +1,6 @@
 package com.samluiz.gyst.android.tile
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.drawable.Icon
@@ -20,6 +21,8 @@ class GystQuickAddTileService : TileService() {
         }
     }
 
+    // Lint flags the Intent overload even though it only runs below Android 14, where it is the only option.
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
         val intent =

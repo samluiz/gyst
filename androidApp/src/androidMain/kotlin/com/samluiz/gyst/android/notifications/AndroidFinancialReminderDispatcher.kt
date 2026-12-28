@@ -1,6 +1,7 @@
 package com.samluiz.gyst.android.notifications
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -62,12 +63,7 @@ class AndroidFinancialReminderDispatcher(
                     .setContentIntent(pendingIntent)
                     .setPriority(priorityFor(item.category))
                     .build()
-            runCatching {
-                notificationManager.notify(notificationId, notification)
-                posted++
-            }.onFailure { err ->
-                AppLogger.w(TAG, "Failed to post reminder notification: ${err.message}")
-            }
+            if (post(notificationId, notification)) posted++
         }
         return posted
     }
@@ -101,15 +97,28 @@ class AndroidFinancialReminderDispatcher(
                 .setContentIntent(pendingIntent)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .build()
-        return runCatching {
-            notificationManager.notify(TEST_NOTIFICATION_ID, notification)
-            true
-        }.getOrDefault(false)
+        return post(TEST_NOTIFICATION_ID, notification)
     }
 
     override fun scheduleBackgroundChecks() {
         runCatching { FinancialReminderWorker.schedulePeriodicChecks(appContext) }
     }
+
+    private fun post(
+        notificationId: Int,
+        notification: Notification,
+    ): Boolean =
+        try {
+            notificationManager.notify(notificationId, notification)
+            true
+        } catch (error: SecurityException) {
+            // The permission can be revoked between the check and this call.
+            AppLogger.w(TAG, "Notification permission was revoked: ${error.message}")
+            false
+        } catch (error: RuntimeException) {
+            AppLogger.w(TAG, "Failed to post reminder notification: ${error.message}")
+            false
+        }
 
     private fun canPostNotifications(): Boolean {
         if (!notificationManager.areNotificationsEnabled()) return false
