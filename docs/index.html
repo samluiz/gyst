@@ -849,6 +849,10 @@
     }
     @media (max-width: 640px) {
       .nav-links { display: none; }
+      .nav { gap: 12px; }
+      .nav-actions { gap: 6px; }
+      .nav-actions .chip-btn { padding: 0 10px; }
+      .nav-actions .btn { padding: 10px 14px; font-size: 13px; }
       .dl-grid { grid-template-columns: 1fr; }
       .fb-top { top: 10px; right: 0; }
       .fb-bot { bottom: 10px; left: 0; }
@@ -856,6 +860,9 @@
       .phone { width: 196px; }
       .phone-back { width: 184px; transform: translate3d(72px, 22px, 0) rotate(5deg); }
       .phone-front { transform: translate3d(-42px, -4px, 0) rotate(-3deg); }
+    }
+    @media (max-width: 400px) {
+      .brand span { display: none; }
     }
   </style>
 </head>
