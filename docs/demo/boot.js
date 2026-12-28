@@ -56,12 +56,14 @@
       callback(time + skippedMillis);
     });
 
-  // In a sandboxed iframe, merely reading `caches` throws. Compose only uses it when it is present.
-  try {
-    void window.caches;
-  } catch {
-    Object.defineProperty(window, "caches", { value: undefined });
-  }
+  // A sandboxed iframe has no usable cache: Chrome throws when `caches` is read, Firefox when it is used.
+  // Compose only uses it when it is present.
+  if (window.origin === "null") Object.defineProperty(window, "caches", { value: undefined });
+
+  // Compose keeps Tab inside the app, so an embedding page needs Escape to hand keyboard focus back.
+  addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && window.parent !== window) window.parent.postMessage({ type: "demo-escape" }, "*");
+  }, true);
 
   globalThis.gystDemo = {
     language,
