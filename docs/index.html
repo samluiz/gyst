@@ -353,6 +353,11 @@
       align-items: center;
       gap: 12px;
     }
+    .hero-note {
+      margin: 14px 0 0;
+      font-size: 13.5px;
+      color: var(--ink-muted);
+    }
     .hero-meta {
       margin-top: 28px;
       display: flex;
@@ -441,6 +446,76 @@
       color: var(--emerald);
       font-weight: 600;
     }
+
+    /* Browser demo */
+    html:has(.demo[open]) { overflow: hidden; scrollbar-gutter: stable; }
+    .demo {
+      width: min(860px, calc(100vw - 48px));
+      max-width: none;
+      max-height: none;
+      padding: 28px;
+      border: 1px solid var(--hairline-strong);
+      border-radius: 28px;
+      background: var(--bg);
+      color: var(--ink);
+      box-shadow: var(--shadow-lg);
+    }
+    .demo::backdrop { background: rgba(14, 16, 12, 0.62); }
+    .demo-layout {
+      display: grid;
+      grid-template-columns: 390px minmax(0, 1fr);
+      gap: 36px;
+    }
+    .demo-screen {
+      position: relative;
+      height: min(780px, calc(100dvh - 104px));
+      border-radius: 24px;
+      overflow: hidden;
+      border: 1px solid var(--hairline-strong);
+      background: var(--bg-subtle);
+    }
+    .demo-cover, .demo-cover img, .demo-screen iframe {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+    }
+    /* The cover sits on top of the frame: browsers do not draw a hidden frame, so it would never get ready. */
+    .demo-cover { z-index: 1; background: var(--bg-subtle); }
+    .demo-cover img { object-fit: cover; object-position: top center; opacity: 0.4; }
+    .demo.is-ready .demo-cover { display: none; }
+    .demo-status {
+      position: absolute;
+      inset: auto 20px 24px;
+      margin: 0;
+      padding: 14px 18px;
+      border-radius: 16px;
+      background: var(--bg-card);
+      border: 1px solid var(--hairline-strong);
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1.45;
+      text-align: center;
+      text-wrap: balance;
+    }
+    .demo-info {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+    }
+    .demo-close { align-self: flex-end; color: var(--ink); }
+    .demo h2 { margin-top: 32px; font-size: 32px; }
+    .demo-info p { margin: 16px 0 0; font-size: 15px; color: var(--ink-muted); }
+    .demo-info .btn { margin-top: 28px; }
+    .demo-tab {
+      margin-top: 18px;
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    .demo-keys { margin-top: auto !important; padding-top: 20px; font-size: 13px !important; }
 
     /* Section chrome */
     section {
@@ -823,10 +898,14 @@
             <a href="https://play.google.com/store/apps/details?id=com.samluiz.gyst" target="_blank" rel="noopener" class="btn btn-emerald" data-i18n="hero_play">
               Baixar grátis na Google Play
             </a>
+            <a id="demoOpen" href="./demo/?lang=pt&amp;theme=light" class="btn btn-ghost" data-i18n="hero_demo">
+              Testar no navegador
+            </a>
             <a href="#download" class="btn btn-ghost" data-i18n="hero_desktop">
               Windows, Linux &amp; APK
             </a>
           </div>
+          <p class="hero-note" data-i18n="demo_note">A demonstração usa dados fictícios e não salva nada.</p>
           <div class="hero-meta">
             <span><span class="check-dot">✓</span> <span data-i18n="meta_1">100% Offline-first</span></span>
             <span><span class="check-dot">✓</span> <span data-i18n="meta_2">Backup criptografado no seu Drive</span></span>
@@ -1059,6 +1138,26 @@
     </section>
   </main>
 
+  <dialog id="demo" class="demo" aria-labelledby="demoTitle">
+    <div class="demo-layout">
+      <div id="demoScreen" class="demo-screen">
+        <div class="demo-cover">
+          <img id="demoPoster" alt="" />
+          <p id="demoStatus" class="demo-status" role="status"></p>
+        </div>
+      </div>
+      <div class="demo-info">
+        <button id="demoClose" class="chip-btn demo-close" type="button" data-i18n="demo_close" autofocus>Fechar</button>
+        <h2 id="demoTitle" data-i18n="demo_title">O Gyst no seu navegador</h2>
+        <p data-i18n="demo_lead">É a interface real do app, com dados fictícios. Mexa à vontade: nada é salvo, e abrir de novo volta ao início.</p>
+        <p data-i18n="demo_limits">O Consultor, o Open Finance e as importações só funcionam no aplicativo.</p>
+        <a href="https://play.google.com/store/apps/details?id=com.samluiz.gyst" target="_blank" rel="noopener" class="btn btn-emerald" data-i18n="hero_play">Baixar grátis na Google Play</a>
+        <a id="demoTab" href="./demo/?lang=pt&amp;theme=light" target="_blank" rel="noopener" class="demo-tab" data-i18n="demo_tab">Abrir a demonstração em nova aba</a>
+        <p class="demo-keys" data-i18n="demo_keys">No teclado, Esc sai da demonstração e volta para o botão Fechar.</p>
+      </div>
+    </div>
+  </dialog>
+
   <footer>
     <div class="container foot-row">
       <div data-i18n="foot_credit">© <span id="year">2026</span> Gyst · Feito de forma independente por Sam Luiz</div>
@@ -1083,6 +1182,17 @@
         hero_lead: "Seu mês não começa no dia 1º. O Gyst acompanha o ciclo real do seu salário, conecta seus bancos pelo Open Finance e mostra quanto sobra livre por dia — 100% no seu aparelho.",
         hero_play: "Baixar grátis na Google Play",
         hero_desktop: "Windows, Linux & APK",
+        hero_demo: "Testar no navegador",
+        demo_note: "A demonstração usa dados fictícios e não salva nada.",
+        demo_title: "O Gyst no seu navegador",
+        demo_lead: "É a interface real do app, com dados fictícios. Mexa à vontade: nada é salvo, e abrir de novo volta ao início.",
+        demo_limits: "O Consultor, o Open Finance e as importações só funcionam no aplicativo.",
+        demo_tab: "Abrir a demonstração em nova aba",
+        demo_keys: "No teclado, Esc sai da demonstração e volta para o botão Fechar.",
+        demo_close: "Fechar",
+        demo_frame: "Demonstração do Gyst com dados fictícios",
+        demo_loading: "Carregando a demonstração (cerca de 5 MB)…",
+        demo_slow: "Está demorando mais que o normal. Você pode esperar ou abrir a demonstração em nova aba.",
         meta_1: "100% Offline-first",
         meta_2: "Backup criptografado no seu Drive",
         meta_3: "R$ 0 — sem anúncios",
@@ -1149,6 +1259,17 @@
         hero_lead: "Your month doesn't start on the 1st. Gyst follows your real payday cycle, syncs your banks via Open Finance, and shows what's truly free to spend each day — 100% on your device.",
         hero_play: "Get it free on Google Play",
         hero_desktop: "Windows, Linux & APK",
+        hero_demo: "Try it in your browser",
+        demo_note: "The demo uses fictional data and saves nothing.",
+        demo_title: "Gyst in your browser",
+        demo_lead: "This is the app's real interface with fictional data. Explore freely: nothing is saved, and reopening it starts over.",
+        demo_limits: "The Advisor, Open Finance, and imports only work in the app.",
+        demo_tab: "Open the demo in a new tab",
+        demo_keys: "On a keyboard, Esc leaves the demo and returns to the Close button.",
+        demo_close: "Close",
+        demo_frame: "Gyst demo with fictional data",
+        demo_loading: "Loading the demo (about 5 MB)…",
+        demo_slow: "This is taking longer than usual. You can wait or open the demo in a new tab.",
         meta_1: "100% Offline-first",
         meta_2: "Encrypted Google Drive backup",
         meta_3: "$0 — zero ads",
@@ -1224,7 +1345,74 @@
         const key = el.getAttribute("data-i18n-html");
         if (dict[key]) el.innerHTML = dict[key];
       });
+      updateDemoLinks();
     }
+
+    const demo = document.getElementById("demo");
+    const demoOpen = document.getElementById("demoOpen");
+    const demoStatus = document.getElementById("demoStatus");
+    // Phones and tablets go to the full page instead: a frame there would fight the page for scrolling.
+    const fitsDemoDialog = matchMedia("(min-width: 800px) and (min-height: 560px) and (pointer: fine)");
+    let demoFrame = null;
+    let demoSlowTimer = 0;
+
+    function demoTheme() {
+      return document.documentElement.getAttribute("data-theme") === "obsidian" ? "dark" : "light";
+    }
+
+    function updateDemoLinks() {
+      const url = `./demo/?lang=${currentLang}&theme=${demoTheme()}`;
+      demoOpen.href = url;
+      document.getElementById("demoTab").href = url;
+    }
+
+    function updateDemoRole() {
+      if (fitsDemoDialog.matches) demoOpen.setAttribute("aria-haspopup", "dialog");
+      else demoOpen.removeAttribute("aria-haspopup");
+    }
+
+    demoOpen.addEventListener("click", (event) => {
+      const wantsNewTab = event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
+      if (wantsNewTab || !fitsDemoDialog.matches) return;
+      event.preventDefault();
+      const text = copy[currentLang];
+      document.getElementById("demoPoster").src = `./assets/screenshots/demo_${currentLang}_${demoTheme()}.webp`;
+      demoStatus.textContent = text.demo_loading;
+      demoFrame = document.createElement("iframe");
+      demoFrame.title = text.demo_frame;
+      demoFrame.setAttribute("sandbox", "allow-scripts");
+      demoFrame.src = demoOpen.href;
+      document.getElementById("demoScreen").append(demoFrame);
+      demoSlowTimer = setTimeout(() => { demoStatus.textContent = text.demo_slow; }, 15000);
+      demo.showModal();
+    });
+
+    addEventListener("message", (event) => {
+      if (!demoFrame || event.source !== demoFrame.contentWindow) return;
+      if (event.data?.type === "demo-ready") {
+        clearTimeout(demoSlowTimer);
+        demo.classList.add("is-ready");
+      }
+      if (event.data?.type === "demo-escape") document.getElementById("demoClose").focus();
+    });
+
+    document.getElementById("demoClose").addEventListener("click", () => demo.close());
+    demo.addEventListener("click", (event) => {
+      if (event.target !== demo) return;
+      const box = demo.getBoundingClientRect();
+      const isInside =
+        event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+      if (!isInside) demo.close();
+    });
+    // The browser returns focus to the button that opened the dialog.
+    demo.addEventListener("close", () => {
+      clearTimeout(demoSlowTimer);
+      demoFrame?.remove();
+      demoFrame = null;
+      demo.classList.remove("is-ready");
+    });
+    fitsDemoDialog.addEventListener("change", updateDemoRole);
+    updateDemoRole();
 
     langBtn.addEventListener("click", () => applyLang(currentLang === "pt" ? "en" : "pt"));
     themeBtn.addEventListener("click", () => {
@@ -1232,6 +1420,7 @@
       document.documentElement.setAttribute("data-theme", next);
       themeBtn.textContent = next === "obsidian" ? "Paper" : "Obsidian";
       document.querySelector('meta[name="theme-color"]').setAttribute("content", next === "obsidian" ? "#0E100C" : "#F6F3EC");
+      updateDemoLinks();
     });
 
     applyLang(currentLang);
