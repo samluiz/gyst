@@ -22,8 +22,26 @@
     document.getElementById("bar").hidden = true;
     document.getElementById("message").textContent = text.failed;
   };
+
+  // The app is laid out for phones. Frames narrower than one get the same layout, scaled down.
+  const narrowestPhone = 360;
+  let scale = 1;
+  const fitToFrame = () => {
+    scale = Math.min(1, innerWidth / narrowestPhone);
+    const app = document.getElementById("app");
+    app.style.width = `${innerWidth / scale}px`;
+    app.style.height = `${innerHeight / scale}px`;
+    app.style.transform = scale < 1 ? `scale(${scale})` : "";
+  };
+  addEventListener("resize", fitToFrame);
+  // Compose locates touches by clientX/clientY, which ignore the scale, and the mouse by offsetX/offsetY, which do not.
+  for (const axis of ["clientX", "clientY"]) {
+    const { get } = Object.getOwnPropertyDescriptor(MouseEvent.prototype, axis);
+    Object.defineProperty(PointerEvent.prototype, axis, { configurable: true, get() { return get.call(this) / scale; } });
+  }
   addEventListener("DOMContentLoaded", () => {
     document.getElementById("message").textContent = text.loading;
+    fitToFrame();
   });
   addEventListener("error", showFailure, true);
   addEventListener("unhandledrejection", showFailure);

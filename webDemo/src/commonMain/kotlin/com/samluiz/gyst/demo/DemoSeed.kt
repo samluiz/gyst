@@ -116,7 +116,8 @@ internal class DemoSeed(
             ledger.budgets.createOrUpdateMonth(cycle, SALARY_CENTS)
             receiveIncome(DemoLabel.SALARY, SALARY_CENTS, cycle, FinancialCycle.bounds(cycle, cycleConfig).first)
         }
-        receiveIncome(DemoLabel.FREELANCE, 85_000L, currentCycle, FinancialCycle.bounds(currentCycle, cycleConfig).first.plus(DatePeriod(days = 4)))
+        val payday = FinancialCycle.bounds(currentCycle, cycleConfig).first
+        receiveIncome(DemoLabel.FREELANCE, 85_000L, currentCycle, payday.plus(DatePeriod(days = 4)))
     }
 
     private suspend fun receiveIncome(

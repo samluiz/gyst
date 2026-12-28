@@ -89,3 +89,25 @@ configurations.configureEach {
         }
     }
 }
+
+// Refreshes the committed static files that GitHub Pages serves at /demo/.
+tasks.register<Sync>("publishDemo") {
+    group = "distribution"
+    description = "Builds the browser demo and copies it to docs/demo."
+    from(tasks.named("wasmJsBrowserDistribution"))
+    into(rootProject.layout.projectDirectory.dir("docs/demo"))
+    // Source maps, and a font family that no screen uses.
+    exclude("**/*.map", "**/Openspace*.otf")
+    includeEmptyDirs = false
+    // The toolchain embeds absolute source paths. Same length, so offsets inside the wasm file stay valid.
+    val localPath = rootDir.path
+    val published = destinationDir
+    doLast {
+        published.walk().filter { it.extension == "js" || it.extension == "wasm" }.forEach { file ->
+            val text = file.readText(Charsets.ISO_8859_1)
+            if (localPath in text) {
+                file.writeText(text.replace(localPath, "/gyst".padEnd(localPath.length, '_')), Charsets.ISO_8859_1)
+            }
+        }
+    }
+}

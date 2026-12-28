@@ -507,8 +507,7 @@ internal class InMemoryLedger(
 
     private inner class Savings : SavingsRepository {
         override suspend fun listReserves(): List<SavingsReserve> =
-            
-                reserveRows.values.filter { it.active }.sortedWith(
+            reserveRows.values.filter { it.active }.sortedWith(
                 compareByDescending<SavingsReserve> { it.source.name }.thenByDescending { it.balanceCents }.thenBy { it.name },
             )
 

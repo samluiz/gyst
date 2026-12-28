@@ -11,7 +11,7 @@
     :root { --bg: #111210; --fg: #f2f0ea; --muted: #afaea6; --accent: #d4af6a; color-scheme: dark; }
     :root[data-theme="light"] { --bg: #f7f5f0; --fg: #171c19; --muted: #545a55; --accent: #1e4d3b; color-scheme: light; }
     html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); }
-    #app { position: fixed; inset: 0; }
+    #app { position: fixed; top: 0; left: 0; transform-origin: 0 0; }
     #splash {
       position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px;
       padding: 24px; background: var(--bg); color: var(--fg); text-align: center;

@@ -85,7 +85,8 @@ class DemoSeedTest {
             assertTrue(demo.ledger.categories.list().any { it.name == "Groceries" })
 
             assertTrue(demo.ledger.switchLabelsTo(LANGUAGE_PT))
-            assertTrue(demo.ledger.expenses.listAll().filter { it.id != "typed" }.all { row -> DemoLabel.entries.any { it.pt == row.note } })
+            val relabelled = demo.ledger.expenses.listAll().filter { it.id != "typed" }
+            assertTrue(relabelled.all { row -> DemoLabel.entries.any { it.pt == row.note } })
         }
 
     private class SeededDemo(
