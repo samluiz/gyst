@@ -24,10 +24,10 @@ import com.samluiz.gyst.domain.usecase.*
 import com.samluiz.gyst.presentation.AppNavigator
 import com.samluiz.gyst.presentation.MainStore
 import com.samluiz.gyst.presentation.PersistentRuntimeCoordinator
-import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 import org.koin.core.module.Module
 import org.koin.dsl.module
+import org.koin.mp.KoinPlatformTools
 
 private val sharedModule =
     module {
@@ -223,7 +223,7 @@ private val sharedModule =
     }
 
 fun initKoin(platformModule: Module) {
-    if (GlobalContext.getOrNull() != null) return
+    if (KoinPlatformTools.defaultContext().getOrNull() != null) return
     startKoin {
         modules(sharedModule, platformModule)
     }
