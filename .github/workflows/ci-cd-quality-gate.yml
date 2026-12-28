@@ -133,7 +133,7 @@ jobs:
 
   desktop_macos_quality:
     name: Desktop macOS Validation
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - name: Checkout
@@ -163,7 +163,7 @@ jobs:
 
   ios_compile_quality:
     name: iOS Shared Compile Validation
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - name: Checkout

@@ -191,7 +191,7 @@ jobs:
   quality_gate_macos:
     name: Quality Gate (macOS/Desktop)
     if: ${{ github.event.inputs.build_macos == 'true' && github.event.inputs.skip_quality_gate != 'true' }}
-    runs-on: macos-14
+    runs-on: macos-15
     needs: [validate_release_ref]
     timeout-minutes: 45
     steps:
@@ -217,7 +217,7 @@ jobs:
   quality_gate_ios:
     name: Quality Gate (iOS)
     if: ${{ github.event.inputs.build_ios == 'true' && github.event.inputs.skip_quality_gate != 'true' }}
-    runs-on: macos-14
+    runs-on: macos-15
     needs: [validate_release_ref]
     timeout-minutes: 45
     steps:
@@ -510,7 +510,7 @@ jobs:
 
   build_release_macos:
     name: Build macOS DMG and Portable
-    runs-on: macos-14
+    runs-on: macos-15
     needs: [validate_release_ref, quality_gate_macos]
     if: ${{ always() && github.event.inputs.build_macos == 'true' && needs.validate_release_ref.result == 'success' && (github.event.inputs.skip_quality_gate == 'true' || needs.quality_gate_macos.result == 'success') }}
     env:
@@ -576,7 +576,7 @@ jobs:
   build_release_ios:
     name: Build iOS IPA
     if: ${{ github.event.inputs.build_ios == 'true' && needs.validate_release_ref.result == 'success' && (github.event.inputs.skip_quality_gate == 'true' || needs.quality_gate_ios.result == 'success') }}
-    runs-on: macos-14
+    runs-on: macos-15
     needs: [validate_release_ref, quality_gate_ios]
     env:
       APP_VERSION: ${{ github.ref_name }}
